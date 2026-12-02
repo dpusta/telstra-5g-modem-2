@@ -29,7 +29,8 @@ back=""; for i in $(seq 1 100); do [ "$(S 'echo up' </dev/null)" = up ] && { bac
 [ -n "$back" ] || stop "the router did not answer within about 8 minutes. Do not unplug it yet; wait 5 more minutes and check the lights"
 B1=$(S 'cat /proc/sys/kernel/random/boot_id' </dev/null); [ "$B1" != "$B0" ] && say "the router restarted and answers after $(( $(date +%s)-T0 ))s" || say "NOTE: same start as before (no restart?)"
 v=$(S 'cat /etc/telstra-image 2>/dev/null || echo 4' </dev/null); [ "$v" = 5 ] && say "PASS image 5 is running" || say "FAIL image $v is running"
-sleep 60
+# the start guard marks a start successful after 90 s of healthy running; the settings area shows up in /proc/mounts after boot completes
+for i in $(seq 1 36); do [ "$(S 'logread | grep -c "start marked as successful"' </dev/null)" -ge 1 ] 2>/dev/null && break; sleep 5; done
 ck(){ [ "$2" = "$3" ] && say "PASS $1" || say "FAIL $1 (wanted '$2', got '$3')"; }
 ck "runs from rootfs_b with its settings area" "root=/dev/mmcblk0p41 overlay ext4 rw" "$(S 'echo $(tr " " "\n" < /proc/cmdline | grep ^root=) $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)' </dev/null)"
 ck "settings kept (Wi-Fi names unchanged)" "$(tar -xzOf "$OUT/settings-backup-PRIVATE.tgz" etc/config/telstra_wifi | grep -c ssid) $(tar -xzOf "$OUT/settings-backup-PRIVATE.tgz" etc/config/telstra_wifi | md5)" "$(S 'grep -c ssid /etc/config/telstra_wifi' </dev/null) $(S 'cat /etc/config/telstra_wifi' </dev/null | md5)"
@@ -39,6 +40,6 @@ ck "Cellular page backend" telstra-cell "$(S 'ubus list telstra-cell' </dev/null
 ck "mobile internet up" true "$(S 'ifstatus wan | jsonfilter -e @.up' </dev/null)"
 ck "kernel crash flags clear" 0 "$(S 'echo $(( $(cat /proc/sys/kernel/tainted) & 160 ))' </dev/null)"
 ck "start guard marked the start successful" 1 "$(S 'logread | grep -c "start marked as successful"' </dev/null)"
-say "5G: $(S 'ubus call telstra-cell status' </dev/null | jsonfilter -e @.network.tech 2>/dev/null)"; say "lights: signal green=$(S 'cat /sys/class/leds/signal:green/brightness' </dev/null) red=$(S 'cat /sys/class/leds/signal:red/brightness' </dev/null) 5G=$(S 'cat /sys/class/leds/5g:signal/brightness' </dev/null)"
+say "5G: $(S 'ubus call telstra-cell status | jsonfilter -e @.network.tech; echo "antennas: $(cat /tmp/antenna)"' </dev/null | tr '\n' ' ')"; say "lights: signal green=$(S 'cat /sys/class/leds/signal:green/brightness' </dev/null) red=$(S 'cat /sys/class/leds/signal:red/brightness' </dev/null) 5G=$(S 'cat /sys/class/leds/5g:signal/brightness' </dev/null)"
 p=$(ping -c 10 -i 0.3 -W 2000 1.1.1.1 | grep -oE '[0-9.]+% packet loss'); ck "internet from this Mac" "0.0% packet loss" "$p"
 S 'logread | grep -E "telstra-upgrade|config restore"' </dev/null > "$OUT/upgrade-log.txt"; say "finished"

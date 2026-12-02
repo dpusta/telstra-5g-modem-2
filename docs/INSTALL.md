@@ -57,8 +57,9 @@ What `full/upgrade/platform.sh` does:
   the old part back if the critical part fails. A power cut before the critical part leaves the old system startable
   (without its settings).
 
-Tested in QEMU (image 4 → 5 and 5 → 5 with kept settings, refusals, power cuts in both phases). On the real router,
-so far only the router's own pre-upgrade check (dry run) has run; the first install (image 4) used the path above.
+Tested in QEMU (image 4 → 5 and 5 → 5 with kept settings, refusals, power cuts in both phases) and on the real router:
+image 4 → image 5 (built from a fresh clone of this repository) with kept settings; the router went down after 75 s and
+answered again after 142 s.
 
 ## Never
 
