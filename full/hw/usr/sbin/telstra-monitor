@@ -1,0 +1,12 @@
+#!/bin/sh
+# Ends (so that the connection is set up again) if the modem stops, the interface goes away, or the network is lost for a while.
+# Also turns the modem off if its protected data ever changes.
+I=$1; lost=0; n=0
+while sleep 10; do
+	[ "$(/usr/sbin/telstra-state)" = 4 ] && [ -e "/sys/class/net/$I" ] || { echo "modem or interface stopped"; exit 1; }
+	n=$((n + 1))
+	[ $((n % 6)) = 0 ] || continue
+	/usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs || { echo "protected data changed: modem turned off"; /etc/init.d/telstra-modem stop; exit 1; }
+	case "$(telstra-cli --check_nw_status)" in *_HOME*|*_ROAMING*) lost=0;; *) lost=$((lost + 1));; esac
+	[ $lost -ge 3 ] && { echo "no network for 3 minutes"; exit 1; }
+done

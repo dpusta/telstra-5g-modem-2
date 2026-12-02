@@ -1,0 +1,14 @@
+#!/bin/sh
+# Waits until the wired network and SSH have worked without a break, then sets the start counter back to 0
+WAIT=90; [ -r /etc/bootguard.wait ] && WAIT=$(cat /etc/bootguard.wait)
+. /lib/bootguard.sh
+for w in $(cat /proc/cmdline); do case "$w" in root=/dev/*) BG_DEV=${w#root=};; esac; done
+healthy() {
+	[ "$(awk '$2=="/"{t=$3} END{print t}' /proc/mounts)" = overlay ] && awk '$2=="/overlay" && $3=="ext4" && $4 ~ /^rw/{f=1} END{exit !f}' /proc/mounts &&
+	ip -4 addr show dev br-lan 2>/dev/null | grep -q 'inet ' && pidof netifd >/dev/null && pidof dropbear >/dev/null && ubus list network >/dev/null 2>&1 &&
+	: > /etc/.bootguard-write-test && rm -f /etc/.bootguard-write-test
+}
+s=0
+while [ $s -lt "$WAIT" ]; do if healthy; then s=$((s + 5)); else s=0; fi; sleep 5; done
+if bg_init && bg_write 0; then : > /tmp/bootguard.ok; logger -t bootguard "healthy for ${WAIT}s: start counter set to 0"; echo "bootguard: start marked as successful" > /dev/kmsg
+else logger -t bootguard "ERROR: could not reset the start counter"; echo "bootguard: ERROR could not reset the start counter" > /dev/kmsg; fi

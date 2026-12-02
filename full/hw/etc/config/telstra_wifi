@@ -1,0 +1,13 @@
+config radio 'radio24'
+	option enabled '1'
+	option ssid 'OpenWrt'
+	option security 'open'
+	option key ''
+	option channel '6'
+
+config radio 'radio5'
+	option enabled '1'
+	option ssid 'OpenWrt'
+	option security 'open'
+	option key ''
+	option channel '36'

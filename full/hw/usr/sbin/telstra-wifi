@@ -1,0 +1,63 @@
+#!/bin/sh
+# Writes the original driver's settings files from /etc/config/telstra_wifi and starts the radios ONCE per router start.
+# Never restart the radios while running: kernel memory errors (Bad page state) were seen after a radio restart.
+# Changes to the settings apply after the next router restart.
+# A radio with settings that are not valid stays off; it never becomes an open network by itself.
+. /lib/functions.sh
+T=/usr/share/telstra; O=/tmp/telstra-wifi; umask 077
+log() { logger -t telstra-wifi "$*"; }
+mkdir -p /tmp/telstra; mkdir /tmp/telstra/wifi-started 2>/dev/null || { log "the Wi-Fi settings apply after the next router restart"; exit 0; }
+mkdir -p $O
+make() { # section, template number, MAC file, allowed channels
+	config_get_bool en "$1" enabled 0; config_get ssid "$1" ssid; config_get sec "$1" security; config_get key "$1" key; config_get ch "$1" channel
+	f=$O/mt7915.$2.dat; rm -f "$f"
+	[ "$en" = 1 ] || { log "$1 is turned off"; return 1; }
+	n=$(printf %s "$ssid" | wc -c)
+	[ "$n" -ge 1 ] && [ "$n" -le 32 ] && ! printf %s "$ssid" | grep -q '[[:cntrl:]]' || { log "$1 not started: the name is not valid"; return 1; }
+	case " $4 " in *" $ch "*) ;; *) log "$1 not started: channel not allowed"; return 1;; esac
+	pc=0; pr=0
+	case "$sec" in
+		open) A=OPEN; E=NONE; key="";;
+		wpa2) A=WPA2PSK; E=AES; pc=1;;
+		wpa2wpa3) A=WPA2PSKWPA3PSK; E=AES; pc=1;;
+		wpa3) A=WPA3PSK; E=AES; pc=1; pr=1;;
+		*) log "$1 not started: unknown security"; return 1;;
+	esac
+	if [ "$sec" != open ]; then
+		k=$(printf %s "$key" | wc -c)
+		[ "$k" -ge 8 ] && [ "$k" -le 63 ] && ! printf %s "$key" | LC_ALL=C grep -q '[^ -~]' || { log "$1 not started: the password must have 8 to 63 normal characters"; return 1; }
+	fi
+	mac=$(tr -cd '0-9A-Fa-f:' < "/mnt/vendor/nvcfg/$3" 2>/dev/null)
+	echo "$mac" | grep -qE '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || { log "$1 not started: no MAC address"; return 1; }
+	SSID="$ssid" KEY="$key" A=$A E=$E PC=$pc PR=$pr CH=$ch MAC=$mac awk '
+		BEGIN { v["SSID1"]=ENVIRON["SSID"]; v["WPAPSK1"]=ENVIRON["KEY"]; v["AuthMode"]=ENVIRON["A"]; v["EncrypType"]=ENVIRON["E"];
+			v["PMFMFPC"]=ENVIRON["PC"]; v["PMFMFPR"]=ENVIRON["PR"]; v["Channel"]=ENVIRON["CH"]; v["MacAddress"]=ENVIRON["MAC"];
+			v["BssidNum"]="1"; v["AutoChannelSelect"]="0"; v["HideSSID"]="0"; v["WscConfMode"]="0"; v["RadioOn"]="1"; v["ApCliEnable"]="0";
+			v["CountryCode"]="CZ"; v["CountryRegion"]="1"; v["CountryRegionABand"]="1" }
+		{ i=index($0,"="); k=i ? substr($0,1,i-1) : ""; if (i && (k in v)) { if (!(k in d)) print k "=" v[k]; d[k]=1 } else print }
+		END { for (k in v) if (!(k in d)) print k "=" v[k] }' $T/mt7915.$2.dat > "$f.new" && mv "$f.new" "$f"
+	# read the result back: exactly what was asked for, never something weaker
+	g() { sed -n "s/^$1=//p" "$f"; }
+	[ "$(g AuthMode)" = "$A" ] && [ "$(g EncrypType)" = "$E" ] && [ "$(g SSID1)" = "$ssid" ] && [ "$(g WPAPSK1)" = "$key" ] && [ "$(g BssidNum)" = 1 ] || { rm -f "$f"; log "$1 not started: the settings file is not right"; return 1; }
+	return 0
+}
+[ -e /tmp/telstra/OK ] && [ -s /mnt/vendor/nvcfg/e2p-2g ] && [ -s /mnt/vendor/nvcfg/e2p-5g ] || { log "Wi-Fi not started: no checked calibration copies"; exit 0; }
+for i in $(seq 1 30); do ubus call network.interface.lan status 2>/dev/null | grep -q '"up": true' && break; sleep 1; done
+config_load telstra_wifi
+for i in ra0 rai0; do
+	[ -e /sys/class/net/$i ] || continue
+	# after a normal power-on they are still off, so nothing is closed here (only the memory test takes over running radios)
+	[ $(( $(cat /sys/class/net/$i/flags) & 1 )) = 1 ] || continue
+	ubus call network.interface.lan remove_device "{\"name\":\"$i\"}" > /dev/null 2>&1
+	ip link set $i down
+done
+sleep 2
+up() { # interface, label
+	[ -e /sys/class/net/$1 ] || { log "$2: $1 does not exist"; return; }
+	ip link set $1 up && [ $(( $(cat /sys/class/net/$1/flags) & 1 )) = 1 ] || { log "$2 could not be started"; return; }
+	echo 1 > /proc/sys/net/ipv6/conf/$1/disable_ipv6
+	ubus call network.interface.lan add_device "{\"name\":\"$1\"}" > /dev/null && log "$2 is on ($sec)"
+}
+make radio5 2 wifi_5g_mac "36 40 44 48" && up rai0 "5 GHz"
+make radio24 1 wifi_24g_mac "1 2 3 4 5 6 7 8 9 10 11 12 13" && up ra0 "2.4 GHz"
+exit 0

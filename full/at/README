@@ -1,0 +1,1 @@
+sha256 of the telstra-at binary that was tested on the router (built with an OpenWrt 25.12 aarch64 musl gcc 14.3 toolchain); a rebuild with the SDK may differ byte-for-byte

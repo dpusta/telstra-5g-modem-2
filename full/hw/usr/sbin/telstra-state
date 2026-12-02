@@ -1,0 +1,4 @@
+#!/bin/sh
+# Modem state: 4 = ready
+F=/sys/kernel/ccci/boot; [ -r /etc/telstra-vm-state ] && F=/tmp/fakeboot
+cut -c5 $F 2>/dev/null

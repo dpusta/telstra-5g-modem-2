@@ -1,0 +1,1 @@
+{ "luci-app-telstra-cell": { "description": "Cellular status and network mode", "read": { "ubus": { "telstra-cell": [ "status" ] } }, "write": { "ubus": { "telstra-cell": [ "set_mode", "reconnect" ] } } } }

@@ -1,0 +1,43 @@
+#!/bin/sh
+# First program after the kernel (installed as /etc/preinit). Counts this start BEFORE anything else can go wrong;
+# after 3 starts without success it starts the rescue system (memory only, wired SSH). Keep this file small.
+[ -n "$PREINIT" ] && exec /bin/sh /etc/preinit.openwrt "$@"
+[ $$ = 1 ] || exec /sbin/init "$@"
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o mode=755,size=16M tmpfs /tmp
+# /dev is an empty read-only folder here: without this, every "2>/dev/null" below would fail
+mount -t tmpfs -o mode=755,size=1M tmpfs /dev
+mknod -m 666 /dev/null c 1 3; mknod /dev/kmsg c 1 11
+[ -c /dev/null ] && [ -c /dev/kmsg ] && exec < /dev/null > /dev/kmsg 2>&1
+echo 10 > /proc/sys/kernel/panic; echo 1 > /proc/sys/kernel/panic_on_oops
+n=bad; ok=0
+for w in $(cat /proc/cmdline); do case "$w" in root=/dev/*) R=${w#root=/dev/};; esac; done
+if [ -r "/sys/class/block/$R/dev" ]; then
+	IFS=: read -r ma mi < "/sys/class/block/$R/dev"
+	BG_DEV=/dev/bgdev; mknod $BG_DEV b "$ma" "$mi"
+	if . /lib/bootguard.sh && bg_init; then
+		n=$(bg_read); echo "bootguard: starts without success: $n (limit $BG_MAX)"
+		case "$n" in
+			bad) bg_write 1 && ok=1;;
+			[0-8]) if [ "$n" -lt "$BG_MAX" ]; then bg_write $((n + 1)) && ok=1; fi;;
+		esac
+	fi
+fi
+if [ $ok = 1 ]; then
+	echo "bootguard: starting the main system"
+	# independent of everything that follows: restart if the main system is not confirmed healthy in time
+	D=600; [ -r /etc/bootguard.deadline ] && D=$(cat /etc/bootguard.deadline)
+	( exec 8>/proc/sysrq-trigger 9>/dev/kmsg; s=0; while [ $s -lt "$D" ]; do sleep 5; s=$((s + 5)); [ -e /tmp/bootguard.ok ] && exit 0; done
+	  echo "bootguard: not healthy after ${D}s, restarting" >&9; echo s >&8; sleep 2; echo u >&8; sleep 2; echo b >&8 ) &
+else
+	echo "bootguard: starting the RESCUE system"
+	# the next start may try the main system once more
+	[ -n "$BG_DEV" ] && [ -n "$BG_A" ] && bg_write $((BG_MAX - 1))
+	. /lib/rescue-start.sh
+	echo "bootguard: rescue could not be prepared; trying the main system"
+fi
+cd /; exec 0<&- 1>&- 2>&-
+umount -l /dev; umount -l /tmp; umount -l /sys; umount -l /proc
+exec /sbin/init

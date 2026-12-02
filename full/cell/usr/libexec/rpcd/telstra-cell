@@ -1,0 +1,79 @@
+#!/bin/sh
+# rpcd backend for the LuCI "Cellular" page. status is read-only; set_mode accepts only the 4 known network modes.
+case "$1" in
+list) echo '{ "status": {}, "set_mode": { "mode": 21 }, "reconnect": {} }'; exit 0 ;;
+call) ;;
+*) exit 1 ;;
+esac
+temps() { for z in /sys/class/thermal/thermal_zone*; do t=$(cat $z/type 2>/dev/null); case "$t" in (soc_max|ltepa_ntc|nrpa_ntc|md_rf) echo "$t $(cat $z/temp 2>/dev/null)";; esac; done; }
+dev() { ifstatus wan 2>/dev/null | jsonfilter -q -e '@.l3_device' -e '@.device' | head -n 1; }
+case "$2" in
+status)
+	D=$(dev); W=$(ifstatus wan 2>/dev/null)
+	# antennas in use, as set by telstra-antenna from the switch
+	ant=$(cat /tmp/antenna 2>/dev/null); case "$ant" in external|internal) ;; *) ant=unknown;; esac
+	up=$(echo "$W" | jsonfilter -q -e '@.up'); upt=$(echo "$W" | jsonfilter -q -e '@.uptime'); ip=$(echo "$W" | jsonfilter -q -e '@["ipv4-address"][0].address')
+	rx=0; tx=0; [ -n "$D" ] && [ -r /sys/class/net/$D/statistics/rx_bytes ] && { rx=$(cat /sys/class/net/$D/statistics/rx_bytes); tx=$(cat /sys/class/net/$D/statistics/tx_bytes); }
+	T=$(temps)
+	A=$(TELSTRA_WAIT=15 telstra-at "AT+COPS?" "AT+CEREG?" "AT+ERAT?" AT+ECSQ AT+ECELL "AT+ECAINFO?" "AT+CPIN?" AT+CGMR 2>/dev/null | tr -d '\r')
+	printf '%s\n' "$A" | awk -v up="${up:-false}" -v upt="${upt:-0}" -v ip="$ip" -v dev="$D" -v rx="$rx" -v tx="$tx" -v temps="$(echo $T)" -v ant="$ant" '
+	function q(s) { gsub(/[\\"]/, "", s); return "\"" s "\"" }
+	function num(v) { return (v ~ /^-?[0-9]+(\.[0-9]+)?$/) ? v : "null" }
+	function lteband(e) {
+		e += 0
+		if (e < 600) return 1; if (e < 1200) return 2; if (e < 1950) return 3; if (e < 2400) return 4; if (e < 2650) return 5
+		if (e >= 2750 && e < 3450) return 7; if (e < 3800) return 8; if (e >= 5010 && e < 5180) return 12; if (e < 5280) return 13
+		if (e >= 6150 && e < 6450) return 20; if (e >= 9210 && e < 9660) return 28; if (e >= 37750 && e < 38250) return 38
+		if (e >= 38650 && e < 39650) return 40; if (e < 41590) return 41; if (e < 43590) return 42; if (e < 45590) return 43; return "?"
+	}
+	function nrband(e) {
+		e += 0
+		if (e >= 620000 && e <= 653333) return "n78"; if (e > 653333 && e <= 680000) return "n77"; if (e >= 499200 && e <= 537999) return "n41"
+		if (e >= 460000 && e <= 480000) return "n40"; if (e >= 422000 && e <= 434000) return "n1"; if (e >= 361000 && e <= 376000) return "n3"
+		if (e >= 173800 && e <= 178800) return "n5"; if (e >= 185000 && e <= 192000) return "n8"; if (e >= 158200 && e <= 164200) return "n20"
+		if (e >= 151600 && e < 158200) return "n28"; if (e >= 386000 && e <= 398000) return "n2/n25"; return "n?"
+	}
+	function opname(m) {
+		if (m == "23001") return "T-Mobile CZ"; if (m == "23002") return "O2 CZ"; if (m == "23003") return "Vodafone CZ"
+		if (m == "50501") return "Telstra"; if (m == "50502") return "Optus"; if (m == "50503") return "Vodafone AU"; return ""
+	}
+	/^\+COPS:/ { split(substr($0, 8), a, ","); mccmnc = a[3]; gsub(/[" ]/, "", mccmnc); act = a[4] + 0 }
+	/^\+CEREG:/ { split(substr($0, 9), a, ","); st = a[2] + 0 }
+	/^\+ERAT:/ { split(substr($0, 8), a, ","); mode = a[3] + 0 }
+	/^\+CPIN:/ { sim = substr($0, 8) }
+	/^\+CGMR:/ { split(substr($0, 8), a, ","); fw = a[1] }
+	/^\+ECAINFO:/ { split(substr($0, 11), a, ","); for (i = 2; i in a; i++) if (a[i] + 0 > 0) { cac++; cabw = cabw (cac > 1 ? "," : "") a[i] / 10; catot += a[i] / 10 } }
+	/^\+ECSQ:/ { split(substr($0, 8), a, ","); if (a[8] == 4096 && a[7] + 0 < 0) { l_rssi = a[3] / 4; l_rsrq = a[6] / 4; l_rsrp = a[7] / 4; l_sinr = a[9] / 4; l_band = a[10] }
+		if (a[8] == 32768 && a[7] + 0 < 0) { n_rssi = a[3] / 4; n_rsrq = a[6] / 4; n_rsrp = a[7] / 4; n_sinr = a[9] / 4; n_band = a[10] } }
+	/^\+ECELL:/ { s = substr($0, 9); gsub(/"/, "", s); n = split(s, f, ",")
+		for (i = 2; i + 14 <= n; i += 15) {
+			rat = f[i]; pci = f[i + 5]; rsrp = f[i + 8]; rsrq = f[i + 9]; arfcn = f[i + 14]
+			isnr = (rat == 11 || rat == 12); sig = (rsrp + 0 == 255) ? "null,\"rsrq\":null" : sprintf("%.1f,\"rsrq\":%.1f", rsrp / 4, rsrq / 4)
+			c = sprintf("{\"rat\":%s,\"band\":%s,\"arfcn\":%s,\"pci\":%s,\"rsrp\":%s}", isnr ? "\"5G\"" : "\"4G\"", q(isnr ? nrband(arfcn) : "B" lteband(arfcn)), num(arfcn), num(pci), sig)
+			if (i == 2 && !isnr) { lpci = pci; learfcn = arfcn } else { if (isnr && narfcn == "") narfcn = arfcn; cells = cells (cells ? "," : "") c }
+		} }
+	END {
+		regs[0] = "not registered"; regs[1] = "home network"; regs[2] = "searching"; regs[3] = "refused"; regs[5] = "roaming"
+		modes[3] = "4G only"; modes[15] = "5G only"; modes[19] = "4G + 5G"; modes[21] = "3G + 4G + 5G"
+		tech = (act == 13 || n_rsrp != "") ? "5G NSA (4G + 5G)" : (act == 7 ? (cac > 1 ? "4G+ (LTE-A)" : "4G (LTE)") : (act >= 10 ? "5G" : (act == 2 ? "3G" : "unknown")))
+		printf "{\"modem\":{\"firmware\":%s,\"sim\":%s,\"antenna\":%s},", q(fw), q(sim), q(ant)
+		printf "\"network\":{\"mccmnc\":%s,\"operator\":%s,\"registration\":%s,\"tech\":%s,\"act\":%s,\"mode\":%s,\"mode_text\":%s},", q(mccmnc), q(opname(mccmnc)), q((st in regs) ? regs[st] : "unknown"), q(tech), num(act), num(mode), q((mode in modes) ? modes[mode] : "other (" mode ")")
+		printf "\"lte\":{\"band\":%s,\"earfcn\":%s,\"pci\":%s,\"rsrp\":%s,\"rsrq\":%s,\"sinr\":%s,\"rssi\":%s,\"carriers\":%s,\"bandwidths\":[%s],\"total_mhz\":%s},", q(l_band != "" ? "B" l_band : (learfcn != "" ? "B" lteband(learfcn) : "")), num(learfcn), num(lpci), num(l_rsrp), num(l_rsrq), num(l_sinr), num(l_rssi), cac + 0, cabw, catot + 0
+		if (n_rsrp != "") printf "\"nr\":{\"band\":%s,\"arfcn\":%s,\"pci\":%s,\"rsrp\":%s,\"rsrq\":%s,\"sinr\":%s,\"rssi\":%s},", q(n_band != "" ? "n" n_band : nrband(narfcn)), num(narfcn), "null", num(n_rsrp), num(n_rsrq), num(n_sinr), num(n_rssi)
+		else printf "\"nr\":null,"
+		printf "\"cells\":[%s],", cells
+		printf "\"wan\":{\"up\":%s,\"uptime\":%s,\"ipv4\":%s,\"device\":%s,\"rx_bytes\":%s,\"tx_bytes\":%s},", (up == "true" ? "true" : "false"), num(upt), q(ip), q(dev), num(rx), num(tx)
+		nt = split(temps, t, " "); printf "\"temps\":{"; for (i = 1; i + 1 <= nt; i += 2) printf "%s%s:%s", (i > 1 ? "," : ""), q(t[i]), num(int(t[i + 1] / 1000)); printf "}}\n"
+	}'
+	;;
+set_mode)
+	read -r IN; m=$(echo "$IN" | jsonfilter -q -e '@.mode')
+	case "$m" in 3|15|19|21) ;; *) echo '{"ok":false,"error":"unknown mode"}'; exit 0 ;; esac
+	out=$(TELSTRA_WAIT=20 telstra-cli --nw_set_rat "$m" 2>&1); logger -t telstra-cell "network mode set to $m: $(echo "$out" | tail -n 1)"
+	echo "$out" | grep -q "success" && echo '{"ok":true}' || echo '{"ok":false,"error":"the modem did not confirm"}'
+	;;
+reconnect)
+	logger -t telstra-cell "reconnect requested from LuCI"; ifup wan; echo '{"ok":true}'
+	;;
+*) echo '{"error":"unknown method"}' ;;
+esac

@@ -1,0 +1,1 @@
+{ "luci-app-telstra": { "description": "Wi-Fi settings for this router", "read": { "uci": [ "telstra_wifi" ] }, "write": { "uci": [ "telstra_wifi" ] } } }

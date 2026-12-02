@@ -1,0 +1,5 @@
+#!/bin/sh
+# Antenna switch: line 17 = the switch (input), line 19 = antenna select (output), via /dev/gpiochip0 (telstra-gpio).
+# The vendor's mt_gpio file is read-only on this kernel, so the original script never switched anything.
+# Board hw_ver 01: switch 1 = external -> line 19 low; switch 0 = internal -> line 19 high. The current choice is in /tmp/antenna.
+exec /usr/libexec/telstra/telstra-gpio follow

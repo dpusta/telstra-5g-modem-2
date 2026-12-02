@@ -1,0 +1,4 @@
+#!/bin/sh
+# Checksums of everything in the memory copies that must never change
+(cd /mnt/vendor/nvdata/md/NVRAM && find CALIBRAT NVD_IMEI -type f -exec sha256sum {} + | sort -k 2)
+(cd /mnt/vendor && find nvcfg fibonv -type f -exec sha256sum {} + | sort -k 2); sha256sum /tmp/telstra/block/proinfo

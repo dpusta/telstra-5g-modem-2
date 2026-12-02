@@ -1,0 +1,21 @@
+#!/bin/sh
+# Process 1, inside the memory system's folder. Never reads or writes a firmware image.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ $$ = 1 ] || { echo "only process 1 may run this"; exit 1; }
+mount -t proc proc /proc
+log() { echo "ramsys: $*" > /proc/self/fd/9; }
+[ -c /dev/kmsg ] || mknod /dev/kmsg c 1 11; [ -c /dev/null ] || mknod -m 666 /dev/null c 1 3
+exec 0</dev/null 9>/dev/kmsg 1>&9 2>&9
+echo 10 > /proc/sys/kernel/panic; echo 1 > /proc/sys/kernel/panic_on_oops
+pet() { [ -n "$WDTFD" ] && [ -e /proc/1/fd/$WDTFD ] && eval "printf X >&$WDTFD"; }
+echo "ramsys: stopping the old system"
+kill -TERM -1; sleep 2; pet; kill -KILL -1; sleep 1; kill -KILL -1; pet
+echo s > /proc/sysrq-trigger; sleep 1; pet
+# leave the folder the way procd itself does: our working folder is still in the real root, so chroot to "." (never cd before this).
+# Try it in a child first, so a failure is a controlled restart and not a crash of process 1.
+L="/tmp/ramsys/lib/libc.so --library-path /tmp/ramsys/lib /tmp/ramsys/bin/busybox"
+if chroot . $L test -s /tmp/ramsys/ram/pivot.sh; then
+	pet
+	exec chroot . $L ash /tmp/ramsys/ram/pivot.sh
+fi
+echo "ramsys: could not continue, restarting"; echo u > /proc/sysrq-trigger; sleep 2; echo b > /proc/sysrq-trigger

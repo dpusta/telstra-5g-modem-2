@@ -1,0 +1,197 @@
+# Findings: Telstra 5G Modem 2 (Arcadyan AW1000 Ultra, MT6890)
+
+Everything here comes from one router (board `telstra,meteor2`, board_data `hw_ver=01`, 16 GB eMMC), its boot logs,
+offline analysis of its own firmware and public projects for the same chip. "Observed" means seen on the hardware or in
+its logs; "static" means read from code without running it. Where something is inferred, it says so.
+
+## 1. Hardware and firmware at a glance
+
+| | |
+|---|---|
+| SoC | MediaTek T750 / MT6890 (4 × Cortex-A55), 1.6 GB RAM usable |
+| Storage | 16 GB eMMC (`mmcblk0`), GPT, A/B slots |
+| Modem | Fibocom FG360-EAU (PCB01), firmware `81107.7000.00.08.01.27` (2024-03-26), MediaTek base `MOLY.NR15.R3.MD700.MP.V43.P85` |
+| Wi-Fi | MT7915 via the vendor `mt_wifi` driver, WED/WHNAT offload (`mtk_warp`) |
+| Kernel | vendor 4.19.190 (in `boot_a/b`, signed), ARM64, no module signing, no nftables, no namespaces/seccomp |
+| Stock userspace | OpenWrt 19.07.7-based vendor system (Fibocom/Arcadyan), often resold with third-party additions (see STOCK-FIRMWARE.md) |
+| Console | UART at 921600 baud (voltage not measured; may be 1.8 V) |
+
+Kernel config facts that shape the build (from the kernel's own `IKCFG`, saved as `test-kernel/config-vendor-4.19.190`):
+`CONFIG_NF_TABLES` off (so fw3 + iptables-legacy, not fw4), `CONFIG_NAMESPACES`/`SECCOMP` off (no ujail),
+`SQUASHFS_XZ`, `EXT4`, `OVERLAY_FS`, `MMC_BLOCK` built in, `NET_SCH_HTB`/`FQ_CODEL` built in, `NET_SCH_CAKE` off,
+`GPIO_SYSFS` off (but `/dev/gpiochip0` exists).
+
+## 2. Partitions and slots
+
+Relevant partitions (GPT names): `misc` (p1, slot control at 0x800), `expdb` (p3, rotating boot/crash log), `nvdata`
+(p5, IMEI/calibration), `proinfo` (p14, **activation code**), `nvram`, `para`, `boot_para`, `seccfg`, A/B copies of
+`md1img`, `md1dsp`, `spmfw`, `pi_img`, `dpm`, `medmcu`, `sspm`, `mcupm`, `lk`, `tee`, `boot`, `rootfs_sig`, `rootfs`
+(p28 = `rootfs_a`, p41 = `rootfs_b`, 256 MiB each), `loader_ext_a/b`, `fibo_para`, `board_data` (p47, `hw_ver`), and
+the big settings partition p50 (`user_data`, used by the stock system only).
+
+Slot control (`misc` at 0x800): magic, then per slot priority / tries / success / update-type. Observed on the tested
+router: A = `0e 02 01 01`, B = `0f 02 01 01`, so **B is the running slot and is marked successful**.
+
+Preloader slot logic (static, both preloaders identical in these functions): the higher priority wins (A on ties).
+With `success=1` starts are not counted and **there is no automatic fallback**. With `success=0`, each normal start
+decrements `tries`; at 0 the slot gets priority 0 and the other 15, the eMMC boot area is switched and the router
+restarts. An "abnormal" start (watchdog/crash data) skips counting. A damaged magic resets the record to A=15/3/0,
+B=0/0/0 with no way back to B. **Never write `misc`.**
+
+Slot A on the tested router has never been seen starting; its preloader is a different (older) build. Do not rely on A.
+
+## 3. Boot chain and signatures
+
+Preloader (eMMC boot area; boot1 for slot B) → `loader_ext` (DRAM) → SSPM/MCUPM firmware → LK → ATF (`tee`) → kernel.
+LK also loads the modem images (`md1img`, `md1dsp`), `medmcu`, `dpm`, `spmfw` and verifies `rootfs_sig`.
+
+**All signing keys are public.** Every signed image (preloader-loaded parts, LK, kernel, `rootfs_sig`, ATF, modem
+firmware) carries two RSA-2048 keys: cert1 is signed (RSA-PSS, SHA-256, salt 32) by a root key whose modulus starts
+`9bb73477`, and carries the image key `e6b4fcfd`, which signs cert2 (verified by direct RSA computation). The private
+halves of both are MediaTek's default SDK test keys, published in a public MediaTek SDK copy
+(`tools/security/.../root_prvk.pem`, `cert2_key/*_privk2.pem`). `sbc_en = 0`, so the boot ROM does not enforce secure
+boot either. Consequences:
+
+* signatures prove nothing about who made any image on these routers, including the modem firmware;
+* in principle anyone can sign images this router accepts (this project does not do that: it never touches signed images).
+
+**`rootfs_sig` and the system partition.** `rootfs_sig_b` holds one SHA-256 of the whole stock squashfs (107,885,248
+bytes), produced by MediaTek's signing tool for the *download agent* (flash-time check). Evidence that nothing checks
+the system contents at boot, all of which was confirmed by actually starting a changed system:
+
+* LK's verifier reads only the two certificates from `rootfs_sig`; `rootfs_sig_hock` only copies five properties
+  (`pubk/predata/hashvallist/postdata/sigval`) into the device tree, and nothing in the kernel or the 50 drivers uses them;
+* read-speed bound: the preloader reads eMMC at ~10 MB/s within a 1.3 s stage (≤ 13 MB); LK runs eMMC at 48 MHz SDR 8-bit
+  (≤ 48 MB/s) and its own profile leaves too little time to read 108 MB;
+* the hash list has no per-chunk hashes, so a partial read could not be checked against it;
+* the same holds on the ZLT X28 (same chip), whose project started a custom system with the stock `rootfs_sig`.
+
+**Never change `rootfs_sig`**: if the certificate check itself fails, LK asserts and stops.
+
+## 4. The kernel's hidden start check (`/bin/modem_status`)
+
+The vendor kernel is modified. In `prepare_namespace()`, right after mounting the root filesystem and before running
+init, it calls `do_faccessat(AT_FDCWD, "/bin/modem_status", F_OK)`. **If that path does not exist, it calls
+`emergency_restart()` and loops**: an endless restart loop *before* any of your code runs, with no fallback (slot B is
+marked successful). Only existence is checked (not contents or the exec bit).
+
+This system therefore ships the router's own, unmodified `/bin/modem_status` (30,576 bytes, sha256 `bc58ec4e…`),
+mode 0444, never executed. The build, the upgrade check (`platform_check_image` mounts the new squashfs and looks for
+it) and `setup/prepare-vendor.sh` all verify it. A VM kernel with the same check (`test-kernel/build-check.sh`)
+restarted an image without the file 66 times in 40 s.
+
+A function-by-function comparison of the vendor kernel with upstream 4.19.190 built with the same configuration
+(`test-kernel/build-ref.sh`) found exactly four functions with added sensitive calls: `kernel_init` (activation),
+`prepare_namespace` (this check), `printk_late_init` and `sysrq_handle_crash`. No added code creates kernel sockets,
+registers packet hooks, runs user programs or changes credentials (direct calls; function pointers not covered).
+
+## 5. Activation lock (`proinfo`)
+
+`kernel_init` runs an RSA check of an activation code read raw from `proinfo` (p14; `mtdpath=/dev/mmcblk0p14` on the
+command line). If it fails, a work item restarts the router after about 5 minutes. A working router shows
+`/proc/ccci_res` = `success`. It does not depend on the system partition. **Never write, erase or copy `proinfo`**
+(another router's copy will not work). This project does not analyse or touch it.
+
+## 6. The modem
+
+* Modem firmware: `md1img` (main 32.5 MB + DRDI 17.2 MB) and `md1dsp`, identical in both slots, Telstra-specific
+  settings (`SBP_TELSTRA_*`, `TelstraMobile`). No newer or public copy was found. Because the signing keys are public, its
+  integrity cannot be proven by signature.
+* AP side: the CCCI driver (built into the kernel) and the original programs `ccci_mdinit` (the kernel only accepts
+  modem start requests from a process with this name), `ccci_fsd`, `nvram_daemon`, `mtk_netagent`, `mipc_wan_cli`, plus
+  `thermal_core` (power-amplifier temperature limits 82/90/100 °C: never leave it out). These run unmodified from
+  `/opt/telstra` with their own libraries.
+* Data path: `ccmni1`. The netifd protocol `telstra` drives the data call with `mipc_wan_cli` (IPv4, APN default
+  `internet`, roaming off by default).
+
+### AT commands without the vendor AT daemon
+
+`mipc_wan_cli --at_cmd` does not talk to the modem: it sends the command to a local socket served by the stock
+`ql_ril_service`/`atcid` (left out: SIM-lock and IMEI/NVRAM-writing code). `/dev/ttyC2` is the GPS channel. The modem
+itself accepts AT commands inside MIPC messages (static analysis of `ql_ril_service`): `mipc_init(name)`,
+`mipc_msg_init(3 /* SYS_AT_REQ */, 0x10)`, `mipc_msg_add_tlv(msg, 0x8100, len, "AT…")`, `mipc_msg_sync_timeout`, reply
+text in TLV 0x8100, result code in TLV 0. `full/at/telstra-at.c` does exactly that through the router's own
+`libmipc_msg.so`, with a read-only allowlist, under the same lock as `telstra-cli`.
+
+Useful read-only commands on this modem:
+
+| Command | Meaning |
+|---|---|
+| `AT+CGMR` | firmware version |
+| `AT+COPS?` | operator; access technology 13 = E-UTRA–NR dual connectivity (5G NSA) |
+| `AT+ERAT?` | `<current>,<gprs>,<mode>,…`; mode 21 = 3G/4G/5G |
+| `AT+ECSQ` | one line per RAT: field 3 RSSI, 6 RSRQ, 7 RSRP (quarter-dB), 8 Act (4096 LTE, 32768 NR), 9 SINR (quarter-dB, assumed), 10 band |
+| `AT+ECELL` | count, then 15 fields per cell: rat (13 LTE, 11 NR), cell id, TAC, MCC, MNC, PCI, 2 levels, RSRP, RSRQ (quarter-dB), 4 more, (E)ARFCN |
+| `AT+ECAINFO?` | carrier aggregation: count, then bandwidths in 100 kHz |
+| `AT+EPBSE?` / `AT+EPBSEH?` | enabled band masks (for future band locking) |
+| `AT+CEREG?`, `AT+C5GREG?`, `AT+CESQ`, `AT+CPIN?`, `AT+CFUN?` | standard |
+
+Not supported: `AT+GTCCINFO?` (Fibocom, CME 100; implemented by the stock `atcid`), `AT+EDMFAPP?` (CME 50).
+`telstra-cli --show_register_detail` (read-only) reports `endc`, `dcnr_restricted`, `nr_available`.
+
+Network mode values for `telstra-cli --nw_set_rat N` (from `mipc_wan_cli`'s own display code): 3 = 4G only,
+15 = 5G only (SA), 19 = 4G + 5G, 21 = 3G + 4G + 5G (default).
+
+## 7. Antenna switch
+
+* Switch: GPIO 17 (input). On `hw_ver=01` boards, 1 = external, 0 = internal. Antenna select: GPIO 19, low = external,
+  high = internal (vendor comment in the stock `/sbin/arc-antenna-switch.sh`; GPIO 11 only matters on `hw_ver=00`).
+* **The stock switch never worked:** the stock script writes the vendor `mt_gpio` sysfs file, which this kernel declares
+  read-only (mode 0444, store handler unused), so every write fails silently. Both pins stay as the bootloader leaves
+  them: GPIO 17 output-high and GPIO 19 low, i.e. **external antennas selected regardless of the switch**.
+* Fix: `full/gpio/telstra-gpio.c` uses `/dev/gpiochip0` (GPIO uAPI v1; line offsets = pin numbers). Observed: the
+  switch then reads correctly, and moving to internal antennas improved the 5G RSRP by about 5 dB at once.
+* The vendor pin tool counts from 0; Linux GPIO numbers start at 12 (pin 17 = gpio 29). Linux gpio 17 is the Wi-Fi LED.
+
+## 8. LEDs
+
+`/sys/class/leds`: `status:green/red`, `signal:green/red` (both on = yellow), `internet:single`, `wifi:green/red`,
+`5g:signal`, `phone:green/red`, `led9515:green:cellular-radio`. GPIO 41 is USB VBUS: never touched.
+
+## 9. Networking, offload and SQM
+
+* Hardware NAT (`hw_nat`, the PPE) is required in practice: turning its hooks off at run time froze mobile receive in one
+  test; a system that never loads it was not tested.
+* **SQM does not work with hardware NAT:** established flows bypass the kernel's queues (about 900 packets went through
+  fq_codel during ~70 MB of traffic, and the download exceeded the shaping limit). Measured bufferbloat: download adds
+  ~30–200 ms, upload adds about **1 s**. `ifb.ko` exists in the stock module set and HTB/fq_codel are built in, so SQM
+  would be possible without hardware NAT.
+* Wi-Fi: restarting the vendor Wi-Fi driver while running (radio down/up after traffic) produced `Bad page state` errors
+  in tests, so Wi-Fi settings are applied once per start. `WHNAT=0` made things worse (stalls).
+
+## 10. Stability notes (observed during memory-only tests, before the final system)
+
+* One kernel BUG in `mtk_mbox_isr` after an SCP/MEDMCU watchdog event during sustained load (`scp_A_wdt_handler`,
+  `SCP_DELAY_RESET_WQ`); "MEDMCU reset timeout, still reset scp" appears at every modem stop, on the stock system too.
+* One stock-firmware crash in IPv6 forwarding (`kfree_skb_list`).
+* The final system ran a ~1 GB download soak without errors; long-term stability is not yet established.
+
+## 11. Things that are dangerous on this router
+
+* Never write: `proinfo` (activation), `nvdata`/`nvram`/`para`/`fibo_para`/`board_data` (IMEI, calibration, IDs),
+  `misc` (slots), preloaders/`lk`/`tee`/`boot`/`rootfs_sig`/modem images.
+* Never run the stock `sysupgrade`/`do_upgrade_ab` (copies bootloaders and modem to the other slot and rewrites `misc`),
+  `/sbin/firstboot_full` (zeroes `nvdata` = IMEI/calibration), or copy the stock `S000mount_all` (it can format
+  calibration partitions).
+* Never run OpenWrt's `init`, `procd`, `preinit` or `mount_root` on a live stock router (they ignore `--version`).
+* Never connect a USB-A to USB-A cable: the port is a host port that supplies 5 V (GPIO 41 turns VBUS on after ~20 s).
+* Restoring settings on the stock system and losing power during it has bricked at least one of these routers
+  (public report, mtkclient issue #88).
+
+## 12. Recovery: not proven
+
+* The preloader tries a USB tool connection at each start ("Tool connection is unlocked", then "PMIC not detect usb
+  cable"), so a USB download path probably exists, but it needs cable detection (5 V) and no safe cable arrangement is
+  known for this USB-A port. Public reports (mtkclient #88/#302) show *reading* an AW1000 Ultra 2 over USB, but no
+  successful write or recovery on this model. Some public eMMC download agents exist; their safety was not assessed and
+  they also contain e-fuse commands.
+* LK's fastboot only offers getvar/reboot/continue: it is not a recovery route.
+* Treat any install as potentially permanent. The safest setup still has a second router at hand.
+
+## 13. Public projects for the same chip or model
+
+* ZLT X28 (MT6890, NAND): github.com/mralinp/zlt-x28-openwrt — custom system started with the stock `rootfs_sig`.
+* D-Link DWR-2000M (MT6890, NAND): github.com/Mr-JoE1/openwrt-mt6890.
+* AW1000 Ultra: shaker-code/Aw1000-Ultra-openwrt (contains the MediaTek SDK security tools and test keys),
+  dotywrt (device trees, Wi-Fi calibration examples — never use another router's calibration), WoobZ-WRT, disclosurez.
+* mtkclient issues #88 and #302 (USB/BROM experiences on T750 eMMC boards).

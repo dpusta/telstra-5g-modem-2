@@ -1,0 +1,104 @@
+#!/bin/sh
+# Replaces ONLY the system in the running slot's rootfs partition. Runs in the memory system; every other partition stays locked.
+# usage: telstra-flash check|write <image.gz> <sha256 of the unpacked image> [MiB that make the new system complete, written first]
+# It never restarts the router. Result: last line of /tmp/flash/log is "RESULT: ..."
+MODE=$1; GZ=$2; SUM=$3; FIRST=${4:-}; SZ=268435456; W=/tmp/flash; B=1048576
+umask 077; mkdir -p $W; LOG=$W/log
+# only one copy of this tool at a time; a second one must not touch the log or the saved copy
+exec 9> $W/lock; flock -n 9 || { echo "telstra-flash: already running" > /dev/kmsg; exit 4; }
+[ -e $LOG ] && cat $LOG >> $LOG.old; : > $LOG
+echo -1000 > /proc/$$/oom_score_adj   # never chosen when memory runs out (its child programs inherit this)
+say() { echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $LOG; echo "telstra-flash: $*" > /dev/kmsg; }
+end() { say "RESULT: $*"; exit "$RC"; }
+refuse() { RC=2; end "REFUSED, nothing was written: $*"; }
+trap '' HUP INT TERM PIPE
+# after a write that could not be undone, the copy in memory may be the only good one here: never run again, never replace it
+[ -e $W/writing ] && refuse "an earlier write did not finish; the copy in memory is kept"
+rm -f $W/new $W/head $W/keep/old
+case "$MODE" in check|write) ;; *) refuse "unknown command";; esac
+echo "$SUM" | grep -qxE '[0-9a-f]{64}' || refuse "no valid checksum"
+# --- 1. the system we are running in
+[ "$(awk '$2=="/"{t=$3} END{print t}' /proc/mounts)" = tmpfs ] || refuse "not running from memory"
+[ "$(ls /sys/fs/ext4)" = features ] || refuse "an ext4 filesystem is active"
+grep -qE '^/dev/(root|mmc|vd|loop)| (squashfs|overlay|f2fs) ' /proc/mounts && refuse "storage is mounted"
+[ $(( $(cat /proc/sys/kernel/tainted) & 160 )) = 0 ] || refuse "the kernel has a memory-error or crash flag"
+ubus call system watchdog 2>/dev/null | grep -q '"running"' || refuse "the watchdog is not running"
+pidof ccci_mdinit ccci_fsd thermal_core mtk_netagent > /dev/null && refuse "modem programs are running"
+# --- 2. the one target partition: named rootfs_b, the partition this kernel was started from, exactly 256 MiB
+for w in $(cat /proc/cmdline); do case "$w" in root=/dev/*) ROOT=${w#root=/dev/};; esac; done
+T=""; c=0; for u in /sys/class/block/*/uevent; do grep -qx 'PARTNAME=rootfs_b' "$u" && { c=$((c + 1)); T=${u%/uevent}; T=${T##*/}; }; done
+[ $c = 1 ] && [ -n "$T" ] && [ "$T" = "$ROOT" ] || refuse "the target is not the running system's rootfs_b"
+[ "$(cat /sys/class/block/$T/size)" = $((SZ / 512)) ] || refuse "the target has the wrong size"
+n=0; for d in /sys/class/block/*; do b=${d##*/}; case $b in ram*|zram*) continue;; loop*) [ "$(cat $d/size)" = 0 ] && continue;; esac; [ "$(cat $d/ro)" = 1 ] || n=$((n + 1)); done
+[ $n = 0 ] || refuse "$n storage devices are not locked"
+D=/dev/telstra-flash; mkdir -p $D; IFS=: read -r ma mi < /sys/class/block/$T/dev; [ -b $D/t ] || mknod $D/t b "$ma" "$mi"
+# --- 3. the image: exact, complete, and with valid start-counter records
+[ "$(gzip -dc "$GZ" 2>/dev/null | wc -c)" = $SZ ] || refuse "the image is not exactly 256 MiB"
+[ "$(gzip -dc "$GZ" | sha256sum | cut -d' ' -f1)" = "$SUM" ] || refuse "the image checksum is wrong"
+gzip -dc "$GZ" 2>/dev/null | head -c 16777216 > $W/head || refuse "the image could not be read"
+[ "$(hexdump -v -n 4 -e '1/1 "%02x"' $W/head)" = 68737173 ] || refuse "the image is not a squashfs system"
+BG_DEV=$W/head; . /lib/bootguard.sh; bg_init || refuse "the image has no room for start records"
+for k in $BG_A $BG_B; do [ "$(dd if=$W/head bs=4096 skip=$k count=1 2>/dev/null | head -c 11)" = "TGUARD1 0 9" ] || refuse "the start records in the image are not valid"; done
+[ "$(dd if=$W/head bs=1 skip=$((bg_off + 1080)) count=2 2>/dev/null | hexdump -v -e '1/1 "%02x"')" = 53ef ] || refuse "the image has no settings area"
+rm -f $W/head
+# --- 4. the present contents: read, check that it is a system, and keep a full copy in memory
+[ "$(awk '/^MemAvailable/{print int($2 / 1024)}' /proc/meminfo)" -ge 700 ] || refuse "not enough free memory for the copy"
+mkdir -p $W/keep; grep -q " $W/keep tmpfs " /proc/mounts || mount -t tmpfs -o size=300M,mode=700 flashkeep $W/keep || refuse "no memory for the copy"
+dd if=$D/t of=$W/keep/old bs=$B iflag=direct 2>/dev/null; [ "$(wc -c < $W/keep/old)" = $SZ ] || refuse "the present system could not be read"
+O1=$(sha256sum < $W/keep/old | cut -d' ' -f1); O2=$(dd if=$D/t bs=$B iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1)
+[ "$O1" = "$O2" ] || refuse "two reads of the present system differ"
+[ "$(hexdump -v -n 4 -e '1/1 "%02x"' $W/keep/old)" = 68737173 ] || refuse "the present contents are not a system"
+OU=$(hexdump -v -s 40 -n 4 -e '1/4 "%u"' $W/keep/old); case "$OU" in ''|*[!0-9]*) refuse "the present system's size is unknown";; esac
+[ "$OU" -gt 1000000 ] && [ "$OU" -lt $((SZ - B)) ] || refuse "the present system's size is not plausible"
+CUT=$(( (OU + B - 1) / B ))   # everything before this many MiB belongs to the present system
+# optional: the new system is complete after its first FIRST MiB (what follows up to CUT is unused space), so those go first
+case "$FIRST" in '') F=$CUT;; *[!0-9]*) refuse "bad number of first MiB";; *) F=$FIRST; [ "$F" -ge 8 ] && [ "$F" -le "$CUT" ] || refuse "the number of first MiB is out of range";; esac
+say "checks passed: target $T, present system $OU bytes (first $CUT MiB, critical: first $F MiB of the new one), copy in memory $O1"
+[ "$MODE" = check ] && { RC=0; umount $W/keep; end "CHECK OK, nothing was written"; }
+# --- 5. write: first the part AFTER the present system, then (as fast as possible) the part that holds it
+put() { # source command is on stdin: $1 = skip MiB, $2 = count MiB
+	dd of=$D/t bs=$B seek="$1" count="$2" iflag=fullblock oflag=direct conv=notrunc,fsync 2> $W/dd.err
+}
+readsum() { dd if=$D/t bs=$B iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1; }
+unlock() { blockdev --setrw $D/t && [ "$(blockdev --getro $D/t)" = 0 ]; }
+lock() { sync; blockdev --setro $D/t; [ "$(blockdev --getro $D/t)" = 1 ]; }
+# have the new image unpacked in memory, so nothing but plain copying happens in the critical part
+gzip -dc "$GZ" > $W/new 2>/dev/null && [ "$(sha256sum < $W/new | cut -d' ' -f1)" = "$SUM" ] || { RC=2; end "REFUSED, nothing was written: no memory for the new system"; }
+[ "$(awk '/^MemAvailable/{print int($2 / 1024)}' /proc/meminfo)" -ge 100 ] || refuse "not enough free memory left to write safely"
+# the memory system's automatic restart must never happen during a write. Its timer keeps sysrq-trigger open, so we can see it end
+timers() { ls -l /proc/[0-9]*/fd 2>/dev/null | grep -c ' -> /proc/sysrq-trigger$'; }
+[ -e /tmp/ram-restart-now ] && refuse "a restart was already requested"
+: > /tmp/ram-keep; n=0; while [ "$(timers)" != 0 ] && [ $n -lt 10 ]; do sleep 2; n=$((n + 1)); done
+[ "$(timers)" = 0 ] && [ -e /tmp/ram-keep ] && [ ! -e /tmp/ram-restart-now ] || refuse "the restart timer could not be stopped"
+say "the restart timer is stopped"
+REST=$((SZ / B - CUT))
+write_all() { # file [first MiB]
+	f=${2:-$CUT}
+	dd if="$1" bs=$B skip=$CUT count=$REST 2>/dev/null | put $CUT $REST || return 1
+	say "part after the present system written; CRITICAL PART STARTS"
+	dd if="$1" bs=$B count=$f 2>/dev/null | put 0 $f || { say "critical part: write error"; return 1; }
+	say "CRITICAL PART ENDS"
+	if [ "$f" -lt "$CUT" ]; then dd if="$1" bs=$B skip=$f count=$((CUT - f)) 2>/dev/null | put $f $((CUT - f)) || { say "rest of the old area: write error"; return 1; }; say "rest of the old area written"; fi
+}
+: > $W/writing || refuse "no marker could be made"
+unlock || { lock; rm -f $W/writing; RC=2; end "REFUSED, nothing was written: the target could not be unlocked"; }
+# storage can refuse writes although it is unlocked here. So first write the LAST MiB back exactly as it is (it changes nothing), and read it
+LASTM=$((SZ / B - 1)); TRIES="1 2"
+PS=$(dd if=$W/keep/old bs=$B skip=$LASTM count=1 2>/dev/null | sha256sum | cut -d' ' -f1)
+if dd if=$W/keep/old bs=$B skip=$LASTM count=1 2>/dev/null | put $LASTM 1 && [ "$(dd if=$D/t bs=$B skip=$LASTM count=1 iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$PS" ]; then say "the test write (same contents) worked"
+elif [ "$(readsum)" = "$O1" ]; then
+	lock; rm -f $W/writing; RC=2; end "REFUSED, nothing was changed: the test write did not work: $(tail -n 1 $W/dd.err | tr -cd '[:print:]' | cut -c1-100)"
+else say "the test write failed and changed something; only the original will be written"; TRIES=""; fi
+for try in $TRIES; do
+	say "writing, attempt $try"
+	if write_all $W/new $F && [ "$(readsum)" = "$SUM" ]; then
+		lock || say "NOTE the target could not be locked again"
+		rm -f $W/writing; RC=0; end "WRITTEN AND VERIFIED. The new system will start at the next restart"
+	fi
+	say "attempt $try did not verify: $(tail -n 1 $W/dd.err | tr -cd '[:print:]' | cut -c1-100)"
+done
+for try in 1 2 3; do
+	say "putting the original back, attempt $try"
+	if write_all $W/keep/old && [ "$(readsum)" = "$O1" ]; then lock; rm -f $W/writing; RC=1; end "FAILED, but the ORIGINAL is back and verified"; fi
+done
+lock; RC=3; end "FAILED AND THE ORIGINAL COULD NOT BE RESTORED. DO NOT RESTART OR UNPLUG THE ROUTER"

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs the original modem tool, one request at a time (its channel can only be opened once). TELSTRA_WAIT = time limit in seconds
+exec 9> /tmp/telstra/cli.lock; flock 9
+export LD_LIBRARY_PATH=/opt/telstra/lib
+timeout "${TELSTRA_WAIT:-25}" /opt/telstra/bin/mipc_wan_cli "$@" 2>/dev/null 9>&-

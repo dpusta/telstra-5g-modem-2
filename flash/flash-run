@@ -1,0 +1,15 @@
+#!/bin/sh
+# usage: flash-run <sha256 of the unpacked image> [first MiB]   (image in /tmp/new.gz). Runs on the memory system, detached from the computer that started it.
+# Writes the system, then restarts the router, but NEVER while the only good copy of the system may be the one in memory.
+exec < /dev/null > /dev/null 2>&1
+trap '' HUP INT TERM PIPE
+echo -1000 > /proc/$$/oom_score_adj
+/usr/sbin/telstra-flash write /tmp/new.gz "$1" "${2:-}"; rc=$?
+echo "flash-run: telstra-flash ended with $rc" > /dev/kmsg; echo $rc > /tmp/flash-rc
+# 0 = written and verified, 1 = the original is back and verified, 2 = refused. A marker means that a write did not finish cleanly
+case $rc in 0|1|2) ;; *) echo "flash-run: NOT restarting. Do not unplug the router" > /dev/kmsg; exit;; esac
+if [ -e /tmp/flash/writing ]; then echo "flash-run: an unfinished write is marked, NOT restarting. Do not unplug the router" > /dev/kmsg; exit; fi
+echo "flash-run: safe to restart, restarting in 60 seconds" > /dev/kmsg
+sleep 60
+if [ -e /tmp/flash/writing ]; then echo "flash-run: NOT restarting" > /dev/kmsg; exit; fi
+sync; echo s > /proc/sysrq-trigger; sleep 1; echo u > /proc/sysrq-trigger; sleep 2; echo b > /proc/sysrq-trigger

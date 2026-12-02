@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+START=20
+USE_PROCD=1
+start_service() {
+	[ -e /etc/telstra-mode ] && return 0
+	[ -c /dev/gpiochip0 ] && [ -x /usr/libexec/telstra/telstra-gpio ] || return 0
+	procd_open_instance
+	procd_set_param command /usr/sbin/telstra-antenna
+	procd_set_param respawn
+	procd_close_instance
+}

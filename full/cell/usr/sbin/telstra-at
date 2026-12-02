@@ -1,0 +1,7 @@
+#!/bin/sh
+# Sends read-only AT commands to the modem over MIPC (see /usr/libexec/telstra/telstra-at; it refuses anything not on its list).
+# Shares the modem channel with telstra-cli, so it takes the same lock. TELSTRA_WAIT = overall limit in seconds.
+mkdir -p /tmp/telstra; exec 9> /tmp/telstra/cli.lock; n=0
+until flock -n 9; do n=$((n+1)); [ $n -le $((${TELSTRA_WAIT:-25}*5)) ] || { echo "modem busy" >&2; exit 75; }; usleep 200000; done
+export LD_LIBRARY_PATH=/opt/telstra/lib
+timeout "${TELSTRA_WAIT:-25}" /usr/libexec/telstra/telstra-at "$@" 9>&-

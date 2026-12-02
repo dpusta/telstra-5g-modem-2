@@ -1,0 +1,49 @@
+#!/bin/sh
+# 1. Locks every storage device except our own system partition.  2. Makes checked memory copies of the modem's data.
+# The originals (IMEI, calibration, activation) are only read. If anything is wrong, /tmp/telstra/OK is not created and the modem never starts.
+T=/tmp/telstra; D=/dev/telstra-ro
+[ -e $T/ran ] && exit 0
+umask 077; mkdir -p $T/block $T/src $D; : > $T/ran
+log() { echo "telstra-data: $*" > /dev/kmsg; }
+for w in $(cat /proc/cmdline); do case "$w" in root=/dev/*) ROOT=${w#root=/dev/};; esac; done
+ok=1; bad() { ok=0; log "PROBLEM: $*"; }
+partname() { sed -n 's/^PARTNAME=//p' "/sys/class/block/$1/uevent"; }
+n=0; u=0
+for d in /sys/class/block/*; do
+	b=${d##*/}; case "$b" in ram*|zram*|loop*) continue;; esac
+	[ "$b" = "$ROOT" ] && continue
+	IFS=: read -r ma mi < "$d/dev"; [ -b "$D/$b" ] || mknod "$D/$b" b "$ma" "$mi"
+	blockdev --setro "$D/$b" 2>/dev/null
+	[ "$(blockdev --getro "$D/$b")" = 1 ] && n=$((n + 1)) || u=$((u + 1))
+done
+log "$n storage devices locked, $u not locked; only $ROOT stays writable"
+[ $u = 0 ] && [ $n -gt 0 ] || bad "storage is not locked"
+case "$(partname "$ROOT")" in *_a) S=_a;; *_b) S=_b;; *) S=""; bad "unexpected system partition";; esac
+find1() { # partition name -> the one device with that name
+	f=""; c=0; for e in /sys/class/block/*/uevent; do grep -qx "PARTNAME=$1" "$e" && { c=$((c + 1)); f=${e%/uevent}; f=${f##*/}; }; done
+	[ $c = 1 ] && echo "$f"
+}
+sig() { (cd "$1" && find . -xdev -exec ls -ldn {} + | awk '{s=$5; if ($1 ~ /^d/) s="-"; print $1,$3,$4,s,$9,$10,$11}' | sort && find . -xdev -type f -exec sha256sum {} + | sort -k 2); }
+mkdir -p /mnt/vendor
+grep -q ' /mnt/vendor tmpfs ' /proc/mounts || mount -t tmpfs -o mode=755,size=96M telstra-data /mnt/vendor || bad "no memory for the copies"
+if [ $ok = 1 ]; then
+	for m in nvcfg:nvcfg nvdata:nvdata protect1:protect_f protect2:protect_s "mcf1$S:mdota" "mcf2$S:mdota2" fibonv:fibonv; do
+		p=${m%%:*}; t=/mnt/vendor/${m##*:}; b=$(find1 "$p")
+		[ -n "$b" ] && [ ! -e "$t" ] || { bad "partition $p was not found"; continue; }
+		# on a locked device this only works if the files need no repair
+		mount -t ext4 -o ro,nodev,nosuid,noexec "$D/$b" $T/src || { bad "$p could not be opened read-only"; continue; }
+		cp -a $T/src "$t" && sig $T/src > $T/a && sig "$t" > $T/b && [ -s $T/a ] && cmp -s $T/a $T/b || bad "the copy of $p is different"
+		umount $T/src || bad "$p could not be closed"
+	done
+	for p in nvram:65536 para:1024 proinfo:6144; do
+		q=${p%%:*}; b=$(find1 "$q")
+		[ -n "$b" ] && [ "$(cat "/sys/class/block/$b/size")" = "${p##*:}" ] || { bad "partition $q was not found or has the wrong size"; continue; }
+		dd if="$D/$b" of="$T/block/$q" bs=64k 2>/dev/null && cmp -s "$D/$b" "$T/block/$q" || bad "$q could not be copied"
+	done
+	for f in CALIBRAT NVD_IMEI; do [ "$(find "/mnt/vendor/nvdata/md/NVRAM/$f" -type f 2>/dev/null | wc -l)" -ge 1 ] || bad "$f is empty"; done
+fi
+rm -f $T/a $T/b; rm -rf $D
+if [ $ok = 1 ]; then
+	/usr/sbin/telstra-sigs > $T/sigs && [ "$(grep -cE '^[0-9a-f]{64} ' $T/sigs)" -ge 4 ] && : > $T/OK && log "modem data copied and checked"
+else log "the modem will NOT be started"; fi
+exit 0

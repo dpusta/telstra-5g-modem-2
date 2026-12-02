@@ -1,0 +1,8 @@
+# The board setup runs too early to read this router's own MAC address, so set it here (the checked copies exist by now)
+m=$(tr -cd '0-9A-Fa-f:' < /mnt/vendor/nvcfg/lan_mac 2>/dev/null | tr 'A-F' 'a-f')
+echo "$m" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || exit 0
+i=0; while n=$(uci -q get "network.@device[$i].name"); do
+	[ "$n" = br-lan ] && uci set "network.@device[$i].macaddr=$m" && uci commit network
+	i=$((i + 1))
+done
+exit 0

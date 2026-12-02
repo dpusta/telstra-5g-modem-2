@@ -1,0 +1,4 @@
+#!/bin/sh /etc/rc.common
+START=05
+boot() { start; }
+start() { [ -e /etc/telstra-mode ] || /usr/sbin/telstra-data; }

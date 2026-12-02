@@ -1,0 +1,1 @@
+{ "admin/network/telstra-wifi": { "title": "Wi-Fi", "order": 15, "action": { "type": "view", "path": "telstra/wifi" }, "depends": { "acl": [ "luci-app-telstra" ], "uci": { "telstra_wifi": true } } } }

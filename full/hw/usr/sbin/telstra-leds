@@ -1,0 +1,26 @@
+#!/bin/sh
+# Status lights. status: green = running. internet: mobile internet connected. wifi: a radio is on.
+# signal: green = signal >= 72 % (stays green until it drops below 65 %), yellow (green + red) = below that, red = not connected or the modem could not be read twice
+#   in a row. Signal % = the stronger of the 4G and 5G cells, from RSRP: -125 dBm = 0 %, -75 dBm = 100 % (as on the Cellular page).
+# 5g: on while the modem reports 5G (EN-DC registration or a measured 5G cell). The modem is asked every 15 s, read-only.
+L=/sys/class/leds; on() { [ -w "$L/$1/brightness" ] && echo 255 > "$L/$1/brightness"; }; off() { [ -w "$L/$1/brightness" ] && echo 0 > "$L/$1/brightness"; }
+sig() { case "$1" in green) on signal:green; off signal:red;; yellow) on signal:green; on signal:red;; *) off signal:green; on signal:red;; esac; }
+for i in 5g:signal phone:green phone:red signal:green status:red wifi:red; do off $i; done; on status:green; on signal:red
+n=0; bad=0; col=red
+while :; do
+	if [ "$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.up 2>/dev/null)" = true ]; then on internet:single; up=1
+	else off internet:single; up=0; fi
+	w=0; for i in ra0 rai0; do [ -r /sys/class/net/$i/flags ] && [ $(( $(cat /sys/class/net/$i/flags) & 1 )) = 1 ] && w=1; done
+	[ $w = 1 ] && on wifi:green || off wifi:green
+	if [ $up = 0 ]; then col=red; off 5g:signal
+	elif [ $((n % 3)) = 0 ]; then
+		r=$([ -x /usr/sbin/telstra-at ] && TELSTRA_WAIT=8 /usr/sbin/telstra-at "AT+COPS?" AT+ECSQ 2>/dev/null | tr -d '\r' | awk -F'[:,]' '
+			/^\+COPS:/ && $5 + 0 == 13 { g = 1 }
+			/^\+ECSQ:/ && ($9 + 0 == 4096 || $9 + 0 == 32768) && $8 + 0 < 0 { p = int(($8 / 4 + 125) * 2); if (p > 100) p = 100; if (p < 0) p = 0; if (p > best) best = p; ok = 1; if ($9 + 0 == 32768) g = 1 }
+			END { if (ok) print best, g + 0 }')
+		if [ -n "$r" ]; then bad=0; set -- $r; if [ "$1" -ge 72 ]; then col=green; elif [ "$1" -lt 65 ] || [ $col != green ]; then col=yellow; fi; [ "$2" = 1 ] && on 5g:signal || off 5g:signal
+		else bad=$((bad + 1)); [ $bad -ge 2 ] && { col=red; off 5g:signal; }; fi
+	fi
+	sig $col
+	n=$((n + 1)); sleep 5
+done

@@ -1,0 +1,52 @@
+Subject: ubusd_id: fall back to /dev/urandom on kernels without GRND_INSECURE
+
+diff --git a/ubusd_id.c b/ubusd_id.c
+index 1e4edad..6e9c25c 100644
+--- a/ubusd_id.c
++++ b/ubusd_id.c
+@@ -11,6 +11,7 @@
+  * GNU General Public License for more details.
+  */
+ 
++#include <errno.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+@@ -27,9 +28,7 @@
+ #include "ubusmsg.h"
+ #include "ubusd_id.h"
+ 
+-#ifndef __linux__
+ static int random_fd = -1;
+-#endif
+ 
+ static ssize_t read_random(void *buf, size_t len)
+ {
+@@ -39,17 +38,23 @@ static ssize_t read_random(void *buf, size_t len)
+ 	 * GRND_INSECURE returns bytes without blocking on the CRNG, so
+ 	 * ubusd does not stall boot on boards whose pool seeds late.
+ 	 */
+-	return getrandom(buf, len, GRND_INSECURE);
+-#else
++	ssize_t ret = getrandom(buf, len, GRND_INSECURE);
++
++	/*
++	 * Kernels older than 5.6 reject GRND_INSECURE. /dev/urandom never
++	 * blocks there either, so use it instead of dropping every client.
++	 */
++	if (ret >= 0 || (errno != EINVAL && errno != ENOSYS))
++		return ret;
++#endif
+ 	if (random_fd < 0) {
+-		random_fd = open("/dev/urandom", O_RDONLY);
++		random_fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+ 		if (random_fd < 0) {
+ 			perror("open /dev/urandom");
+ 			return -1;
+ 		}
+ 	}
+ 	return read(random_fd, buf, len);
+-#endif
+ }
+ 
+ static int ubus_cmp_id(const void *k1, const void *k2, void *ptr)

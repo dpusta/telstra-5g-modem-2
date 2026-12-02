@@ -1,0 +1,1 @@
+{ "admin/network/telstra-cellular": { "title": "Cellular", "order": 14, "action": { "type": "view", "path": "telstra/cellular" }, "depends": { "acl": [ "luci-app-telstra-cell" ] } } }

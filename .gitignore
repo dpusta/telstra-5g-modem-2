@@ -1,0 +1,13 @@
+# build outputs and anything containing the router's own (vendor) files or personal data: never commit
+/out/
+/work/
+/sdk-out/
+*.img
+*.img.gz
+*.bin
+*.tgz
+*.apk
+*PRIVATE*
+results-*/
+router_known_hosts
+.DS_Store

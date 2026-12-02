@@ -1,0 +1,68 @@
+# Installing
+
+**Read [FINDINGS.md](FINDINGS.md) §11–12 first.** There is no proven way to recover a bricked AW1000 Ultra. Everything
+below is designed to fail safe, but a power cut during the few critical seconds can still brick the router.
+
+What is written: **only `rootfs_b` (partition 41)**, the partition the router already starts from. Bootloaders, kernel,
+modem firmware, slot control (`misc`), activation (`proinfo`), IMEI/calibration and slot A are never touched. The stock
+system in slot A stays as it is (but the router does not fall back to it automatically: slot B is marked successful).
+
+## First install (from the stock firmware)
+
+The tools in `ram/`, `cold/` and `flash/` do this in one supervised run from a Mac (Wi-Fi) or a Linux PC (cable):
+
+1. **Cold start into memory.** A one-time start script (`cold/S000zcoldtest`, removes itself before doing anything) runs
+   right after the stock system mounts its storage and before it starts the modem, Wi-Fi or `hw_nat`. It switches to
+   a memory-only copy of our system (`ram/ram-switch.sh`, `ram/start.sh`). Storage is locked read-only; the router's own
+   vendor files are copied from the stock system and checked against `ram/modem.list`.
+2. **Real hardware checks** from memory: all drivers, modem data, mobile internet, both Wi-Fi radios, watchdog, IMEI /
+   calibration / activation copies unchanged, kernel crash flags clear. Any failure: the router restarts into the stock
+   system, nothing was written.
+3. **Flash.** `flash/telstra-flash` checks the image, makes a same-contents test write (if the storage refuses writes,
+   nothing changed), then writes everything after the critical part first, then the **critical part** (the first F MiB,
+   proven by `check-first.py`; 17 MiB for the tested image, about 0.2 s), and verifies every part by reading it back
+   with direct I/O. On a failure it writes the old data back. `flash/flash-run` restarts only when that is safe.
+4. **First start from storage** and the same checks again; then a second restart to show the settings are kept.
+
+```sh
+./build.sh setup rootfs_b.img && ./build.sh image
+ssh-keyscan -t rsa 192.168.1.1 > router_known_hosts     # check it is really your router
+./make-install-bundle.sh out/telstra-image5-PRIVATE.img router_known_hosts
+cd out/install-bundle-PRIVATE
+DRYRUN=1 ./run-flash-mac.sh     # copies and checks everything, writes nothing, restarts nothing
+./run-flash-mac.sh              # the real install; do not unplug the router until it says so
+```
+
+The Mac script asks for the stock root password through SSH (the router's host key is checked first). Optional:
+`AVOID_HOST=<ip>` stops the run if that device (e.g. a file server) is on, because Wi-Fi is open during the test.
+`ram/linux/run-test.sh` is the wired Linux variant of the memory test.
+
+After the install: no root password and an open Wi-Fi called `OpenWrt` (and `OpenWrt-24` on 2.4 GHz). Set both right
+away; Wi-Fi changes apply after a restart.
+
+## Upgrades (from this system)
+
+LuCI → System → Backup / Flash firmware → upload `telstra-upgradeN-PRIVATE.bin`, keep settings. Or on the router:
+`sysupgrade -v /tmp/telstra-upgradeN-PRIVATE.bin`. `upgrade/run-upgrade-mac.sh` does the same from a Mac with checks
+before and after, and saves a settings backup on the Mac first.
+
+What `full/upgrade/platform.sh` does:
+
+* refuses anything that is not a `telstra-meteor2-p41-v1` upgrade file, or a router that did not start from
+  `rootfs_b` (`PARTNAME=rootfs_b`, board `telstra,meteor2`), or an image whose system lacks `/bin/modem_status` or the
+  start guard (it mounts the new squashfs to check);
+* in OpenWrt's memory-only upgrade stage: unpacks and checksums the image, adds the settings backup to the new image's
+  settings area, keeps a copy of the old first C MiB, makes a same-contents test write, writes everything after the
+  first C MiB, then the first C MiB (the critical part, C ≈ 8), verifies each part and the whole partition, and writes
+  the old part back if the critical part fails. A power cut before the critical part leaves the old system startable
+  (without its settings).
+
+Tested in QEMU (image 4 → 5 and 5 → 5 with kept settings, refusals, power cuts in both phases). On the real router,
+so far only the router's own pre-upgrade check (dry run) has run; the first install (image 4) used the path above.
+
+## Never
+
+* the stock `sysupgrade`/LuCI firmware update on the stock system (it rewrites slot A, bootloaders and `misc`);
+* anything that writes partitions other than `rootfs_b`;
+* a USB-A to USB-A cable;
+* cutting power during an install, an upgrade, or a settings restore.

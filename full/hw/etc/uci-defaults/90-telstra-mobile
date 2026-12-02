@@ -1,0 +1,8 @@
+uci -q batch <<C
+set network.wan=interface
+set network.wan.proto='telstra'
+set network.wan.apn='internet'
+set network.wan.roaming='0'
+commit network
+C
+exit 0
