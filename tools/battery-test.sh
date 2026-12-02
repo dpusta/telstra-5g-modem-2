@@ -12,7 +12,7 @@ KL0=$(E 'dmesg | wc -l'); say "start: boot ${B0:0:8}, uptime $(E 'cut -d. -f1 /p
 
 say "##### 1. system health"
 s=$(E 'echo "$(tr " " "\n" < /proc/cmdline | grep ^root=) $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)"'); [ "$s" = "root=/dev/mmcblk0p41 overlay ext4 rw" ] && ck "runs from p41 with the settings area" ok || ck "runs from p41 with the settings area" no "$s"
-n=$(E 'grep -c . /proc/modules'); [ "$n" = 50 ] && ck "all 50 drivers loaded" ok || ck "all 50 drivers loaded" no "$n"
+n=$(E 'grep -c . /proc/modules'); w=$(E 'grep -c . /etc/modules.d/10-telstra'); [ "$n" = "$w" ] && ck "all $w listed drivers loaded" ok || ck "all $w listed drivers loaded" no "$n"
 t=$(E 'cat /proc/sys/kernel/tainted'); [ $(( t & 160 )) = 0 ] && ck "no memory-error or crash flags" ok "tainted=$t" || ck "no memory-error or crash flags" no "tainted=$t"
 E 'ubus call system watchdog' | grep -q '"running"' && ck "hardware watchdog running" ok || ck "hardware watchdog running" no
 g=$(E 'logread | grep -c "bootguard: start marked as successful"'); [ "${g:-0}" -ge 1 ] && ck "start guard marked this start successful" ok || ck "start guard marked this start successful" no

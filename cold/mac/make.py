@@ -45,7 +45,7 @@ r('''	ck "same kernel session, no restart" "$B1" "$(N 'cat /proc/sys/kernel/rand
 	ck "our one-time script ran once and cleaned up before the switch" "1 1 1" "$(N 'for x in "removed itself and checked" "nothing is left in storage" "coldtest: switching"; do dmesg | grep -c "$x"; done' | tr '\\n' ' ' | sed 's/ $//')"
 	ck "the original modem programs never started in this session" 0 "$(N 'dmesg | sed "/ramsys: disconnecting/q" | grep -cE "ccci_mdinit|ccci_fsd\\]"')"
 	for i in $(seq 1 12); do miss=$(N 'for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules || echo -n "$m "; done; echo checked'); [ "$miss" = checked ] && break; sleep 5; done
-	ck "our system loaded all 45 router drivers by itself (missing ones are listed)" "45 checked" "$(N 'wc -l < /etc/modules.d/10-telstra' | tr -d ' ') $miss"
+	ck "our system loaded all 47 router drivers by itself (missing ones are listed)" "47 checked" "$(N 'wc -l < /etc/modules.d/10-telstra' | tr -d ' ') $miss"
 	ck "hw_nat is loaded" 1 "$(N 'grep -c "^hw_nat " /proc/modules')"
 	# the checks above are reported, but only the safety checks below decide whether the Wi-Fi and mobile tests may run
 	early=$bad; bad=0; say "kernel log still starts at the beginning of this start: $(N 'dmesg | grep -c "Booting Linux"') (0 = early lines are gone, so the log checks above can fail for that reason alone)"

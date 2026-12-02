@@ -23,6 +23,7 @@ from **your own router's firmware** at build time; none of them are in this repo
 | Wi-Fi (MT7915, 2.4 + 5 GHz) | own LuCI page; settings apply after a restart (restarting the vendor driver while running corrupted memory in tests) |
 | Status lights | signal green/yellow/red by signal %, 5G light on while on 5G, internet, Wi-Fi |
 | Antenna switch | actually works (the stock firmware's switch never did: see FINDINGS) |
+| UPnP IGD / PCP / NAT-PMP | official `luci-app-upnp` + `miniupnpd-iptables`, off by default (with carrier-grade NAT it only helps inside your network) |
 | Firmware upgrades from LuCI | System → Backup / Flash firmware, "keep settings"; writes only `rootfs_b`, critical window ~8 MiB |
 | Start guard + rescue | counts failed starts; after 3, a memory-only rescue system with wired SSH |
 | Storage lock | every partition except the system partition is set read-only at start |

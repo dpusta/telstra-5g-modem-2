@@ -94,7 +94,7 @@ if [ $part = a ]; then
  ck "removed itself first, then switched once" "1 1 1 1" "$(cnt 'coldtest: removed itself and checked') $(cnt 'nothing is left in storage') $(cnt 'coldtest: switching') $(cnt 'ramsys: starting')"
  ck "the original modem start never ran" 0 "$(cnt 'VMMARK original modem start')"; ck "runs from memory, nothing from storage is attached" "tmpfs 0" "$(N 'echo $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(grep -cE "^/dev/(root|vd|loop)" /proc/mounts)')"
  ck "storage locked (number NOT locked)" 0 "$(N 'n=0; for d in /sys/class/block/vd*; do [ "$(cat $d/ro)" = 1 ] || n=$((n+1)); done; echo $n')"
- ck "all ${NDRV:-44} original drivers were copied and match" "${NDRV:-44} 0" "$(N 'n=0; b=0; while read -r h p d; do case $d in *.ko) if [ "$(sha256sum /$d | cut -d" " -f1)" = "$h" ]; then n=$((n+1)); else b=$((b+1)); fi;; esac; done < /ram/full.list; echo $n $b')"
+ ck "all ${NDRV:-46} original drivers were copied and match" "${NDRV:-46} 0" "$(N 'n=0; b=0; while read -r h p d; do case $d in *.ko) if [ "$(sha256sum /$d | cut -d" " -f1)" = "$h" ]; then n=$((n+1)); else b=$((b+1)); fi;; esac; done < /ram/full.list; echo $n $b')"
  for i in $(seq 1 30); do [ "$(N 'ubus call network.interface.wan status | jsonfilter -e @.up')" = true ] && break; sleep 3; done
  ck "our modem data step worked and the stand-in modem connects" "ok true" "$(N 'echo $([ -e /tmp/telstra/OK ] && echo ok || echo not-ok) $(ubus call network.interface.wan status | jsonfilter -e @.up)')"
  h1=$(cat d.img v.img u.img | sha256sum | cut -c1-16); sleep 20; ck "no disk changes while our system runs" "$h1" "$(cat d.img v.img u.img | sha256sum | cut -c1-16)"

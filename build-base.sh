@@ -5,14 +5,14 @@ T=/b/tools; N=/b/new; rm -rf $T/tmp/new $T/tmp/stub $N; mkdir -p $T/tmp/new $T/t
 APK="chroot $T /usr/bin/apk --root /tmp/new --arch aarch64_cortex-a53 --keys-dir /etc/apk/keys --repositories-file /tmp/repos"
 # 1) kernel-driver claims: every listed driver must exist in the router's own module folder (or be built in)
 M=/b/root/lib/modules/4.19.190
-for m in x_tables ip_tables iptable_filter iptable_mangle ip6_tables ip6table_filter ip6table_mangle iptable_nat ip6table_nat nf_conntrack nf_nat nf_nat_ipv4 nf_nat_ipv6 nf_defrag_ipv4 nf_defrag_ipv6 xt_conntrack xt_state xt_nat xt_tcpudp xt_limit xt_mac xt_comment xt_multiport xt_mark xt_time xt_LOG xt_TCPMSS ipt_REJECT ip6t_REJECT ipt_MASQUERADE xt_REDIRECT xt_CT nf_reject_ipv4 nf_reject_ipv6 nf_log_ipv4; do
+for m in x_tables ip_tables iptable_filter iptable_mangle ip6_tables ip6table_filter ip6table_mangle iptable_nat ip6table_nat nf_conntrack nfnetlink nf_conntrack_netlink nf_nat nf_nat_ipv4 nf_nat_ipv6 nf_defrag_ipv4 nf_defrag_ipv6 xt_conntrack xt_state xt_nat xt_tcpudp xt_limit xt_mac xt_comment xt_multiport xt_mark xt_time xt_LOG xt_TCPMSS ipt_REJECT ip6t_REJECT ipt_MASQUERADE xt_REDIRECT xt_CT nf_reject_ipv4 nf_reject_ipv6 nf_log_ipv4; do
   [ -e $M/$m.ko ] || grep -qx "kernel/.*/$m.ko" $M/modules.builtin 2>/dev/null || { echo "MISSING ROUTER DRIVER: $m"; miss=1; }
 done
 [ -z "${miss:-}" ] && echo "router has every firewall driver we claim" || exit 1
 cp /exp/work/telstra-vendor-kernel.apk $T/tmp/telstra-vendor-kernel.apk
 $APK add --initdb --no-network --allow-untrusted /tmp/telstra-vendor-kernel.apk 2>&1 | tail -1
 # 2) official, signature-checked packages only
-P="base-files busybox procd netifd fstools block-mount ubox ubus ubusd uci logd mtd urngd dropbear ca-bundle apk-mbedtls uclient-fetch libustream-mbedtls dnsmasq firewall iptables-zz-legacy ip6tables-zz-legacy odhcp6c odhcpd-ipv6only uhttpd uhttpd-mod-ubus luci-light luci-app-firewall luci-proto-ipv6 jsonfilter swconfig e2fsprogs blkid blockdev coreutils-timeout ip-full libstdcpp6 zlib"
+P="base-files busybox procd netifd fstools block-mount ubox ubus ubusd uci logd mtd urngd dropbear ca-bundle apk-mbedtls uclient-fetch libustream-mbedtls dnsmasq firewall iptables-zz-legacy ip6tables-zz-legacy odhcp6c odhcpd-ipv6only uhttpd uhttpd-mod-ubus luci-light luci-app-firewall luci-app-upnp miniupnpd-iptables luci-proto-ipv6 jsonfilter swconfig e2fsprogs blkid blockdev coreutils-timeout ip-full libstdcpp6 zlib"
 rm -rf $T/tmp/new/var; mkdir -p $T/tmp/new/tmp; ln -s tmp $T/tmp/new/var   # placeholder; base-files installs the real link
 if ! $APK --no-cache add --no-scripts $P > /b/add.log 2>&1; then grep -vE '^\(' /b/add.log | head -40; echo "INSTALL FAILED"; exit 1; fi
 tail -1 /b/add.log

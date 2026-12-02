@@ -27,4 +27,4 @@ grep -q "return m.render();" "$W" || { echo "wifi.js changed unexpectedly"; exit
 sed -i "s#\t\treturn m.render();#\t\treturn m.render().then(function(n) { n.insertBefore(E('div', { 'class': 'alert-message warning' }, _('Saved Wi-Fi settings take effect only after the router restarts (System > Reboot). \"No changes\" after saving is normal: the settings are saved.')), n.firstChild); return n; });#" "$W"
 grep -q "alert-message warning" "$W" || { echo "Wi-Fi note not added"; exit 1; }
 sh -n "$R/lib/upgrade/platform.sh"; sh -n "$R/usr/libexec/rpcd/telstra-cell"
-echo "image 5 additions done"
+echo "image additions done (version ${VERSION:-5})"

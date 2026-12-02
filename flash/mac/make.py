@@ -10,7 +10,7 @@ a=s.index('\tif [ "$MODE" = wifi ] && [ $bad = 0 ]; then'); z=s.index('elif [ -n
 s=s[:a]+r'''	IS=$(cat image.sum); rc=""; wrote=""
 	P(){ timeout 150 ssh -q -F /dev/null -p $PORT -i "$W/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/new_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=6 root@$R "$@" 2>/dev/null; }
 	DRV=$(N 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo "$n $(grep -c "^hw_nat " /proc/modules)"')
-	ck "all 45 drivers are loaded, including hw_nat (required)" "45 1" "$DRV"
+	ck "all 47 drivers are loaded, including hw_nat (required)" "47 1" "$DRV"
 	if [ $bad = 0 ]; then
 		say "waiting for Wi-Fi and mobile internet (this start must be healthy before anything is written)"
 		t1=$(el); st=""; while [ $(( $(el)-t1 )) -lt 240 ]; do
@@ -73,7 +73,7 @@ s=s[:a]+r'''	IS=$(cat image.sum); rc=""; wrote=""
 			done
 			ck "$1: modem data, mobile internet, both radios, and start marked as successful" "data-ok wan=true eth0 eth1 ra0 rai0 healthy" "$fs"
 			ck "$1: runs from storage (root, settings area)" "overlay ext4 rw" "$(E 'echo $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)')"
-			ck "$1: all 50 drivers, including hw_nat" "50 1" "$(E 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo "$n $(grep -c "^hw_nat " /proc/modules)"')"
+			ck "$1: all 52 drivers, including hw_nat" "52 1" "$(E 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo "$n $(grep -c "^hw_nat " /proc/modules)"')"
 			ck "$1: only our own partition can be written" "mmcblk0p41" "$(E 'echo $(for d in /sys/class/block/mmcblk0*; do [ "$(cat $d/ro)" = 0 ] && echo ${d##*/}; done)')"
 			ck "$1: activation check passed, or is not reported" ok "$(E 'if [ -e /proc/ccci_res ]; then [ "$(cat /proc/ccci_res)" = success ] && echo ok || cat /proc/ccci_res; else echo ok; fi')"
 			ck "$1: firewall blocks by default; mobile side is rejected" "DROP 1" "$(E 'echo $(iptables -S INPUT | sed -n "1s/.* //p") $(iptables -S zone_wan_input | grep -c zone_wan_src_REJECT)')"

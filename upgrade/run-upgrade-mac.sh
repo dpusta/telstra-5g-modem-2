@@ -35,7 +35,7 @@ ck(){ [ "$2" = "$3" ] && say "PASS $1" || say "FAIL $1 (wanted '$2', got '$3')";
 ck "runs from rootfs_b with its settings area" "root=/dev/mmcblk0p41 overlay ext4 rw" "$(S 'echo $(tr " " "\n" < /proc/cmdline | grep ^root=) $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)' </dev/null)"
 ck "settings kept (Wi-Fi names unchanged)" "$(tar -xzOf "$OUT/settings-backup-PRIVATE.tgz" etc/config/telstra_wifi | grep -c ssid) $(tar -xzOf "$OUT/settings-backup-PRIVATE.tgz" etc/config/telstra_wifi | md5)" "$(S 'grep -c ssid /etc/config/telstra_wifi' </dev/null) $(S 'cat /etc/config/telstra_wifi' </dev/null | md5)"
 ck "settings backup cleaned up" absent "$(S '[ -e /sysupgrade.tgz ] && echo present || echo absent' </dev/null)"
-ck "all 50 drivers loaded" 50 "$(S 'grep -c . /proc/modules' </dev/null)"
+ck "every listed driver loaded" "$(S 'grep -c . /etc/modules.d/10-telstra' </dev/null)" "$(S 'grep -c . /proc/modules' </dev/null)"
 ck "Cellular page backend" telstra-cell "$(S 'ubus list telstra-cell' </dev/null)"
 ck "mobile internet up" true "$(S 'ifstatus wan | jsonfilter -e @.up' </dev/null)"
 ck "kernel crash flags clear" 0 "$(S 'echo $(( $(cat /proc/sys/kernel/tainted) & 160 ))' </dev/null)"

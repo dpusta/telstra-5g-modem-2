@@ -4,13 +4,13 @@ set -euo pipefail
 R=$1; O=/b/root; KV=4.19.190
 cp -a /exp/full/hw/. "$R/"; (cd /exp/full/hw && find . -type f) | while read -r f; do chown 0:0 "$R/$f"; done
 # drivers, in the worked-out order
-[ "$(wc -l < /exp/data/modules.order)" = 44 ] || { echo "driver list is not the expected one"; exit 1; }
+[ "$(wc -l < /exp/data/modules.order)" = 46 ] || { echo "driver list is not the expected one"; exit 1; }
 mkdir -p "$R/lib/modules/$KV"; while read -r m; do install -m 644 "$O/lib/modules/$KV/$m.ko" "$R/lib/modules/$KV/"; done < /exp/data/modules.order
 mkdir -p "$R/etc/modules.d"; cp /exp/data/modules.order "$R/etc/modules.d/10-telstra"
 # optional: the original traffic offload driver, loaded between mtk_warp and mt_wifi (the same place as in the cold-start test)
 if [ "${HWNAT:-}" = 1 ]; then
 	install -m 644 "$O/lib/modules/$KV/hw_nat.ko" "$R/lib/modules/$KV/"; sed -i 's/^mtk_warp$/mtk_warp\nhw_nat/' "$R/etc/modules.d/10-telstra"
-	[ "$(grep -A1 -x mtk_warp "$R/etc/modules.d/10-telstra" | tail -1) $(wc -l < "$R/etc/modules.d/10-telstra")" = "hw_nat 45" ] || { echo "hw_nat was not added correctly"; exit 1; }
+	[ "$(grep -A1 -x mtk_warp "$R/etc/modules.d/10-telstra" | tail -1) $(wc -l < "$R/etc/modules.d/10-telstra")" = "hw_nat 47" ] || { echo "hw_nat was not added correctly"; exit 1; }
 fi
 # flash image only (the memory images start after the original system, so they don't need this)
 if [ "${FLASHIMG:-}" = 1 ]; then
@@ -23,7 +23,7 @@ if [ "${FLASHIMG:-}" = 1 ]; then
 	E="fibocom_pcb_verison_driver fibocom_pin_driver fibocom_rf_set_driver slic_driver"
 	for m in $E gps_drv; do install -m 644 "$O/lib/modules/$KV/$m.ko" "$R/lib/modules/$KV/"; done
 	{ for m in $E; do echo $m; done; sed 's/^mtk_warp$/gps_drv\nmtk_warp/' "$R/etc/modules.d/10-telstra"; } > "$R/etc/modules.d/new" && mv "$R/etc/modules.d/new" "$R/etc/modules.d/10-telstra"
-	[ "$(wc -l < "$R/etc/modules.d/10-telstra") $(grep -A1 -x gps_drv "$R/etc/modules.d/10-telstra" | tail -1) $(head -1 "$R/etc/modules.d/10-telstra")" = "50 mtk_warp fibocom_pcb_verison_driver" ] || { echo "the early drivers were not added correctly"; exit 1; }
+	[ "$(wc -l < "$R/etc/modules.d/10-telstra") $(grep -A1 -x gps_drv "$R/etc/modules.d/10-telstra" | tail -1) $(head -1 "$R/etc/modules.d/10-telstra")" = "52 mtk_warp fibocom_pcb_verison_driver" ] || { echo "the early drivers were not added correctly"; exit 1; }
 fi
 mkdir -p "$R/lib/firmware"; install -m 644 $O/lib/firmware/mt7915_patch_e2_hdr.bin "$R/lib/firmware/"
 # modem and cooling programs: unmodified and private to them
