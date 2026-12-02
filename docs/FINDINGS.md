@@ -124,6 +124,16 @@ connection is a local AT socket on 127.0.0.1. MediaTek's official MIPC headers c
 `full/at/telstra-at.c` (request 3, text TLV 0x8100, result TLV 0). Caveat: the binaries in use are 2025 builds; the source
 is from 2021. The SDK itself is not redistributed here.
 
+### Kernel compared with Fibocom's source
+
+Building the SDK's kernel source (4.19.190) with the router kernel's own configuration (1,769 of its 1,773 settings
+apply; the odd one out besides build/debug details is `CONFIG_MTK_CUSTOM_VERIFY`) and comparing functions and direct
+calls with the router's kernel leaves exactly these additions: 15 functions that exist nowhere in Fibocom's source,
+all belonging to the licence lock and its `/proc/ccci_*` status files and a `chipid` attribute, hooked in at three
+places (`kernel_init`, `prepare_namespace` for the `/bin/modem_status` check, `mtk_devinfo_probe`). No other function
+was added and no other new call appears in about 47,800 shared functions. Limit: changes inside a function that add no
+call, and data changes, cannot be seen this way (the router kernel was built with GCC 7.5, the reference with GCC 11).
+
 ## 5. Activation lock (`proinfo`)
 
 `kernel_init` runs an RSA check of an activation code read raw from `proinfo` (p14; `mtdpath=/dev/mmcblk0p14` on the
