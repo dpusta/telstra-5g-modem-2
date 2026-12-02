@@ -8,6 +8,8 @@ firmware were not audited, and nothing here proves a unit clean or compromised.
 * **Kernel modification:** the kernel refuses to start unless `/bin/modem_status` exists (FINDINGS §4), and runs an RSA
   activation check against `proinfo` (FINDINGS §5). `modem_status` and three other packed programs (`modem_webapi`,
   `tailscaled`, `xray`) contain the string `HNXYWIFI` where a packer marker would normally be.
+* **Open root telnet:** `/etc/init.d/telnetd` is enabled at start and runs `telnetd -F -l /bin/ash`, i.e. a root shell
+  **without a password** on TCP port 23 for anyone on the local network.
 * **Third-party software in the system:** proxy/tunnel packages (OpenClash, PassWall, PassWall2, SSR-Plus, xray,
   hysteria, kcptun), WireGuard, a Tailscale client with LuCI app (its service comes back after a factory reset because
   it is in the read-only system), `3ginfo-lite` with pages to change the IMEI and send raw AT commands, SMS forwarding,
