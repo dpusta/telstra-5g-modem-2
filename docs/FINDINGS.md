@@ -112,6 +112,18 @@ Fibocom FG360 SP-Flash packages (EAU-00 and NA variants, modem builds from 2021)
   rebuilt elsewhere (only build paths differ); `mipc_wan_cli` and `libmipc_msg` have small feature additions; two are
   plain OpenWrt 19.07 libraries.
 
+### Checked against Fibocom's FG360 SDK
+
+A copy of Fibocom's FG360 SDK (`mp1.V1.0.13`, 2021) also circulates. Its kernel source has **no** `/bin/modem_status`
+check, **no** licence lock and **no** `/proc/ccci_*` status files, so those were added on top of Fibocom's SDK. The SDK has
+source for nearly every vendor program and driver this system runs (`ccci_mdinit`, `ccci_fsd`, `nvram_daemon`/`libnvram`,
+`mtk_netagent`, `libccci`, `mipc_wan_cli`, `hw_nat`, `mt_wifi`, `conninfra`, the Fibocom drivers). A read-only review of
+those sources found no outbound network connections or downloads: shell commands are only used for debug logs and for
+routes/MTU on the mobile interface, `netagent` reserves local ports for the modem's own services, and `mipc_wan_cli`'s TCP
+connection is a local AT socket on 127.0.0.1. MediaTek's official MIPC headers confirm the AT-over-MIPC constants used by
+`full/at/telstra-at.c` (request 3, text TLV 0x8100, result TLV 0). Caveat: the binaries in use are 2025 builds; the source
+is from 2021. The SDK itself is not redistributed here.
+
 ## 5. Activation lock (`proinfo`)
 
 `kernel_init` runs an RSA check of an activation code read raw from `proinfo` (p14; `mtdpath=/dev/mmcblk0p14` on the

@@ -1,6 +1,7 @@
 /* telstra-at: send ONE AT command to the modem over MediaTek MIPC (MIPC_SYS_AT_REQ = 3, text TLV 0x8100) using the
  * router's own /opt/telstra/lib/libmipc_msg.so, and print the modem's reply. Protocol taken from the original
- * ql_ril_service (0x418e50) and mipc_wan_cli by static analysis.
+ * ql_ril_service (0x418e50) and mipc_wan_cli by static analysis; the values match MediaTek's MIPC headers
+ * (MIPC_SYS_AT_REQ = 3, MIPC_SYS_AT_REQ_T_ATCMD / MIPC_SYS_AT_CNF_T_ATCMD = 0x8100, MIPC_T_RESULT = 0).
  * SAFETY: only commands in the read-only allowlist below are sent; everything else is refused before MIPC is opened.
  * Callers must hold /tmp/telstra/cli.lock (see telstra-at wrapper), because the MIPC channel is shared with telstra-cli. */
 #include <dlfcn.h>
