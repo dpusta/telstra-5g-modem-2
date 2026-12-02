@@ -5,7 +5,7 @@ E(){ timeout ${ET:-25} ssh -q -F /dev/null -p 22 -o PubkeyAuthentication=no -o P
 say(){ echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }
 P=0; F=0; ck(){ if [ "$2" = ok ]; then P=$((P+1)); say "PASS $1${3:+ ($3)}"; else F=$((F+1)); say "FAIL $1${3:+ ($3)}"; fi; }
 temps(){ E 'for z in /sys/class/thermal/thermal_zone*; do case "$(cat $z/type)" in soc_max|ltepa_ntc|nrpa_ntc|rf_ntc|md_rf|pmic) echo -n "$(cat $z/type)=$(( $(cat $z/temp) / 1000 )) ";; esac; done'; }
-reg(){ E 'telstra-cli --show_register_detail' | sed -E 's/cell_id:[0-9]+//; s/denial_reason:[0-9]+ max_data_calls:[0-9]+ vops:[0-9]+ emergency_bearer:[0-9]+ //; s/MIPC_NW_REGISTER_STATE_//'; }
+reg(){ E 'telstra-at "AT+COPS?" "AT+CEREG?"' | tr -d '\r' | awk -F'[:,]' '/^\+COPS:/{a=$5+0} /^\+CEREG:/{r=$3+0} END{printf "registration %s, access technology %s%s", (r==1?"home":(r==5?"roaming":r)), a, (a==13?" (5G NSA)":"")}'; }
 BAD='Bad page|Oops|BUG:|Unable to handle|scp_A_wdt|SCP_A wdt|MBOX Error|mtk_mbox|Kernel panic|watchdog: BUG|soft lockup|hard LOCKUP|rcu_sched self-detected|hung_task|Invalid type\(32\)|out of memory|Out of memory|oom-kill|ccci.*(EE|exception|reset)|MD_EX|md_ee'
 B0=$(E 'cat /proc/sys/kernel/random/boot_id'); [ -n "$B0" ] || { say "STOPPED: no contact with the router"; exit 1; }
 KL0=$(E 'dmesg | wc -l'); say "start: boot ${B0:0:8}, uptime $(E 'cut -d. -f1 /proc/uptime')s"
@@ -31,8 +31,8 @@ lu=$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://$R/cgi-bin/luci/); ck "
 
 say "##### 3. mobile network and 5G"
 st=$(E 'ubus call network.interface.wan status'); echo "$st" | grep -q '"up": true' && ck "mobile connection (wan) up" ok || ck "mobile connection (wan) up" no
-r=$(reg); say "registration: $r"; echo "$r" | grep -q "^status:HOME" && ck "registered on the home network" ok || ck "registered on the home network" no "$r"
-echo "$r" | grep -q "endc:1 dcnr_restricted:0" && say "5G NSA: the cell offers it and the SIM is allowed (does NOT prove the 5G layer is active)" || say "5G NSA: NOT offered or restricted on this cell"
+r=$(reg); say "registration: $r"; echo "$r" | grep -q "registration home" && ck "registered on the home network" ok || ck "registered on the home network" no "$r"
+echo "$r" | grep -q "5G NSA" && say "5G NSA in use (access technology 13)" || say "not on 5G NSA right now"
 say "network mode: $(E 'telstra-cli --nw_get_rat')"
 
 say "##### 4. internet, DNS, time"

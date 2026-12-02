@@ -16,6 +16,28 @@ install -D -m 755 /exp/out/telstra-at "$R/usr/libexec/telstra/telstra-at"
 # antenna switch tool (full/gpio/telstra-gpio.c): the vendor mt_gpio file is read-only, so the switch needs /dev/gpiochip0
 [ -f /exp/out/telstra-gpio ] || { echo "build telstra-gpio first"; exit 1; }
 install -D -m 755 /exp/out/telstra-gpio "$R/usr/libexec/telstra/telstra-gpio"
+# optional (FIBOCOM=1, after setup/prepare-fibocom.sh): use Fibocom's own builds for the vendor files the reseller firmware
+# had rebuilt (Wi-Fi driver, conninfra, mtk_warp, gps, mtk_netagent, mipc_wan_cli, libmipc_msg) and take every library
+# the vendor programs need from the same Fibocom package
+if [ "${FIBOCOM:-}" = 1 ]; then
+	F=/b/fibocom-root; KV=4.19.190; [ -d $F ] || { echo "run setup/prepare-fibocom.sh first"; exit 1; }
+	while read -r h p; do [ "$(sha256sum < $F/$p | cut -d' ' -f1)" = "$h" ] || { echo "Fibocom file differs from the pinned one: $p"; exit 1; }; done < /exp/data/fibocom-na.list
+	for m in conninfra mtk_warp gps_drv mt_wifi; do install -m 644 $F/lib/modules/$KV/$m.ko "$R/lib/modules/$KV/$m.ko"; done
+	for b in mtk_netagent mipc_wan_cli; do install -m 755 $F/usr/bin/$b "$R/opt/telstra/bin/$b"; done
+	for b in "$R"/opt/telstra/bin/*; do cmp -s "$b" "$F/usr/bin/${b##*/}" || { echo "not Fibocom's build: ${b##*/}"; exit 1; }; done
+	rm -f "$R"/opt/telstra/lib/*
+	need() { readelf -dW "$1" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'; }
+	have() { [ -e "$R/opt/telstra/lib/$1" ] || [ -e "$R/lib/$1" ] || [ -e "$R/usr/lib/$1" ]; }
+	changed=1; while [ $changed = 1 ]; do changed=0
+		for x in "$R"/opt/telstra/bin/* "$R"/opt/telstra/lib/*; do [ -f "$x" ] || continue
+			for l in $(need "$x"); do
+				case $l in libc.so|libgcc_s.so.1|libstdc++.so.6) have $l || { echo "base system lacks $l"; exit 1; }; continue;; esac
+				[ -e "$R/opt/telstra/lib/$l" ] && continue
+				src=$(find $F/lib $F/usr/lib -maxdepth 1 -name "$l" 2>/dev/null | head -1); [ -n "$src" ] || { echo "Fibocom package lacks $l (needed by ${x##*/})"; exit 1; }
+				cp -L "$src" "$R/opt/telstra/lib/$l"; chmod 755 "$R/opt/telstra/lib/$l"; changed=1
+			done; done; done
+	echo "Fibocom builds in use: $(ls "$R"/opt/telstra/bin | tr '\n' ' ')/ libraries: $(ls "$R"/opt/telstra/lib | tr '\n' ' ')"
+fi
 # firmware upgrades: the official files that finalize.sh removed, unchanged, plus our platform.sh
 for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do install -m 755 "$N/$f" "$R/$f"; done
 rm -f "$R/lib/upgrade/sysupgrade.backup-only"

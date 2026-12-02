@@ -49,6 +49,14 @@
 Outputs: `out/telstra-image5-PRIVATE.img` (raw, for the first install) and `out/telstra-upgrade5-PRIVATE.bin`.
 **Both contain your router's vendor files: never publish them.**
 
+## Optional: Fibocom's own builds instead of the reseller's (image 7 and later)
+
+`./build.sh setup rootfs_b.img "fg360-na firmware update.zip"` additionally unpacks Fibocom's FG360 NA package (checked
+by its sha256). The image step then uses Fibocom's builds of the vendor files that the reseller firmware had rebuilt
+(`mt_wifi`, `conninfra`, `mtk_warp`, `gps_drv`, `mtk_netagent`, `mipc_wan_cli`, `libmipc_msg`) and takes every library the
+vendor programs need from the same package. `data/fibocom-na.list` pins each file's hash. The package itself is not part
+of this repository and must not be redistributed.
+
 ## Verified
 
 A fresh clone on an Apple Silicon Mac with a new container and empty caches: `./build.sh setup` took 9 minutes
