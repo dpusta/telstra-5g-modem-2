@@ -5,7 +5,7 @@
 # Makes out/install-bundle-PRIVATE/ with run-flash-mac.sh: a one-time cold start into a memory-only copy of our system
 # (no storage writes), full checks on the real hardware, then telstra-flash writes rootfs_b in the proven order.
 set -euo pipefail; cd "$(dirname "$0")"
-I=$1; K=$2; C=telstra-build; B=out/install-bundle-PRIVATE
+I=$1; K=$2; C=${BUILD_CONTAINER:-telstra-build}; B=out/install-bundle-PRIVATE
 [ -f "$I" ] && [ -s "$K" ] || { sed -n '3,6p' "$0"; exit 2; }
 X(){ docker exec -i $C "$@"; }
 echo "##### memory-only system for the cold start (no vendor files inside: they are copied from the router's own system)"

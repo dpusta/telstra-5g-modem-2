@@ -4,12 +4,13 @@
 #                                     official SDK build of the patched ubusd + telstra-at + telstra-gpio, official base system
 #   ./build.sh image                  the flash image (out/telstra-image<V>-PRIVATE.img) and upgrade file (out/telstra-upgrade<V>-PRIVATE.bin)
 #   ./build.sh shell                  a shell in the build container (repo at /exp, work folder /b)
+# Optional: BUILD_CONTAINER, BUILD_IMAGE, WORK_VOLUME, SDK_VOLUME (names), VERSION (default 5).
 # Outputs contain the router's own vendor files: keep them private, never publish them.
 set -euo pipefail; cd "$(dirname "$0")"
-C=telstra-build; IMG=telstra-builder; V=${VERSION:-5}
-usage(){ sed -n '2,8p' "$0"; exit 2; }
+C=${BUILD_CONTAINER:-telstra-build}; IMG=${BUILD_IMAGE:-telstra-builder}; WV=${WORK_VOLUME:-telstra-work}; SV=${SDK_VOLUME:-telstra-sdk}; V=${VERSION:-5}
+usage(){ sed -n "2,9p" "$0"; exit 2; }
 ensure(){ docker image inspect $IMG >/dev/null 2>&1 || docker build -t $IMG setup
-	docker ps --format '{{.Names}}' | grep -qx $C || { docker rm -f $C >/dev/null 2>&1 || true; docker run -d --name $C -v "$PWD:/exp" -v telstra-work:/b $IMG sleep infinity >/dev/null; }; }
+	docker ps --format '{{.Names}}' | grep -qx $C || { docker rm -f $C >/dev/null 2>&1 || true; docker run -d --name $C -v "$PWD:/exp" -v $WV:/b $IMG sleep infinity >/dev/null; }; }
 X(){ docker exec -i $C "$@"; }
 case "${1:-}" in
 setup)
@@ -18,7 +19,7 @@ setup)
 	X bash /exp/setup/fetch-tools.sh
 	X bash /exp/setup/prepare-vendor.sh /b/rootfs_b.img
 	bash setup/make-stub-apk.sh
-	docker run --rm --platform linux/amd64 -v "$PWD:/exp" -v telstra-sdk:/s debian:trixie bash /exp/sdk-build.sh
+	docker run --rm --platform linux/amd64 -v "$PWD:/exp" -v $SV:/s debian:trixie bash /exp/sdk-build.sh
 	X bash /exp/build-base.sh
 	X bash /exp/finalize.sh
 	echo "SETUP FINISHED: now ./build.sh image" ;;

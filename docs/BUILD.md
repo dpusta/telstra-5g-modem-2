@@ -49,6 +49,13 @@
 Outputs: `out/telstra-image5-PRIVATE.img` (raw, for the first install) and `out/telstra-upgrade5-PRIVATE.bin`.
 **Both contain your router's vendor files: never publish them.**
 
+## Verified
+
+A fresh clone on an Apple Silicon Mac with a new container and empty caches: `./build.sh setup` took 9 minutes
+(most of it the emulated SDK step), `./build.sh image` 2 minutes. The result matched the hardware-tested image file by file,
+apart from the build timestamp, apk metadata of upstream-republished LuCI packages (identical files) and the two small
+programs compiled by the SDK, which were then checked on the router.
+
 ## Notes
 
 * The build is mostly deterministic, but squashfs output and `apk` install order can change between runs, so image
