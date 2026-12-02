@@ -5,6 +5,8 @@
 #   trial:   set misc like the SDK's own "set_bootctrl a" (A: priority 15, TRIES tries (default 3), success 0, byte 11 = 0;
 #            B unchanged but priority 14), restart, and check that the router runs from p28 (bootslot=a)
 #   observe: restart WITHOUT touching misc and report which slot started and the record (shows the try counting/fallback)
+#   kernel:  BOOT=<signed boot image + .sha256> : write it to boot_a (p26) only, if boot_a still holds the original (= boot_b)
+#            or already this image; verify by reading back. kernel-restore: copy boot_b (p39) into boot_a again
 #   back:    write the original misc bytes (A 0e 02 01 01, B 0f 02 01 01), restart, and check it runs from p41 again
 # Record at misc 0x800 (preloader code, both preloaders): magic "\0AB0", 4 bytes, then per slot (A at +8, B at +12):
 # priority, tries, success, (byte read by no slot function). success=1: no counting. Normal start with success=0: tries>0 ->
@@ -55,6 +57,20 @@ observe)
 	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
 	st=$(state); say "router answers: $st; misc now: $(misc)"
 	say "preloader: $(S 'grep -E "\[AB\]" /proc/pl_lk | tr "\n" " "' </dev/null)";;
+kernel)
+	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
+	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p26/uevent) $(blockdev --getsize64 /dev/mmcblk0p26) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p39/uevent)"' </dev/null)
+	[ "$pre" = "boot_a 33554432 boot_b" ] || stop "unexpected partitions: $pre"
+	cur=$(S 'echo "$(dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64) $(dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64)"' </dev/null)
+	set -- $cur; [ "$1" = "$2" ] || [ "$1" = "$BH" ] || stop "boot_a holds something unexpected ($1)"
+	gzip -9nc "$B" | S 'cat > /tmp/boot_a.img.gz'; [ "$(S 'zcat /tmp/boot_a.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$BH" ] || stop "upload did not verify"
+	say "checks passed: on slot B, p26 is boot_a (32 MiB), boot_a = boot_b (original) or this image; new image uploaded and verified"
+	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/boot_a.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
+	T=300 S "blockdev --setrw /dev/mmcblk0p26 && zcat /tmp/boot_a.img.gz | dd of=/dev/mmcblk0p26 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; rm -f /tmp/boot_a.img.gz; [ \"\$r\" = $BH ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a written and verified (boot_b, misc and slot B untouched)" || stop "boot_a did not verify: run kernel-restore";;
+kernel-restore)
+	H2=$(S 'dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null); [ ${#H2} = 64 ] || stop "cannot read boot_b"
+	T=300 S "blockdev --setrw /dev/mmcblk0p26 && dd if=/dev/mmcblk0p39 of=/dev/mmcblk0p26 bs=1M conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; [ \"\$r\" = $H2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a = boot_b again" || stop "boot_a restore did not verify";;
 back)
 	echo "$st" | grep -q "bootslot=a" || say "NOTE: not on slot A right now"
 	setmisc $SLOTS_ORIG $MISC_ORIG || stop "misc did not verify: $(misc)"
