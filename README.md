@@ -38,6 +38,7 @@ FINDINGS), calls/SMS, standalone 5G (not available on the tested network).
   hidden start check, slots, the modem, AT commands over MIPC, the antenna switch, stability notes. **Read first.**
 * [docs/BUILD.md](docs/BUILD.md): how to build the image from your own firmware dump.
 * [docs/INSTALL.md](docs/INSTALL.md): first install from the stock firmware, later upgrades, risks and what to never do.
+* [kernel.md](kernel.md): what is still not built from source (kernel, vendor programs, firmware) and the to-do list.
 * [docs/TESTING.md](docs/TESTING.md): the QEMU test suite and what each test covers.
 * [docs/STOCK-FIRMWARE.md](docs/STOCK-FIRMWARE.md): audit notes on the third-party stock firmware these routers are often sold with.
 
