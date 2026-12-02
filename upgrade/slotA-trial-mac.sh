@@ -1,16 +1,23 @@
 #!/bin/bash
 # Trial start of slot A (A/B "try boot"), run from a Mac. Slot B stays the fallback.
-#   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|back]     DRYRUN=1: checks + upload only
+#   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|observe|back]   TRIES=1..3 for trial     DRYRUN=1: checks + upload only
 #   prepare: write the image to rootfs_a (p28) and verify it (slot B and misc untouched)
-#   trial:   set misc so slot A is tried (A: priority 15, 3 tries, not successful; B: priority 14, successful), restart,
-#            and check that the router runs from p28 (bootslot=a)
+#   trial:   set misc like the SDK's own "set_bootctrl a" (A: priority 15, TRIES tries (default 3), success 0, byte 11 = 0;
+#            B unchanged but priority 14), restart, and check that the router runs from p28 (bootslot=a)
+#   observe: restart WITHOUT touching misc and report which slot started and the record (shows the try counting/fallback)
 #   back:    write the original misc bytes (A 0e 02 01 01, B 0f 02 01 01), restart, and check it runs from p41 again
-# If slot A never answers: every normal start uses one of its 3 tries (our start guard restarts an unhealthy system after
-# 10 minutes; power cycles count too); after the third the preloader returns to slot B by itself.
+# Record at misc 0x800 (preloader code, both preloaders): magic "\0AB0", 4 bytes, then per slot (A at +8, B at +12):
+# priority, tries, success, (byte read by no slot function). success=1: no counting. Normal start with success=0: tries>0 ->
+# tries-1; tries=0 -> that slot gets priority 0, the other 15, and the preloader switches. Crash restarts count as abnormal
+# (no counting); a power cycle is always a normal start.
 set -u; I=$1; STEP=${2:-prepare}; R=192.168.1.1; OUT=$(dirname "$I")/slotA-results-$(date +%Y%m%d-%H%M%S); mkdir -p "$OUT"
 say(){ echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }; stop(){ say "STOPPED: $*"; exit 1; }
 S(){ timeout ${T:-120} ssh -q -F /dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=none -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=6 root@$R "$@" 2>/dev/null; }
-MISC_ORIG=00414230000000000e0201010f020101; MISC_TRY=00414230000000000f0301000e020101
+TRIES=${TRIES:-3}; case $TRIES in 1|2|3) ;; *) echo "TRIES must be 1-3"; exit 1;; esac
+slot(){ printf '%02x%02x%02x%02x' "$1" "$2" "$3" "$4"; }   # priority tries success byte11
+SLOTS_ORIG=$(slot 14 2 1 1)$(slot 15 2 1 1); SLOTS_TRY=$(slot 15 $TRIES 0 0)$(slot 14 2 1 1)
+MISC_ORIG=0041423000000000$SLOTS_ORIG; MISC_TRY=0041423000000000$SLOTS_TRY
+[ "$(echo $SLOTS_TRY | cut -c5-6)" = 00 ] && [ "$(echo $SLOTS_TRY | cut -c1-2)" = 0f ] || { echo "internal: trial record wrong: $SLOTS_TRY"; exit 1; }
 state(){ S 'echo "$(tr " " "\n" < /proc/cmdline | grep -E "^(root|bootslot)=" | sort | tr "\n" " ")$(cat /etc/telstra-image 2>/dev/null)"' </dev/null; }
 misc(){ S 'dd if=/dev/mmcblk0p1 bs=1 skip=2048 count=16 2>/dev/null | hexdump -v -e "1/1 \"%02x\""' </dev/null; }
 setmisc(){ # $1 = the 8 slot bytes in hex, $2 = expected 16-byte record after writing. The bytes are built in a file and
@@ -35,17 +42,22 @@ trial)
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
 	[ "$(misc)" = $MISC_ORIG ] || stop "misc is not the expected original record: $(misc)"
 	[ "$(S 'dd if=/dev/mmcblk0p28 bs=1M count=256 2>/dev/null | sha256sum | cut -d" " -f1' </dev/null)" = "$H" ] || stop "rootfs_a does not hold the prepared image; run prepare first"
-	setmisc 0f0301000e020101 $MISC_TRY || { setmisc 0e0201010f020101 $MISC_ORIG && stop "misc did not verify; the original was written back" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
-	say "misc set for one trial of slot A: $(misc)"
+	setmisc $SLOTS_TRY $MISC_TRY || { setmisc $SLOTS_ORIG $MISC_ORIG && stop "misc did not verify; the original was written back" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
+	say "misc set for a trial of slot A ($TRIES tries, success 0): $(misc)"
 	say "RESTARTING into slot A. Wi-Fi and internet drop for a few minutes. Do not unplug unless told."
 	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null
 	waitdown && say "router went down" || say "NOTE: router never went down"
 	if waitup 120; then st=$(state); say "router answers: $st; misc now: $(misc)"
 		echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" && say "PASS RUNNING FROM SLOT A" || say "NOTE: not running from slot A (the preloader may have chosen B)"
 	else say "NO ANSWER for 10 minutes. Wait 10 more minutes (the start guard restarts an unhealthy system), then power-cycle the router up to 3 times, waiting 3 minutes each time: after 3 counted starts it returns to slot B by itself."; exit 1; fi;;
+observe)
+	say "misc before: $(misc); restarting WITHOUT changing misc"
+	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
+	st=$(state); say "router answers: $st; misc now: $(misc)"
+	say "preloader: $(S 'grep -E "\[AB\]" /proc/pl_lk | tr "\n" " "' </dev/null)";;
 back)
 	echo "$st" | grep -q "bootslot=a" || say "NOTE: not on slot A right now"
-	setmisc 0e0201010f020101 $MISC_ORIG || stop "misc did not verify: $(misc)"
+	setmisc $SLOTS_ORIG $MISC_ORIG || stop "misc did not verify: $(misc)"
 	say "original misc written back: $(misc); restarting into slot B"
 	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
 	st=$(state); say "router answers: $st; misc now: $(misc)"
