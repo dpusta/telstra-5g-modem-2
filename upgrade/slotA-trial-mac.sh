@@ -7,6 +7,10 @@
 #   observe: restart WITHOUT touching misc and report which slot started and the record (shows the try counting/fallback)
 #   kernel:  BOOT=<signed boot image + .sha256> : write it to boot_a (p26) only, if boot_a still holds the original (= boot_b)
 #            or already this image; verify by reading back. kernel-restore: copy boot_b (p39) into boot_a again
+#   kernel-b: BOOT=<image proven on slot A> ORIG=<original boot_b + .sha256>: put that kernel into boot_b with slot A
+#            (same kernel, proven) as the fallback: misc first set to B on trial (B 15/3/0, A 14/2/1), then boot_b written and
+#            verified (original written back on failure), restart; if B runs the new kernel and is healthy, the original
+#            record (B successful) is written back
 #   back:    write the original misc bytes (A 0e 02 01 01, B 0f 02 01 01), restart, and check it runs from p41 again
 # Record at misc 0x800 (preloader code, both preloaders): magic "\0AB0", 4 bytes, then per slot (A at +8, B at +12):
 # priority, tries, success, (byte read by no slot function). success=1: no counting. Normal start with success=0: tries>0 ->
@@ -68,6 +72,38 @@ kernel)
 	say "checks passed: on slot B, p26 is boot_a (32 MiB), boot_a = boot_b (original) or this image; new image uploaded and verified"
 	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/boot_a.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
 	T=300 S "blockdev --setrw /dev/mmcblk0p26 && zcat /tmp/boot_a.img.gz | dd of=/dev/mmcblk0p26 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; rm -f /tmp/boot_a.img.gz; [ \"\$r\" = $BH ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a written and verified (boot_b, misc and slot B untouched)" || stop "boot_a did not verify: run kernel-restore";;
+kernel-b)
+	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
+	O=${ORIG:-}; OH=$(cat "$O.sha256" 2>/dev/null); [ ${#OH} = 64 ] && [ "$(shasum -a 256 "$O" | cut -d' ' -f1)" = "$OH" ] || stop "ORIG image or its .sha256 missing or wrong"
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
+	[ "$(misc)" = $MISC_ORIG ] || stop "misc is not the expected original record: $(misc)"
+	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p26/uevent) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p39/uevent) $(blockdev --getsize64 /dev/mmcblk0p39)"' </dev/null)
+	[ "$pre" = "boot_a boot_b 33554432" ] || stop "unexpected partitions: $pre"
+	cur=$(S 'echo "$(dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64) $(dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64)"' </dev/null)
+	set -- $cur; [ "$1" = "$BH" ] || stop "boot_a does not hold the proven kernel image ($1)"; [ "$2" = "$OH" ] || [ "$2" = "$BH" ] || stop "boot_b holds something unexpected ($2)"
+	gzip -9nc "$B" | S 'cat > /tmp/boot_new.img.gz'; gzip -9nc "$O" | S 'cat > /tmp/boot_orig.img.gz'
+	[ "$(S 'echo $(zcat /tmp/boot_new.img.gz | sha256sum | cut -c1-64) $(zcat /tmp/boot_orig.img.gz | sha256sum | cut -c1-64)' </dev/null)" = "$BH $OH" ] || stop "upload did not verify"
+	say "checks passed: on slot B, original misc, boot_a = the proven kernel image, boot_b = original; both images uploaded and verified"
+	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/boot_new.img.gz /tmp/boot_orig.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
+	SLOTS_BT=$(slot 14 2 1 1)$(slot 15 3 0 0)
+	setmisc $SLOTS_BT 0041423000000000$SLOTS_BT || { setmisc $SLOTS_ORIG $MISC_ORIG && stop "misc did not verify; the original was written back" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
+	say "misc set: B on trial (3 tries), A (proven) as fallback: $(misc)"
+	wr(){ T=300 S "blockdev --setrw /dev/mmcblk0p39 && zcat /tmp/$1 | dd of=/dev/mmcblk0p39 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p39 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p39; [ \"\$r\" = $2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED; }
+	if ! wr boot_new.img.gz $BH; then
+		wr boot_orig.img.gz $OH && setmisc $SLOTS_ORIG $MISC_ORIG && stop "boot_b did not verify; original boot_b and misc written back" || stop "boot_b AND its restore did not verify. DO NOT RESTART; ask for help"
+	fi
+	S 'rm -f /tmp/boot_new.img.gz /tmp/boot_orig.img.gz' </dev/null
+	say "PASS boot_b written and verified; RESTARTING onto slot B with the new kernel. Do not unplug unless told."
+	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown && say "router went down"
+	waitup 120 || { say "NO ANSWER for 10 minutes. Wait 10 more minutes, then power-cycle up to 3 times, 3 minutes apart: after 3 counted starts it falls back to slot A (same kernel, proven)."; exit 1; }
+	st=$(state); kv=$(S 'cut -d"(" -f2 /proc/version | cut -d")" -f1' </dev/null); say "router answers: $st; kernel built by $kv; misc now: $(misc)"
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not on slot B (fallback to A happened?): record left as is"
+	[ "$kv" = "ubuntu@ubuntu" ] || stop "slot B does not run the new kernel"
+	ok=0; for i in $(seq 1 30); do h=$(S 'echo "$(wc -l < /proc/modules) $(ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && echo net)"' </dev/null); [ "$h" = "52 net" ] && { ok=1; break; }; sleep 5; done
+	[ $ok = 1 ] || stop "health check failed (modules/internet: $h); slot B stays on trial, not marked successful"
+	say "PASS slot B healthy with the new kernel (52 drivers, internet)"
+	setmisc $SLOTS_ORIG $MISC_ORIG || stop "final misc did not verify: $(misc)"
+	say "PASS original record written back (B successful, A 14/2/1): $(misc)";;
 kernel-restore)
 	H2=$(S 'dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null); [ ${#H2} = 64 ] || stop "cannot read boot_b"
 	T=300 S "blockdev --setrw /dev/mmcblk0p26 && dd if=/dev/mmcblk0p39 of=/dev/mmcblk0p26 bs=1M conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; [ \"\$r\" = $H2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a = boot_b again" || stop "boot_a restore did not verify";;

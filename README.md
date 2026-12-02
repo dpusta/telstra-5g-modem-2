@@ -1,8 +1,8 @@
 # OpenWrt 25.12 for the Telstra 5G Modem 2 (Arcadyan AW1000 Ultra, MediaTek T750 / MT6890)
 
 A clean, reproducible OpenWrt 25.12.6 system for the Telstra 5G Modem 2 ("AW1000 Ultra", board `telstra,meteor2`,
-Fibocom FG360-EAU modem). It replaces only the router's system partition (`rootfs_b`) and keeps the vendor kernel,
-bootloaders and modem firmware, which are signed and cannot be replaced safely.
+Fibocom FG360-EAU modem). It replaces the router's system partition and, optionally, the reseller's kernel with Fibocom's own
+signed kernel (no licence lock, no start check: see FINDINGS §4). Bootloaders and modem firmware stay as they are.
 
 Everything userspace is official OpenWrt 25.12.6 (signature-checked packages) plus small, readable scripts from this
 repository. The router's own closed drivers and modem programs (50 kernel modules, 6 programs, 10 libraries) are copied

@@ -134,6 +134,22 @@ places (`kernel_init`, `prepare_namespace` for the `/bin/modem_status` check, `m
 was added and no other new call appears in about 47,800 shared functions. Limit: changes inside a function that add no
 call, and data changes, cannot be seen this way (the router kernel was built with GCC 7.5, the reference with GCC 11).
 
+### Replacing the kernel with Fibocom's own (tested 2026-12-02)
+
+* **A/B try-start works.** `misc` at 0x800: magic `\0AB0`, 4 bytes, then per slot (A at +8, B at +12) priority, tries,
+  success, one unused byte (preloader code; both preloaders identical). Success 0: each normal start uses one try; at 0
+  tries the slot gets priority 0, the other 15, and the preloader switches. Proven on the router: A with 1 try ran once,
+  the next plain restart returned to B by itself. Crash restarts do not count; power cycles do. Preloader A (2022) works.
+* **Fibocom's NA kernel** (`boot-verified.img`, built 2025-06-14 with the same OpenWrt GCC 7.5.0 r11306) matches all 52
+  drivers' modversions checksums (1,819 checks; the EAU kernel matches none). Its configuration differs from the
+  reseller kernel only by the reseller's additions (lock/RSA, TPROXY, NFS/NTFS/USB storage, PCI USB).
+* `kernel/make-boot.py` combines it with the router's own header and device tree and signs `cert2` like the SDK's
+  `sign.py` (image hash = bytes after the 2 KiB header page, header hash = that page; RSASSA-PSS SHA-256, salt 32, SDK
+  test image key; `cert1` unchanged). It rebuilds the original images byte for byte and verifies the whole chain.
+* Tried on slot A first (3 tries, slot B as fallback), then written to `boot_b` with slot A (same kernel, proven) as the
+  fallback (`upgrade/slotA-trial-mac.sh kernel`, `kernel-b`). Both slots now run it: 52 drivers, 5G NSA, Wi-Fi.
+  The kernel warning flag (taint 4608) is the same on the reseller kernel.
+
 ## 5. Activation lock (`proinfo`)
 
 `kernel_init` runs an RSA check of an activation code read raw from `proinfo` (p14; `mtdpath=/dev/mmcblk0p14` on the
