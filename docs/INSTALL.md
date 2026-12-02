@@ -3,11 +3,18 @@
 **Read [FINDINGS.md](FINDINGS.md) §11–12 first.** There is no proven way to recover a bricked AW1000 Ultra. Everything
 below is designed to fail safe, but a power cut during the few critical seconds can still brick the router.
 
-What is written: **only `rootfs_b` (partition 41)**, the partition the router already starts from. Bootloaders, kernel,
-modem firmware, slot control (`misc`), activation (`proinfo`), IMEI/calibration and slot A are never touched. The stock
-system in slot A stays as it is (but the router does not fall back to it automatically: slot B is marked successful).
+What the install and upgrade tools write: **only `rootfs_b` (partition 41)**, the partition the router already starts
+from. Bootloaders, modem firmware, activation (`proinfo`) and IMEI/calibration are never touched by any tool here. The
+optional kernel replacement (`upgrade/slotA-trial-mac.sh`) writes only `boot_a`, `boot_b`, `rootfs_a` and the 8 slot bytes
+in `misc`, each step separately, verified, and with the other slot as a proven fallback (FINDINGS "Replacing the kernel").
 
 ## First install (from the stock firmware)
+
+The stock firmware's kernel (the reseller's) refuses to start without `/bin/modem_status`, and `./build.sh image` leaves
+that file out by default. Either build the first image with `RESELLER_KERNEL=1 ./build.sh image`, or replace the kernel
+first (Fibocom's own, both slots: `kernel/make-boot.py` and `upgrade/slotA-trial-mac.sh`, see FINDINGS "Replacing the
+kernel"). `flash/telstra-flash` and the upgrade check refuse an image without the file while the reseller's kernel is
+in either boot slot.
 
 The tools in `ram/`, `cold/` and `flash/` do this in one supervised run from a Mac (Wi-Fi) or a Linux PC (cable):
 

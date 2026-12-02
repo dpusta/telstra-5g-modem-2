@@ -17,8 +17,9 @@ if [ "${FLASHIMG:-}" = 1 ]; then
 	[ "${HWNAT:-}" = 1 ] || { echo "a flash image needs HWNAT=1"; exit 1; }
 	# the reseller's kernel restarts at once, before any of our programs, if /bin/modem_status does not exist (it only checks that it exists).
 	# This is the router's own file, unmodified. Nothing here uses it, and without the exec bit it can't be started by mistake.
-	# NO_START_FILE=1 leaves it out: only for routers whose BOTH boot slots run a kernel without that check (Fibocom's own,
-	# kernel/make-boot.py); the upgrade check (full/upgrade/platform.sh) refuses such an image on any other router.
+	# NO_START_FILE=1 (the default of ./build.sh image unless RESELLER_KERNEL=1) leaves it out: for routers whose BOTH boot
+	# slots run a kernel without that check (Fibocom's own, kernel/make-boot.py). The upgrade check (platform.sh) and the
+	# first-install tool (flash/telstra-flash) refuse such an image on any other router.
 	if [ "${NO_START_FILE:-}" != 1 ]; then
 		install -m 444 "$O/bin/modem_status" "$R/bin/modem_status"
 		[ "$(sha256sum "$R/bin/modem_status" | cut -d' ' -f1)" = bc58ec4e923c7873bcd3759d67294e69a40dbcc9a5757d9a217113cd96b3edfd ] || { echo "modem_status is not the original file"; exit 1; }

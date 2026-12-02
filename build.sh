@@ -5,7 +5,8 @@
 #   ./build.sh image                  the flash image (out/telstra-image<V>-PRIVATE.img) and upgrade file (out/telstra-upgrade<V>-PRIVATE.bin)
 #   ./build.sh shell                  a shell in the build container (repo at /exp, work folder /b)
 # Optional: BUILD_CONTAINER, BUILD_IMAGE, WORK_VOLUME, SDK_VOLUME (names), VERSION (default 5),
-# NO_START_FILE=1 (leave out /bin/modem_status: only for routers running Fibocom's kernel in both slots, see kernel/).
+# RESELLER_KERNEL=1 (include the router's own /bin/modem_status: needed while the reseller's kernel, which refuses to
+# start without that file, is still in a boot slot; by default it is left out, for Fibocom's kernel in both slots).
 # Outputs contain the router's own vendor files: keep them private, never publish them.
 set -euo pipefail; cd "$(dirname "$0")"
 C=${BUILD_CONTAINER:-telstra-build}; IMG=${BUILD_IMAGE:-telstra-builder}; WV=${WORK_VOLUME:-telstra-work}; SV=${SDK_VOLUME:-telstra-sdk}; V=${VERSION:-5}
@@ -27,7 +28,7 @@ setup)
 	echo "SETUP FINISHED: now ./build.sh image" ;;
 image)
 	ensure; I=/exp/out/telstra-image$V-PRIVATE.img; U=/exp/out/telstra-upgrade$V-PRIVATE.bin
-	NSF=${NO_START_FILE:-0}
+	NSF=1; [ "${RESELLER_KERNEL:-}" = 1 ] && NSF=0
 	FB=$(X sh -c '[ -d /b/fibocom-root ] && echo 1 || echo 0')
 	X bash -c "set -e; umask 022; export FIBOCOM=$FB; T=\$(mktemp -d /b/img.XXXXXX); bash /exp/build-full-base.sh \$T/r; NO_START_FILE=$NSF HWNAT=1 FLASHIMG=1 bash /exp/build-full-hw.sh \$T/r
 		NO_START_FILE=$NSF VERSION=$V bash /exp/build-full-extra.sh \$T/r; rm -f $I $U; bash /exp/make-full-image.sh \$T/r $I; chmod 600 $I; VERSION=$V bash /exp/make-upgrade.sh $I $U; rm -rf \$T"

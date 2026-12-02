@@ -40,6 +40,26 @@ gzip -dc "$GZ" 2>/dev/null | head -c 16777216 > $W/head || refuse "the image cou
 BG_DEV=$W/head; . /lib/bootguard.sh; bg_init || refuse "the image has no room for start records"
 for k in $BG_A $BG_B; do [ "$(dd if=$W/head bs=4096 skip=$k count=1 2>/dev/null | head -c 11)" = "TGUARD1 0 9" ] || refuse "the start records in the image are not valid"; done
 [ "$(dd if=$W/head bs=1 skip=$((bg_off + 1080)) count=2 2>/dev/null | hexdump -v -e '1/1 "%02x"')" = 53ef ] || refuse "the image has no settings area"
+# the reseller's kernel restarts at once if /bin/modem_status is missing: an image without it is only written when
+# neither boot slot holds a kernel containing that check (same rule as tu_lockfree in full/upgrade/platform.sh)
+mkdir -p $W/sq; mount -t squashfs -o loop,ro $W/head $W/sq 2>/dev/null || refuse "the image's system could not be opened"
+SF=0; [ -f $W/sq/bin/modem_status ] && SF=1; [ -x $W/sq/etc/preinit ]; PI=$?; umount $W/sq; rmdir $W/sq
+[ $PI = 0 ] || refuse "the image's system has no /etc/preinit"
+if [ $SF = 0 ]; then
+	LOCKFREE="549b40bcaa55ec6a80736de867cbb21146c3e6505a5c77fa72529f81d8d92690"   # Fibocom FG360 NA kernel, 2025-06-14
+	for n in boot_a boot_b; do
+		d=""; for p in /sys/class/block/mmcblk0p*; do [ "$(sed -n 's/^PARTNAME=//p' $p/uevent 2>/dev/null)" = $n ] && d=/dev/${p##*/}; done
+		[ -n "$d" ] && [ "$(dd if=$d bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || refuse "$n not found or not a boot image"
+		ks=$(dd if=$d bs=4 skip=2 count=1 2>/dev/null | hexdump -v -e '1/4 "%u"')
+		[ "$ks" -gt 1000000 ] 2>/dev/null && [ "$ks" -lt 30000000 ] || refuse "$n: unexpected kernel size"
+		h=$(dd if=$d bs=2048 skip=1 count=$(( (ks + 2047) / 2048 )) 2>/dev/null | head -c $ks | sha256sum | cut -d' ' -f1)
+		case " $LOCKFREE " in *" $h "*) continue;; esac
+		dd if=$d bs=2048 skip=1 count=$(( (ks + 2047) / 2048 )) 2>/dev/null | head -c $ks | gzip -dc > $W/k 2>/dev/null
+		[ "$(grep -ac 'Linux version 4' $W/k)" -ge 1 ] && [ "$(grep -ac /bin/modem_status $W/k)" = 0 ] || { rm -f $W/k; refuse "the image has no /bin/modem_status, but $n holds the reseller's kernel, which requires it: replace the kernel first (kernel/), or build with RESELLER_KERNEL=1"; }
+		rm -f $W/k
+	done
+	say "the image has no /bin/modem_status; both boot slots run a kernel that does not need it"
+fi
 rm -f $W/head
 # --- 4. the present contents: read, check that it is a system, and keep a full copy in memory
 [ "$(awk '/^MemAvailable/{print int($2 / 1024)}' /proc/meminfo)" -ge 700 ] || refuse "not enough free memory for the copy"
