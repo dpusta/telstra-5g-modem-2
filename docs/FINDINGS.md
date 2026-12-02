@@ -98,6 +98,20 @@ A function-by-function comparison of the vendor kernel with upstream 4.19.190 bu
 `prepare_namespace` (this check), `printk_late_init` and `sysrq_handle_crash`. No added code creates kernel sockets,
 registers packet hooks, runs user programs or changes credentials (direct calls; function pointers not covered).
 
+### Compared with Fibocom's own FG360 packages
+
+Fibocom FG360 SP-Flash packages (EAU-00 and NA variants, modem builds from 2021) circulate on forums. Compared offline:
+
+* every image in them is signed with the same public MediaTek test keys: this is how the platform ships, not tampering;
+* their modem firmware is older than this router's (2021 vs 2024): they offer no modem update;
+* Fibocom's kernels (built 2025-06-14) contain **neither the `/bin/modem_status` check nor the activation lock**. The
+  router's kernel (rebuilt 2026-04-20 from the same SDK tree) adds exactly: the RSA licence lock bound to the chip
+  serial number, `/proc/ccci_id|res|ver|time`, the start check, two exported UDP lookup functions (used by transparent
+  proxy modules) and PCI USB host drivers. No added network code;
+* 60 of the 69 vendor files this system runs are byte-identical to Fibocom's NA package; 5 more are the same source
+  rebuilt elsewhere (only build paths differ); `mipc_wan_cli` and `libmipc_msg` have small feature additions; two are
+  plain OpenWrt 19.07 libraries.
+
 ## 5. Activation lock (`proinfo`)
 
 `kernel_init` runs an RSA check of an activation code read raw from `proinfo` (p14; `mtdpath=/dev/mmcblk0p14` on the
