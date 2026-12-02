@@ -37,7 +37,7 @@
 
 1. `build-full-base.sh`: the start guard (`full/files/etc/preinit.guard` → `/etc/preinit`), boot counter and rescue.
 2. `build-full-hw.sh` (`HWNAT=1 FLASHIMG=1`): the router's drivers in `data/modules.order` order + `hw_nat` + the five
-   early drivers, modem/cooling programs into `/opt/telstra` (hash-checked), Wi-Fi files, `/bin/modem_status` (mode 0444),
+   early drivers, modem/cooling programs into `/opt/telstra` (hash-checked), Wi-Fi files, `/bin/modem_status` (mode 0444; left out with `NO_START_FILE=1`, only for Fibocom's kernel in both slots),
    our services from `full/hw/`, and a list of safety checks (no tunnels, no Fibocom management, no SSH keys, no GPIO 41).
 3. `build-full-extra.sh`: the Cellular page (`full/cell/`), `telstra-at`, `telstra-gpio`, firmware-upgrade support
    (official `stage2`, `do_stage2`, `upgraded`, `sysupgrade` + `full/upgrade/platform.sh`), the Wi-Fi page note.

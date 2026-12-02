@@ -33,6 +33,28 @@ tu_off() {
 	echo $(( (0x$u + 65535) / 65536 * 65536 ))
 }
 
+# 0 if BOTH boot slots hold a kernel without the reseller's start check (the string /bin/modem_status in the kernel):
+# only then may a system without /bin/modem_status be written. Known lock-free kernels are recognised by their sha256
+# (fast); any other kernel is decompressed once and searched.
+TU_LOCKFREE_KERNELS="549b40bcaa55ec6a80736de867cbb21146c3e6505a5c77fa72529f81d8d92690"   # Fibocom FG360 NA, 2025-06-14
+tu_lockfree() {
+	local n p d ks n2 h k=/tmp/telstra-kernel
+	for n in boot_a boot_b; do
+		d=""
+		for p in /sys/class/block/mmcblk0p*; do [ "$(sed -n 's/^PARTNAME=//p' $p/uevent 2>/dev/null)" = $n ] && d=/dev/${p##*/}; done
+		[ -n "$d" ] && [ "$(dd if=$d bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || { tu_log "$n not found or not a boot image"; return 1; }
+		ks=$(dd if=$d bs=4 skip=2 count=1 2>/dev/null | hexdump -v -e '1/4 "%u"')
+		[ "$ks" -gt 1000000 ] 2>/dev/null && [ "$ks" -lt 30000000 ] || { tu_log "$n: unexpected kernel size"; return 1; }
+		n2=$(( (ks + 2047) / 2048 ))
+		h=$(dd if=$d bs=2048 skip=1 count=$n2 2>/dev/null | head -c $ks | sha256sum | cut -d' ' -f1)
+		case " $TU_LOCKFREE_KERNELS " in *" $h "*) continue;; esac
+		dd if=$d bs=2048 skip=1 count=$n2 2>/dev/null | head -c $ks | zcat > $k 2>/dev/null
+		if [ "$(grep -ac 'Linux version 4' $k)" -ge 1 ] && [ "$(grep -ac /bin/modem_status $k)" = 0 ]; then rm -f $k; continue; fi
+		rm -f $k; tu_log "$n holds a kernel with the start check, or one that could not be read"; return 1
+	done
+	return 0
+}
+
 # unpack and check the image; leaves it at /tmp/telstra-new.img on success
 tu_unpack() {
 	local img="$1" sha size fmt
@@ -52,14 +74,20 @@ platform_check_image() {
 	[ -n "$t" ] || { tu_log "this system did not start from the router's rootfs_b partition; refusing"; return 74; }
 	[ "$(blockdev --getsize64 "$t" 2>/dev/null)" = $TU_SIZE ] || { tu_log "$t is not the expected size"; return 74; }
 	tu_unpack "$1"; rc=$?; [ $rc = 0 ] || return $rc
-	# the router's kernel restarts at once if /bin/modem_status is missing from the new system: check inside the image
-	m=/tmp/telstra-chk; mkdir -p $m
+	# the reseller's kernel restarts at once if /bin/modem_status is missing from the new system: check inside the image;
+	# a system without it is accepted only when both boot slots hold a kernel without that check (tu_lockfree)
+	m=/tmp/telstra-chk; mkdir -p $m; local sf=0
 	if mount -t squashfs -o loop,ro /tmp/telstra-new.img $m 2>/dev/null; then
-		[ -f $m/bin/modem_status ] && [ -x $m/etc/preinit ] && grep -q bootguard $m/etc/preinit; rc=$?
+		[ -x $m/etc/preinit ] && grep -q bootguard $m/etc/preinit; rc=$?
+		[ -f $m/bin/modem_status ] && sf=1
 		umount $m
 	else rc=1; fi
 	rmdir $m 2>/dev/null; rm -f /tmp/telstra-new.img
-	[ $rc = 0 ] || { tu_log "the new system lacks a file the router's kernel requires, or the start guard; refusing"; return 74; }
+	[ $rc = 0 ] || { tu_log "the new system lacks the start guard; refusing"; return 74; }
+	if [ $sf = 0 ]; then
+		tu_lockfree || { tu_log "the new system has no /bin/modem_status, which a kernel in a boot slot requires; refusing"; return 74; }
+		tu_log "the new system has no /bin/modem_status; both boot slots run a kernel that does not need it"
+	fi
 	tu_log "upgrade file OK for $t"
 	return 0
 }

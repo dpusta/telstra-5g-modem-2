@@ -93,6 +93,11 @@ mode 0444, never executed. The build, the upgrade check (`platform_check_image` 
 it) and `setup/prepare-vendor.sh` all verify it. A VM kernel with the same check (`test-kernel/build-check.sh`)
 restarted an image without the file 66 times in 40 s.
 
+With Fibocom's own kernel in **both** boot slots (see "Replacing the kernel" below) the file is not needed:
+`NO_START_FILE=1 ./build.sh image` leaves it out. The upgrade check then accepts such an image only if neither `boot_a`
+nor `boot_b` holds a kernel containing the string `/bin/modem_status` (`tu_lockfree` in `full/upgrade/platform.sh`
+decompresses both kernels on the router); images that still contain the file are accepted as before.
+
 A function-by-function comparison of the vendor kernel with upstream 4.19.190 built with the same configuration
 (`test-kernel/build-ref.sh`) found exactly four functions with added sensitive calls: `kernel_init` (activation),
 `prepare_namespace` (this check), `printk_late_init` and `sysrq_handle_crash`. No added code creates kernel sockets,

@@ -49,7 +49,7 @@ before and after, and saves a settings backup on the Mac first.
 What `full/upgrade/platform.sh` does:
 
 * refuses anything that is not a `telstra-meteor2-p41-v1` upgrade file, or a router that did not start from
-  `rootfs_b` (`PARTNAME=rootfs_b`, board `telstra,meteor2`), or an image whose system lacks `/bin/modem_status` or the
+  `rootfs_b` (`PARTNAME=rootfs_b`, board `telstra,meteor2`), or an image whose system lacks `/bin/modem_status` (unless both boot slots run a kernel without the start check) or the
   start guard (it mounts the new squashfs to check);
 * in OpenWrt's memory-only upgrade stage: unpacks and checksums the image, adds the settings backup to the new image's
   settings area, keeps a copy of the old first C MiB, makes a same-contents test write, writes everything after the

@@ -5,7 +5,8 @@
 #  - a clearer note on the Wi-Fi page
 set -euo pipefail
 R=$1; N=/b/new; C=/exp/full/cell; U=/exp/full/upgrade
-[ -f "$R/bin/modem_status" ] || { echo "not a flash image root (FLASHIMG=1 missing)"; exit 1; }
+grep -qx fibocom_pin_driver "$R/etc/modules.d/10-telstra" || { echo "not a flash image root (FLASHIMG=1 missing)"; exit 1; }
+[ -f "$R/bin/modem_status" ] || [ "${NO_START_FILE:-}" = 1 ] || { echo "/bin/modem_status missing (NO_START_FILE=1 not set)"; exit 1; }
 # Cellular page
 for f in usr/sbin/telstra-at usr/libexec/rpcd/telstra-cell usr/share/rpcd/acl.d/luci-app-telstra-cell.json usr/share/luci/menu.d/luci-app-telstra-cell.json www/luci-static/resources/view/telstra/cellular.js; do
 	m=755; case $f in (*.js|*.json) m=644;; esac; install -D -m $m "$C/$f" "$R/$f"

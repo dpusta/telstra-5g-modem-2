@@ -15,10 +15,14 @@ fi
 # flash image only (the memory images start after the original system, so they don't need this)
 if [ "${FLASHIMG:-}" = 1 ]; then
 	[ "${HWNAT:-}" = 1 ] || { echo "a flash image needs HWNAT=1"; exit 1; }
-	# the router's kernel restarts at once, before any of our programs, if /bin/modem_status does not exist (it only checks that it exists).
+	# the reseller's kernel restarts at once, before any of our programs, if /bin/modem_status does not exist (it only checks that it exists).
 	# This is the router's own file, unmodified. Nothing here uses it, and without the exec bit it can't be started by mistake.
-	install -m 444 "$O/bin/modem_status" "$R/bin/modem_status"
-	[ "$(sha256sum "$R/bin/modem_status" | cut -d' ' -f1)" = bc58ec4e923c7873bcd3759d67294e69a40dbcc9a5757d9a217113cd96b3edfd ] || { echo "modem_status is not the original file"; exit 1; }
+	# NO_START_FILE=1 leaves it out: only for routers whose BOTH boot slots run a kernel without that check (Fibocom's own,
+	# kernel/make-boot.py); the upgrade check (full/upgrade/platform.sh) refuses such an image on any other router.
+	if [ "${NO_START_FILE:-}" != 1 ]; then
+		install -m 444 "$O/bin/modem_status" "$R/bin/modem_status"
+		[ "$(sha256sum "$R/bin/modem_status" | cut -d' ' -f1)" = bc58ec4e923c7873bcd3759d67294e69a40dbcc9a5757d9a217113cd96b3edfd ] || { echo "modem_status is not the original file"; exit 1; }
+	fi
 	# drivers that the original system had already loaded in the cold-start test that passed (without its USB host drivers)
 	E="fibocom_pcb_verison_driver fibocom_pin_driver fibocom_rf_set_driver slic_driver"
 	for m in $E gps_drv; do install -m 644 "$O/lib/modules/$KV/$m.ko" "$R/lib/modules/$KV/"; done
