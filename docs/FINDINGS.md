@@ -68,6 +68,19 @@ the system contents at boot, all of which was confirmed by actually starting a c
 
 **Never change `rootfs_sig`**: if the certificate check itself fails, LK asserts and stops.
 
+### Build stamps (tested router)
+
+| Part | Slot A | Slot B |
+|---|---|---|
+| Preloader / `loader_ext` | 2022-11-11 16:05:32 | 2023-12-01 10:58:57 |
+| ATF (`tee`) | 2022-11-11 16:06:38 | 2023-12-01 10:59:46 |
+| Modem (`md1img` / `md1dsp`) | 2024-03-26 / 2024-03-20 | identical to A |
+| Kernel (`boot`) | identical to B | `lingjp@ubuntu`, OpenWrt 19.07.7 GCC 7.5.0, **2026-04-20** |
+
+Each slot's preloader, `loader_ext` and ATF come from one build run. The kernel in both slots is a 2026 rebuild (the
+one with the start check below); slot A is therefore not a clean factory copy either. No public dump of this model was
+found to compare against.
+
 ## 4. The kernel's hidden start check (`/bin/modem_status`)
 
 The vendor kernel is modified. In `prepare_namespace()`, right after mounting the root filesystem and before running
