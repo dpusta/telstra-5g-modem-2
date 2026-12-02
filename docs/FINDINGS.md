@@ -156,6 +156,13 @@ Network mode values for `telstra-cli --nw_set_rat N` (from `mipc_wan_cli`'s own 
   fq_codel during ~70 MB of traffic, and the download exceeded the shaping limit). Measured bufferbloat: download adds
   ~30–200 ms, upload adds about **1 s**. `ifb.ko` exists in the stock module set and HTB/fq_codel are built in, so SQM
   would be possible without hardware NAT.
+* **A way to get SQM anyway (tested in memory, not built):** keep `hw_nat` loaded but raise its binding threshold
+  (`hwnat -N 65535`, the stock tool; default 30 packets/s) so flows stay in the kernel, spread receive work over CPUs
+  1–3 with RPS (`echo e > /sys/class/net/{ccmni1,eth0,eth1,ra0}/queues/rx-0/rps_cpus`; by default the mobile link's
+  receive work all lands on CPU 0, which capped the software path at ~21 Mbit/s), and shape upload only (HTB +
+  fq_codel on `ccmni1`). Measured: download 86–90 Mbit/s (same as hardware NAT), ping during upload avg 29 ms instead of
+  0.5–1.1 s. The uplink varies a lot (2.5–19 Mbit/s observed), so a fixed limit wastes capacity; an adaptive limit
+  (cake-autorate style, with HTB) would be the next step, plus a soak test of the software path under load.
 * Wi-Fi: restarting the vendor Wi-Fi driver while running (radio down/up after traffic) produced `Bad page state` errors
   in tests, so Wi-Fi settings are applied once per start. `WHNAT=0` made things worse (stalls).
 
