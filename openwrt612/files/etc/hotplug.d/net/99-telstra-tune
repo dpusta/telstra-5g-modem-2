@@ -1,0 +1,3 @@
+case "$ACTION:$INTERFACE" in
+	add:ccmni*|add:phy*-ap*) [ -x /usr/sbin/telstra-tune ] && /usr/sbin/telstra-tune ;;
+esac

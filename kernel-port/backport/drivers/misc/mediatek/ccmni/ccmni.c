@@ -2292,7 +2292,7 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 		/* stats.tx_packets is count by ccmni, bstats.
 		 * packets is count by qdisc in net device layer
 		 */
-		CCMNI_INF_MSG(md_id,
+		CCMNI_DBG_MSG(md_id,
 			      "%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%d,%d), txq_len=(%d,%d), tx_drop=(%ld,%d,%d), rx_drop=(%ld,%ld), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx,0x%lx)\n",
 				  dev->name,
 				  atomic_read(&ccmni->usage),
@@ -2312,7 +2312,7 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->state, dev->flags, dev_queue->state,
 				  ack_queue->state);
 	} else
-		CCMNI_INF_MSG(md_id,
+		CCMNI_DBG_MSG(md_id,
 			      "%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%ld), txq_len=%d, tx_drop=(%ld,%d), rx_drop=(%ld,%ld), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx)\n",
 			      dev->name, atomic_read(&ccmni->usage),
 				  atomic_read(&ccmni_tmp->usage),

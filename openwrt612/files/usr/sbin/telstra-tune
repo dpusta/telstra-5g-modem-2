@@ -1,0 +1,22 @@
+#!/bin/sh
+# Balance 5G modem IRQs and wireless/cellular RPS across the 4 Cortex-A55 cores
+# (leaves eth1/MT7531 DSA conduit on CPU0).
+pin_irq() {
+	local name="$1" mask="$2" irq
+	for irq in $(awk -v n="$name" '$NF == n { sub(":", "", $1); print $1 }' /proc/interrupts); do
+		[ -w "/proc/irq/$irq/smp_affinity" ] && echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null
+	done
+}
+set_rps() {
+	local dev="$1" mask="$2" f
+	for f in /sys/class/net/"$dev"/queues/rx-*/rps_cpus; do
+		[ -w "$f" ] && echo "$mask" > "$f" 2>/dev/null
+	done
+}
+# CPU0 (1): Ethernet + PCIe top-half | CPU1 (2): 5G DPMAIF/CCIF | CPU2 (4): 5GHz RX | CPU3 (8): 2.4GHz RX
+pin_irq DPMAIF_AP 2
+pin_irq CCIF_AP_DATA 2
+set_rps ccmni1 c
+set_rps phy0-ap0 4
+set_rps phy1-ap0 8
+exit 0

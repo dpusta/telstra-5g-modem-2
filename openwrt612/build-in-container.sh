@@ -56,7 +56,7 @@ echo "### 5. our tools (image 8's) + the 6.12 parts + slot-A sysupgrade"
 for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do install -m 755 "$N/$f" "$R/$f"; done
 rm -f "$R/lib/upgrade/sysupgrade.backup-only"
 cp -a $S/root/. $R/; (cd $S/root && find . -type f) | while read -r f; do chown 0:0 "$R/$f"; done
-for s in 05telstra-data 06telstra-wifi 20telstra-antenna 21telstra-modem 96telstra-leds 97telstra-buttons; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
+for s in 05telstra-data 06telstra-wifi 20telstra-antenna 21telstra-modem 96telstra-leds 97telstra-buttons 98telstra-tune; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
 ln -sf ../init.d/telstra-modem "$R/etc/rc.d/K20telstra-modem"
 chmod 755 $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/etc/rc.button/lights $R/lib/netifd/proto/telstra.sh
 # no admin password at first start (the OpenWrt default; the owner sets one in LuCI); SSH only on the home network

@@ -17,7 +17,7 @@ while :; do
 	pidof hostapd > /dev/null || w=0
 	[ $w = 1 ] && on wifi:green || off wifi:green
 	if [ $up = 0 ]; then col=red; off 5g:signal
-	elif [ $((n % 3)) = 0 ]; then
+	elif [ $((n % 9)) = 0 ]; then
 		r=$([ -x /usr/sbin/telstra-at ] && TELSTRA_WAIT=8 /usr/sbin/telstra-at "AT+COPS?" AT+ECSQ 2>/dev/null | tr -d '\r' | awk -F'[:,]' '
 			/^\+COPS:/ && $5 + 0 == 13 { g = 1 }
 			/^\+ECSQ:/ && ($9 + 0 == 4096 || $9 + 0 == 32768) && $8 + 0 < 0 { p = int(($8 / 4 + 125) * 2); if (p > 100) p = 100; if (p < 0) p = 0; if (p > best) best = p; ok = 1; if ($9 + 0 == 32768) g = 1 }

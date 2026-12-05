@@ -277,7 +277,7 @@ int port_dev_open(struct inode *inode, struct file *file)
 		return -EBUSY;
 	}
 	md_id = port->md_id;
-	CCCI_NORMAL_LOG(md_id, CHAR,
+	CCCI_DEBUG_LOG(md_id, CHAR,
 		"port %s open with flag %X by %s\n", port->name, file->f_flags,
 		current->comm);
 	atomic_inc(&port->usage_cnt);
@@ -318,7 +318,7 @@ int port_dev_close(struct inode *inode, struct file *file)
 		port->current_pid = 0;
 		memset(port->current_common,0,sizeof(port->current_common));
 		strcpy(port->current_common,"");
-		CCCI_ERROR_LOG(port->md_id, CHAR,"port %s close by %s,pid=%d,usage_cnt=%d\n",
+		CCCI_DEBUG_LOG(port->md_id, CHAR,"port %s close by %s,pid=%d,usage_cnt=%d\n",
 			port->name,current->comm,current->pid,atomic_read(&port->usage_cnt));
 	}
 	/*END mipc port debug,add by haowei.cheng*/
@@ -333,7 +333,7 @@ int port_dev_close(struct inode *inode, struct file *file)
 	/*  flush Rx */
 	port_ask_more_req_to_md(port);
 	spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
-	CCCI_NORMAL_LOG(md_id, CHAR,
+	CCCI_DEBUG_LOG(md_id, CHAR,
 		"port %s close rx_len=%d empty=%d, clear_cnt=%d, drop=%d\n",
 		port->name, port->rx_skb_list.qlen,
 		skb_queue_empty(&port->rx_skb_list),
@@ -984,7 +984,7 @@ int port_user_unregister(struct port_t *port)
 	if (rx_ch == CCCI_UART1_RX)
 		proxy_set_critical_user(proxy_p, CRIT_USR_META, 0);
 
-	CCCI_NORMAL_LOG(md_id, TAG, "critical user check: 0x%x\n",
+	CCCI_DEBUG_LOG(md_id, TAG, "critical user check: 0x%x\n",
 		proxy_p->critical_user_active);
 	ccci_event_log("md%d: critical user check: 0x%x\n",
 		md_id, proxy_p->critical_user_active);
