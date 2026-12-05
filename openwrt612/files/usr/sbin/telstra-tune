@@ -13,12 +13,13 @@ set_rps() {
 		[ -w "$f" ] && echo "$mask" > "$f" 2>/dev/null
 	done
 }
-# CPU0 (1): Ethernet + PCIe top-half | CPU1 (2): 5G DPMAIF/CCIF | CPU2 (4): 5GHz RX | CPU3 (8): 2.4GHz RX
+# CPU0 (1): Ethernet + PCIe top-half | CPU1 (2): 5G DPMAIF/CCIF | CPU2 (4): ccmni1 + 5GHz RX | CPU3 (8): 2.4GHz RX
+# Single-CPU RPS on ccmni1 avoids cross-CPU UDP packet reordering on raw-IP cellular flows.
 pin_irq DPMAIF_AP 2
 pin_irq CCIF_AP_DATA 2
-set_rps ccmni1 c
+set_rps ccmni1 4
 set_rps phy0-ap0 4
 set_rps phy1-ap0 8
-# CAKE per-host fairness + diffserv4 + ack-filter on 5G uplink (unlimited adapts to variable 5G speeds)
-[ -d /sys/class/net/ccmni1 ] && tc qdisc replace dev ccmni1 root cake diffserv4 nat dual-srchost ack-filter unlimited 2>/dev/null
+# Low-jitter fq_codel on 5G uplink (CAKE + tc-tiny are built in if you want explicit bandwidth-capped SQM)
+[ -d /sys/class/net/ccmni1 ] && tc qdisc replace dev ccmni1 root fq_codel 2>/dev/null
 exit 0

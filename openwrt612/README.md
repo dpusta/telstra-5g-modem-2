@@ -14,9 +14,9 @@ The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellul
   and the 6.12 parts in `openwrt612/files/`:
   * `02_network`: model name (`Telstra 5G Modem 2 (Arcadyan AW1000 Ultra)`), LAN = lan0-lan4, `wanb` = eth0 (WAN socket, DHCP, metric 20); `wan` = 5G (proto telstra, metric 10)
   * `91-telstra-mac`: the router's own MACs (nvcfg lan_mac → br-lan, wan_mac → eth0)
-  * `93-telstra-firewall`: Software Flow Offload enabled by default
+  * `93-telstra-firewall`: keeps Software Flow Offload disabled by default (avoids raw-IP `ccmni1` UDP gaming jitter; toggleable in LuCI)
   * `99-telstra-hardening.conf`: `vm.mmap_rnd_bits=24`, `BBR`, 4 MiB socket buffers, `netdev_max_backlog=4096`
-  * `telstra-tune` + `etc/hotplug.d/net/99-telstra-tune`: pins 5G `DPMAIF_AP`/`CCIF_AP_DATA` IRQs to CPU 1, sets RPS (`ccmni1` → CPUs 2–3, `phy0-ap0` → CPU 2, `phy1-ap0` → CPU 3, `eth1` left on CPU 0), and attaches `CAKE` (`diffserv4 nat dual-srchost ack-filter unlimited`) on `ccmni1`
+  * `telstra-tune` + `etc/hotplug.d/net/99-telstra-tune`: pins 5G `DPMAIF_AP`/`CCIF_AP_DATA` IRQs to CPU 1, sets RPS (`ccmni1` → CPU 2 single-core to avoid UDP reordering, `phy0-ap0` → CPU 2, `phy1-ap0` → CPU 3, `eth1` left on CPU 0), and attaches `fq_codel` on `ccmni1` (`CAKE` + `tc-tiny` stay built in for optional bandwidth-capped SQM)
   * `telstra-wifi`: calibration copies to /tmp/telstra-fw, then signed mt7915e; OpenWrt's own Wi-Fi config (LuCI), off on first start
   * `telstra.sh`: IPv6 via a DHCPv6 child (`wan_6`, extendprefix: the /64 goes to the LAN)
   * `telstra-monitor`: + data-path check; `telstra-leds`: mac80211 + LIGHT toggle (45 s AT signal poll); `telstra-buttons`: gpio-keys →
