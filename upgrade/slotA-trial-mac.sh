@@ -133,6 +133,18 @@ back)
 	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
 	st=$(state); say "router answers: $st; misc now: $(misc)"
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" && say "PASS BACK ON SLOT B" || say "FAIL not on slot B";;
+to-a)
+	# Switch back from slot B to an already-installed, proven slot A without touching rootfs_a (preserves overlay).
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B: $st"
+	m=$(misc); [ "$m" = $MISC_ORIG ] || stop "misc is not the original slot-B record: $m"
+	if [ -n "${BOOT:-}" ]; then BH=$(cat "$BOOT.sha256" 2>/dev/null); [ ${#BH} = 64 ] || stop "BOOT .sha256 missing"
+		[ "$(T=300 S 'dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null)" = "$BH" ] || stop "boot_a does not hold $BOOT"; fi
+	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
+	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc)"
+	say "slot A active misc written: $(misc); restarting into slot A"
+	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
+	st=$(state); say "router answers: $st; misc now: $(misc)"
+	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" && say "PASS BACK ON SLOT A" || say "FAIL not on slot A";;
 live)
 	# The user's request (2026-12-04): flash and test the next 6.12 image straight from the running 6.12 system, without
 	# the round trip through slot B. Same guards as kernel/trial: only boot_a (p26) and the slot bytes of misc (p1) are
