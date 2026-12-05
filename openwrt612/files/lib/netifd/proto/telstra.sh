@@ -6,6 +6,8 @@ proto_telstra_init_config() {
 	available=1
 	proto_config_add_string apn
 	proto_config_add_boolean roaming
+	proto_config_add_string band_mask
+	proto_config_add_int rat_mode
 	proto_config_add_defaults
 }
 tnow() { cut -d. -f1 /proc/uptime; }
@@ -16,9 +18,10 @@ tfail() { # interface, code, [block]
 }
 tprotected() { /usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs; }
 proto_telstra_setup() {
-	local interface="$1" apn roaming t s r ifn a mtu d
-	json_get_vars apn roaming $PROTO_DEFAULT_OPTIONS
+	local interface="$1" apn roaming band_mask rat_mode t s r ifn a mtu d
+	json_get_vars apn roaming band_mask rat_mode $PROTO_DEFAULT_OPTIONS
 	apn=${apn:-internet}
+	rat_mode=${rat_mode:-21}
 	echo "$apn" | grep -qE '^[A-Za-z0-9._-]{1,63}$' || { tfail "$interface" BAD_APN block; return 1; }
 	[ -e /tmp/telstra/OK ] || { tfail "$interface" MODEM_DATA_NOT_READY block; return 1; }
 	t=$(tnow); while [ "$(/usr/sbin/telstra-state)" != 4 ]; do [ $(( $(tnow) - t )) -ge 90 ] && { tfail "$interface" MODEM_NOT_READY; return 1; }; sleep 1; done
@@ -29,7 +32,11 @@ proto_telstra_setup() {
 		TELSTRA_WAIT=75 telstra-cli --nw_radio_state_set 1 > /dev/null
 		t=$(tnow); while [ "$(radio)" != MIPC_NW_RADIO_STATE_ON ]; do [ $(( $(tnow) - t )) -ge 60 ] && { tfail "$interface" RADIO_NOT_ON; return 1; }; sleep 2; done
 	fi
-	telstra-cli --check_ia "$apn" 21 3 3 0 > /dev/null
+	telstra-cli --check_ia "$apn" "$rat_mode" 3 3 0 > /dev/null
+	if [ -n "$band_mask" ] && [ -x /usr/sbin/telstra-bands ]; then
+		# shellcheck disable=SC2086
+		/usr/sbin/telstra-bands $band_mask > /dev/null || echo "warn: telstra-bands failed"
+	fi
 	t=$(tnow); while :; do
 		s=$(telstra-cli --show_sim_status | grep -o 'MIPC_SIM_STATUS_[A-Z_]*' | tail -n 1)
 		case "$s" in

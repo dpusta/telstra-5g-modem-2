@@ -35,6 +35,7 @@ for p in opt/telstra etc/thermal/thermal.conf etc/config/netagent \
 done
 # 2. the 6.12 replacements and additions
 cp -a openwrt612/files/. "$R/"
+[ -x out/telstra-bands ] && { mkdir -p "$R/usr/libexec/telstra"; cp -a out/telstra-bands "$R/usr/libexec/telstra/telstra-bands"; }
 # 3. MT7915 firmware (linux-firmware, kernel.org; OpenWrt 25.12 has no package of it for this target)
 W=kernel-port/out/wifi-firmware/mediatek; mkdir -p "$R/lib/firmware/mediatek"
 for f in mt7915_rom_patch.bin mt7915_wm.bin mt7915_wa.bin; do cp "$W/$f" "$R/lib/firmware/mediatek/"; done
