@@ -9,6 +9,10 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 > Slot B keeps **Linux 4.19.190 (image 8)** as an untouched A/B fallback. Read [docs/FINDINGS.md](docs/FINDINGS.md) before
 > flashing: a mistake can brick the router and **there is no proven USB/BROM recovery method** for this model.
 
+**Write-up:** [Part 1](https://blog.euhe.eu/posts/bazos-modem-tailscale/) covers why this project exists: a resold unit that came
+pre-joined to the seller's Tailscale network, plus what else was in the stock firmware. [Part 2](https://blog.euhe.eu/posts/telstra-5g-modem-2-linux-6-12/)
+walks through the Linux 6.12 port trial by trial.
+
 ## Two Kernel Tracks
 
 | | **Linux 6.12.118** *(Recommended — Slot A)* | **Linux 4.19.190** *(Fallback — Slot B)* |
