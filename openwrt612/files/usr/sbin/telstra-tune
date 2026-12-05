@@ -19,4 +19,6 @@ pin_irq CCIF_AP_DATA 2
 set_rps ccmni1 c
 set_rps phy0-ap0 4
 set_rps phy1-ap0 8
+# CAKE per-host fairness + diffserv4 + ack-filter on 5G uplink (unlimited adapts to variable 5G speeds)
+[ -d /sys/class/net/ccmni1 ] && tc qdisc replace dev ccmni1 root cake diffserv4 nat dual-srchost ack-filter unlimited 2>/dev/null
 exit 0
