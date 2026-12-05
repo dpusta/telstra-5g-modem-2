@@ -1,0 +1,5 @@
+#!/bin/sh /etc/rc.common
+# Wi-Fi radios (6.12 build): calibration from the checked memory copies, then the driver. Before the network starts.
+START=06
+boot() { start; }
+start() { [ -e /etc/telstra-mode ] || /usr/sbin/telstra-wifi; }

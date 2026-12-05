@@ -1,0 +1,9 @@
+. /lib/functions/uci-defaults.sh
+board_config_update
+ucidef_set_model_name 'Telstra 5G Modem 2 (Arcadyan AW1000 Ultra)'
+# Linux 6.12: the four LAN sockets are MT7531 switch ports (lan0-lan4; one has no socket); the WAN socket is eth0 (2.5G).
+# Mobile internet is "wan" (proto telstra, set in 90-telstra-mobile); the WAN socket is "wanb" (DHCP, after mobile).
+ucidef_set_interface_lan 'lan0 lan1 lan2 lan3 lan4'
+ucidef_set_interface 'wanb' device 'eth0' protocol 'dhcp'
+board_config_flush
+exit 0

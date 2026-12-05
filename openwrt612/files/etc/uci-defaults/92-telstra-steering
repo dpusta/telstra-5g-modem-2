@@ -1,0 +1,7 @@
+# Packet steering off by default on this kernel: with it (RPS + network threads moved to other CPUs) the Ethernet
+# transmit queue to the LAN switch stalled within seconds (6.12 bring-up, 2026-12-04); the test system ran for hours with
+# everything on CPU 0. It can be turned on again in LuCI (Network > Interfaces > Global network options).
+uci -q get network.globals > /dev/null || uci set network.globals=globals
+uci set network.globals.packet_steering='0'
+uci commit network
+exit 0

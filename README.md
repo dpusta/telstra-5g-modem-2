@@ -1,61 +1,106 @@
-# OpenWrt 25.12 for the Telstra 5G Modem 2 (Arcadyan AW1000 Ultra, MediaTek T750 / MT6890)
+# OpenWrt 25.12.6 for the Telstra 5G Modem 2 (Arcadyan AW1000 Ultra, MediaTek T750 / MT6890)
 
-A clean, reproducible OpenWrt 25.12.6 system for the Telstra 5G Modem 2 ("AW1000 Ultra", board `telstra,meteor2`,
-Fibocom FG360-EAU modem). It replaces the router's system partition and, optionally, the reseller's kernel with Fibocom's own
-signed kernel (no licence lock, no start check: see FINDINGS §4). Bootloaders and modem firmware stay as they are.
+Clean, reproducible **OpenWrt 25.12.6** builds for the Telstra 5G Modem 2 ("AW1000 Ultra", board `telstra,meteor2`,
+Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.118** port and the proven **Linux
+4.19.190 (Fibocom)** fallback build. Bootloaders (preloader/LK) and modem firmware stay untouched.
 
-Everything userspace is official OpenWrt 25.12.6 (signature-checked packages) plus small, readable scripts from this
-repository. The router's own closed drivers and modem programs (50 kernel modules, 6 programs, 10 libraries) are copied
-from **your own router's firmware** at build time; none of them are in this repository.
+> **Status (December 2026): tested and running on real hardware.**
+> Slot A runs **Linux 6.12.118 (`owrt13` + `612-18`)** permanently; Slot B keeps **Linux 4.19.190 (image 8)** as an
+> untouched A/B fallback. Read [docs/FINDINGS.md](docs/FINDINGS.md) before flashing: a mistake can brick the router and
+> **there is no proven USB/BROM recovery method** for this model.
 
-> **Status (December 2026): tested on one router, over a few days.** Tested on real hardware:
-> starts from storage, 5G NSA + LTE carrier aggregation, both Wi-Fi radios, hardware NAT, firmware upgrades with kept
-> settings. Read [docs/FINDINGS.md](docs/FINDINGS.md) before you do anything: a mistake can brick the router and
-> **there is no proven recovery method** for this model.
+## Two Kernel Tracks
 
-## What you get
+| | **Linux 6.12.118** *(Recommended — Slot A)* | **Linux 4.19.190** *(Fallback — Slot B)* |
+|---|---|---|
+| **Current release** | `owrt13` + `612-18` | Fibocom 4.19.190 + `image 8` |
+| **Build location** | `kernel-port/` + `openwrt612/` | `build.sh` + `setup/` + `full/` |
+| **Kernel** | Self-built mainline 6.12.118 + MT6890/eCCCI backport | Signed Fibocom FG360 NA 4.19.190 + board DTB |
+| **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |
+| **Firewall & Offload** | **`firewall4` (`nftables`) + Software Flow Offload** | Legacy `fw3` (`iptables-legacy`) + vendor `hw_nat` |
+| **QoS / Bufferbloat** | `fq_codel` default qdisc, `CAKE`, `HTB`, `IFB`, `BBR`, `tc-tiny` | Basic qdiscs (bypassed by `hw_nat`) |
+| **Mobile data (5G/LTE)** | 5G NSA + LTE CA, **IPv4 + IPv6** (`/64` delegated to LAN), auto-reconnect | 5G NSA + LTE CA, IPv4 only |
+| **VPN & VLANs** | Built-in **WireGuard** + NEON ChaCha20/Poly1305, built-in **802.1Q VLANs** | Not included |
+| **Hardening** | `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `ZERO_CALL_USED_REGS`, `MODULE_SIG_FORCE`, `dmesg_restrict=1`, `vm.mmap_rnd_bits=24`, no `/dev/mem` or `debugfs`, **`procd-ujail` + `procd-seccomp`** | No namespaces/seccomp (4.19 kernel limits) |
+| **Thermals & Cooling** | Kernel LVTS (12 zones) + board NTCs + 5G PA MUTT cooler (no `thermal_core` needed) | Vendor `thermal_core` + kernel thermal zones |
+| **LuCI `sysupgrade`** | Slot A (`rootfs_a`, `telstra-meteor2-612-p28-v1`), keeps settings, enforces `mt7915e.ko` match | Slot B (`rootfs_b`, `telstra-meteor2-p41-v1`), keeps settings |
+| **Shared features** | Official signed OpenWrt 25.12.6 packages, Cellular LuCI page, working antenna switch, board MACs from `nvcfg`, status LEDs + LIGHT/WPS/RESET buttons, boot guard + RAM rescue, storage RO locks, zero vendor remote access | Same |
 
-| Feature | Notes |
-|---|---|
-| OpenWrt 25.12.6 userspace, LuCI | official packages; one patched package (`ubusd`, for the old 4.19 kernel) |
-| Mobile data (5G NSA / LTE) | netifd protocol `telstra`, driving the original MediaTek MIPC modem programs |
-| **Cellular page** (Network → Cellular) | operator, 4G/5G bands, RSRP/RSRQ/SINR, signal %, carrier aggregation, neighbour cells, temperatures, antenna in use, network mode switch, reconnect |
-| Wi-Fi (MT7915, 2.4 + 5 GHz) | own LuCI page; settings apply after a restart (restarting the vendor driver while running corrupted memory in tests) |
-| Status lights | signal green/yellow/red by signal %, 5G light on while on 5G, internet, Wi-Fi |
-| Antenna switch | actually works (the stock firmware's switch never did: see FINDINGS) |
-| UPnP IGD / PCP / NAT-PMP | official `luci-app-upnp` + `miniupnpd-iptables`, off by default (with carrier-grade NAT it only helps inside your network) |
-| Firmware upgrades from LuCI | System → Backup / Flash firmware, "keep settings"; writes only `rootfs_b`, critical window ~8 MiB |
-| Start guard + rescue | counts failed starts; after 3, a memory-only rescue system with wired SSH |
-| Storage lock | every partition except the system partition is set read-only at start |
-| No vendor remote access | no TR-069, no Fibocom management daemons, no third-party tunnels/proxies, no USB debug |
+---
 
-Not included / not working: IPv6 on the mobile side (IPv4 only by design), SQM (bypassed by the hardware NAT, see
-FINDINGS), calls/SMS, standalone 5G (not available on the tested network).
+## Prebuilt 6.12 Kernel Release (Pure GPL-2.0)
+
+Prebuilt **Linux 6.12.118 (`owrt13`)** kernel artifacts — **100% GPL-2.0, zero proprietary vendor binaries or router
+flash bytes** — are published under **Releases** so you don't have to compile the kernel yourself:
+
+- `telstra-meteor2-6.12.118-owrt13-Image.gz` — compiled Linux 6.12.118 `Image` (`gunzip` into `kernel-port/out/openwrt/Image`)
+- `telstra-meteor2-6.12.118-owrt13-mt6890-meteor2.dtb` — board device tree (`kernel-port/out/openwrt/mt6890-meteor2.dtb`)
+- `telstra-meteor2-6.12.118-owrt13-modules.tar.gz` — the 3 signed `mt76`/`mt76-connac-lib`/`mt7915e` `.ko` modules (`kernel-port/out/openwrt/modules/`)
+- `telstra-meteor2-6.12.118-owrt13-config` — exact kernel `.config` (`kernel-port/out/openwrt/config`)
+- `SHA256SUMS` — SHA-256 checksums
+
+Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules)
+from **your own router's firmware**, full rootfs `.img`/`.bin` files are **built locally** from your own `rootfs_b.img`
+dump and never redistributed here.
+
+---
+
+## Building From Source
+
+### 1. Linux 4.19.190 + OpenWrt 25.12.6 (Slot B / base vendor extract)
+```sh
+# 1. Raw copies of rootfs_b (p41) and boot_b (p39) from YOUR router while running stock firmware
+ssh root@192.168.1.1 'cat /dev/mmcblk0p41' > rootfs_b.img
+ssh root@192.168.1.1 'cat /dev/mmcblk0p39' > out/boot-original-PRIVATE.img
+# 2. Once: tools, vendor files, SDK builds, official base system (needs Docker; arm64 host recommended)
+./build.sh setup rootfs_b.img
+# 3. Build raw image + LuCI sysupgrade .bin
+VERSION=8 ./build.sh image
+```
+
+### 2. Linux 6.12.118 + OpenWrt 25.12.6 (Slot A)
+```sh
+# 1. Build the 6.12.118 kernel, DTB, and signed mt76/mt7915e modules (or unpack the Release assets into kernel-port/out/openwrt/)
+docker build --platform linux/arm64 -t telstra-kp-img kernel-port
+docker run -d --name telstra-kp --platform linux/arm64 -v "$PWD/kernel-port:/p" -v kport:/k telstra-kp-img sleep infinity
+docker exec -e PROFILE=openwrt telstra-kp bash /p/scripts/build.sh
+
+# 2. Pack & sign boot_a with your router's boot header + MediaTek SDK test keys
+STOCK_TEXT_OFFSET=1 python3 kernel/make-boot.py --raw out/boot-original-PRIVATE.img \
+  kernel-port/out/openwrt/Image kernel-port/out/openwrt/mt6890-meteor2.dtb \
+  /path/to/hsm_test_keys out/boot-612-owrt13-PRIVATE.img
+shasum -a 256 out/boot-612-owrt13-PRIVATE.img | cut -c1-64 > out/boot-612-owrt13-PRIVATE.img.sha256
+
+# 3. Build the clean OpenWrt 25.12.6 rootfs + LuCI sysupgrade .bin (auto-fetches linux-firmware + signed wireless-regdb)
+bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 18
+```
+
+### 3. Flashing Safely (A/B Slot Trial)
+Always flash kernel changes from **Slot B** into **Slot A** with a 1-try trial so Slot B stays untouched as automatic fallback:
+```sh
+# From Slot B (wired Ethernet recommended):
+BOOT=out/boot-612-owrt13-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img kernel
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img prepare
+TRIES=1 BOOT=out/boot-612-owrt13-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img trial
+# After verifying Slot A + /tmp/bootguard.ok:
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img commit
+```
+
+---
 
 ## Documentation
 
-* [docs/FINDINGS.md](docs/FINDINGS.md): everything learned about this router: boot chain, signing keys, the kernel's
-  hidden start check, slots, the modem, AT commands over MIPC, the antenna switch, stability notes. **Read first.**
-* [docs/BUILD.md](docs/BUILD.md): how to build the image from your own firmware dump.
-* [docs/INSTALL.md](docs/INSTALL.md): first install from the stock firmware, later upgrades, risks and what to never do.
-* [kernel.md](kernel.md): what is still not built from source (kernel, vendor programs, firmware) and the to-do list.
-* [docs/TESTING.md](docs/TESTING.md): the QEMU test suite and what each test covers.
-* [docs/STOCK-FIRMWARE.md](docs/STOCK-FIRMWARE.md): audit notes on the third-party stock firmware these routers are often sold with.
-
-## Quick start (build)
-
-```sh
-# 1. a raw copy of rootfs_b (partition 41) from YOUR router, made while it runs the stock firmware
-ssh root@192.168.1.1 'cat /dev/mmcblk0p41' > rootfs_b.img
-# 2. once: tools, vendor files, SDK builds, official base system (needs Docker; an arm64 host is recommended)
-./build.sh setup rootfs_b.img
-# 3. the image and the upgrade file
-./build.sh image
-```
-
-The outputs (`out/*PRIVATE*`) contain your router's vendor files: keep them private.
+* [docs/FINDINGS.md](docs/FINDINGS.md): boot chain, signing keys, hidden start check, slots, modem/MIPC/AT, antenna switch, stability notes. **Read first.**
+* [KERNEL_PORT.md](KERNEL_PORT.md) & [kernel-port/STATUS.md](kernel-port/STATUS.md): full Linux 6.12 port log, current status, and open items.
+* [openwrt612/README.md](openwrt612/README.md): details of the 6.12 OpenWrt 25.12.6 image and overlay scripts.
+* [docs/BUILD.md](docs/BUILD.md): building the 4.19 image from your own firmware dump.
+* [docs/INSTALL.md](docs/INSTALL.md): first install from stock firmware, upgrades, risks and safety rules.
+* [kernel.md](kernel.md): closed vs open components across the device.
+* [docs/TESTING.md](docs/TESTING.md): QEMU test suite coverage.
+* [docs/STOCK-FIRMWARE.md](docs/STOCK-FIRMWARE.md): audit notes on the third-party stock firmware.
 
 ## Licence
 
-The scripts and programs in this repository are GPL-2.0-only (see LICENSE). OpenWrt and its packages keep their own
-licences. The vendor files copied from your router at build time are not covered and must not be redistributed.
+The scripts, patches, and programs in this repository are GPL-2.0-only (see [LICENSE](LICENSE)). OpenWrt and Linux kernel
+sources keep their own licences. Vendor userspace binaries/blobs copied from your router are not covered and must not be
+redistributed publicly.

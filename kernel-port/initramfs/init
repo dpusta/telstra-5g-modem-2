@@ -1,0 +1,169 @@
+#!/bin/sh
+# Bring-up system for the 6.12 kernel on the Telstra 5G Modem 2: runs from RAM only.
+#  * never mounts, reads or writes the eMMC (the kernel itself only reads the partition table)
+#  * does not start the modem (no ccci_mdinit/ccci_fsd/nvram_daemon, so nvram/IMEI/calibration are not touched)
+#  * logs everything to the kernel log; LK's ramoops region keeps it across the warm restart, so slot B can read it
+#    afterwards from /sys/fs/pstore (upgrade/slotA-trial-mac.sh pstore)
+#  * if Ethernet works: 192.168.1.1/24 on all wired ports, read-only status page at http://192.168.1.1/
+#    (no shell, no login; telnet only in a build made with TELNET=1)
+#  * restarts by itself after HOLD seconds through a watchdog reset (LK then keeps the log for slot B)
+HOLD=1200
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin	# /usr/sbin: hostapd, iw, radvd, dropbear
+/bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /tmp /www /etc /var
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /sys/fs/pstore && mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+log() { echo "telstra-6.12: $*" > /dev/kmsg; }
+logcmd() { log "### $*"; "$@" 2>&1 | while IFS= read -r l; do log "  $l"; done; }
+# frequency meter (vendor clkdbg-mt6890.c mt_get_ckgen_freq / mt_get_abist_freq): measured kHz of the NETSYS/SGMII
+# clocks, to compare with the stock system (sgmii 325000, netsys 356584, netsys_2x 800004, sgmiipll 325000 ...)
+fm() {	# $1 = ckgen|abist, $2 = id, $3 = name
+	d=$(devmem 0x1000017c 32); m=$(devmem 0x10000140 32)
+	if [ $1 = ckgen ]; then devmem 0x1000017c 32 $(( (d & 0xFFFFC0FC) | ($2 << 8) | 1 ))
+	else devmem 0x1000017c 32 $(( (d & 0xFFC0FFFC) | ($2 << 16) )); fi
+	devmem 0x10000140 32 $(( (m & 0x00FFFFFF) | (3 << 24) ))
+	devmem 0x10000220 32 0x1000; devmem 0x10000220 32 0x1010
+	n=0; while [ $(( $(devmem 0x10000220 32) & 0x10 )) -ne 0 ] && [ $n -lt 50 ]; do n=$((n + 1)); done
+	c=$(( $(devmem 0x10000224 32) & 0xFFFF ))
+	devmem 0x1000017c 32 $d; devmem 0x10000140 32 $m; devmem 0x10000220 32 0
+	log "FMETER $3 ($1 $2): $(( c * 26000 / 1024 * 4 )) kHz"
+}
+
+log "initramfs started (uptime $(cut -d' ' -f1 /proc/uptime) s); restart in $HOLD s"
+logcmd cat /proc/version
+logcmd cat /proc/cmdline
+logcmd cat /proc/partitions
+logcmd cat /proc/iomem
+logcmd ls /sys/class/net
+for d in /sys/bus/platform/drivers/*; do
+	n=$(ls "$d" | grep -c '^[0-9a-f]*\.')
+	[ "$n" -gt 0 ] && log "driver $(basename "$d"): $n device(s) bound"
+done
+[ -f /sys/kernel/debug/devices_deferred ] || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+logcmd cat /sys/kernel/debug/devices_deferred
+
+# Ethernet: DSA conduit first, then every port into one bridge. The conduit (eth1, the MT7531's CPU port; it has a
+# dsa/ directory in sysfs) must stay out of the bridge: bridged, it would take the tagged frames before DSA hands them
+# to the lan ports.
+# the switch driver probes after the Ethernet driver (it waits for its conduit), possibly after /init has started:
+# wait up to 30 s for its ports; bridge_all runs again every 30 s and adds anything that turns up later
+w=0; while [ ! -e /sys/class/net/lan0 ] && [ $w -lt 30 ]; do sleep 1; w=$((w + 1)); done
+log "waited ${w}s for the switch ports; interfaces: $(ls /sys/class/net | tr '\n' ' ')"
+for i in eth0 eth1; do ip link set "$i" up 2>/dev/null; done
+sleep 2
+brctl addbr br-lan 2>/dev/null
+bridge_all() {
+	for i in $(ls /sys/class/net); do
+		case $i in lo|br-lan) continue;; esac
+		[ -e "/sys/class/net/$i/brport" ] && continue
+		if [ -d "/sys/class/net/$i/dsa" ]; then ip link set "$i" up 2>/dev/null; continue; fi
+		brctl addif br-lan "$i" 2>/dev/null && log "$i: added to br-lan"
+		ip link set "$i" up 2>/dev/null
+	done
+}
+bridge_all
+ip addr add 192.168.1.1/24 dev br-lan 2>/dev/null; ip link set br-lan up 2>/dev/null
+
+# NETSYS clocks (stock: netsys/medsys 356584, med_mcu 580020, wed_mcu 759992, netsys_2x 800004, sgmii 325000 kHz).
+# They stay at 26000 if Vcore DVFS did not start (mt6890-dvfsrc), and then Ethernet cannot work.
+for x in "ckgen 38 netsys" "ckgen 39 medsys" "ckgen 47 netsys_500m" "ckgen 48 netsys_med_mcu" "ckgen 49 netsys_wed_mcu" \
+	"ckgen 50 netsys_2x" "ckgen 51 sgmii"; do set -- $x; fm $1 $2 $3; done
+rd() { v=$(devmem "$1" 32 2>/dev/null) && log "reg $1 = $v ($2)"; }
+# external PHY of eth0 (AQR112C at MDIO 8, reset GPIO64): GPIO 64-95 direction/output/input and pins 64-71 mode
+# (stock: 0xD0000005 / 0x00000007 / - / 0x11111000), and the PHYs the MDIO buses found
+rd 0x10005020 "GPIO DIR 64-95"; rd 0x10005120 "GPIO DOUT 64-95"; rd 0x10005220 "GPIO DIN 64-95"; rd 0x10005380 "GPIO MODE 64-71"
+for d in /sys/bus/mdio_bus/devices/*; do
+	log "mdio device $(basename $d): id $(cat $d/phy_id 2>/dev/null) driver $(basename "$(readlink $d/driver)" 2>/dev/null)"
+done
+# LK's own log for this boot (the stock /proc/pl_lk): /chosen/log_store points at the SRAM log header; its
+# dram_curlog_header gives the DRAM buffer, the LK part's offset and size (vendor log_store_kernel.h). Read through
+# /dev/mem, saved as /www/lk.txt; the modem-loading lines also go to the kernel log
+# (LK writes this property little-endian: bytes 00 df 11 00 = 0x0011df00 on stock)
+lkhdr=$(( 0x$(hexdump -e '1/4 "%08x"' -n 4 /proc/device-tree/chosen/log_store) ))
+lkbuf=$(devmem $(( lkhdr + 20 )) 32); lkoff=$(devmem $(( lkhdr + 72 )) 32); lksz=$(devmem $(( lkhdr + 76 )) 32)
+log "LK log: header $(printf 0x%x $lkhdr) buffer $lkbuf lk offset $lkoff size $lksz"
+if [ $(( lksz )) -gt 0 ] && [ $(( lksz )) -lt 4194304 ]; then
+	s=$(( lkbuf + lkoff )); pg=$(( s / 4096 )); skip=$(( s - pg * 4096 ))
+	dd if=/dev/mem bs=4096 skip=$pg count=$(( (skip + lksz) / 4096 + 1 )) 2>/dev/null | tail -c +$(( skip + 1 )) | head -c $(( lksz )) | tr -d '\000' > /www/lk.txt
+	log "LK log: $(wc -c < /www/lk.txt) bytes saved as /lk.txt"
+	grep -iE "load_modem|md1|LK_LD_MD|ccci|No MD|md image|modem|mddriver|fibo_rf|pin is 14" /www/lk.txt | head -60 | while IFS= read -r l; do log "LK: $l"; done
+fi
+# modem (5G bring-up step 1: kernel side only, the modem is not started): what LK passed (/chosen), the CCCI state
+log "chosen: $(ls /proc/device-tree/chosen | tr '\n' ' ')"
+log "mddriver: $(ls /proc/device-tree/mddriver | tr '\n' ' ')"
+logcmd sh -c 'dmesg | grep -iE "spmi|pmif|mt6330"'
+# PCIe (Wi-Fi radios): what the three hosts found
+for d in /sys/bus/pci/devices/*; do [ -e "$d/vendor" ] && log "pci $(basename $d): vendor $(cat $d/vendor) device $(cat $d/device) class $(cat $d/class)"; done
+logcmd sh -c 'dmesg | grep -iE "pcie|pci |pextp|link up|link down"'
+log "ccci devices: $(ls /dev | grep -iE 'ccci|ttyC' | tr '\n' ' ')"
+for f in /sys/kernel/ccci/*; do [ -f "$f" ] && log "ccci $(basename $f): $(head -c 300 $f 2>/dev/null | tr '\n' ' ')"; done
+
+# short status snapshot for the log (read only)
+snap() {
+	log "### snapshot $1"
+	rd 0x10012d44 "DVFSRC_LEVEL (stock 0x1)"; rd 0x1001200c "DVFSRC_SW_REQ"; rd 0x10006054 "SPM NETSYS_CLK_MUX_SEL (stock 0x924)"
+	rd 0x1000634c "SPM NETSYS_PWR_CON (stock 0xd)"; rd 0x15110100 "GMAC1 MCR"; rd 0x15110108 "GMAC1 MSR"
+	logcmd cat /proc/net/dev
+	for f in rx_packets rx_crc_errors rx_length_errors rx_errors tx_packets tx_aborted_errors tx_dropped; do
+		log "eth1 $f = $(cat /sys/class/net/eth1/statistics/$f 2>/dev/null)"
+	done
+	logcmd grep -E "ethernet|mt7530" /proc/interrupts
+}
+status() {
+	{ echo "Telstra 5G Modem 2 - Linux 6.12 bring-up (read-only). Restart in $(( HOLD - ${1:-0} )) s."; echo
+	  cat /proc/version; echo; ip -s link; echo; ip addr; echo; cat /proc/partitions; echo
+	  dmesg; } > /www/index.txt 2>&1
+	dmesg > /www/dmesg.txt 2>&1; for f in /tmp/*.log; do [ -f "$f" ] && cp "$f" /www/; done
+	{ echo '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="30"><pre>'
+	  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' /www/index.txt; echo '</pre>'; } > /www/index.html
+}
+sleep 10
+snap 13s
+status 0
+# throughput test: a 32 MiB file of zeros in RAM, e.g. curl -o /dev/null http://192.168.1.1/big.bin
+dd if=/dev/zero of=/www/big.bin bs=1M count=32 2>/dev/null
+httpd -p 80 -h /www 2>/dev/null && log "status page on http://192.168.1.1/index.txt, throughput test file /big.bin (32 MiB)"
+# DHCP for a laptop on a LAN port: 192.168.1.200-219, 2-minute leases, no gateway and no DNS, so a client only learns
+# this subnet and goes back to the real router as soon as it is up again
+mkdir -p /var/lib/misc && : > /var/lib/misc/udhcpd.leases
+printf '%s\n' 'start 192.168.1.200' 'end 192.168.1.219' 'interface br-lan' 'max_leases 20' \
+	'option subnet 255.255.255.0' 'option lease 120' 'lease_file /var/lib/misc/udhcpd.leases' > /etc/udhcpd.conf
+udhcpd /etc/udhcpd.conf 2>/dev/null && log "DHCP on br-lan: 192.168.1.200-219, no gateway/DNS"
+[ -x /bin/telnet.enabled ] && telnetd -l /bin/sh && log "TELNET (build option) on 192.168.1.1:23, no password"
+# live debugging: SSH (dropbear) with the user's public key only; passwords are refused (-s, -g); the host key is
+# generated in RAM at the first connection (-R) and gone at the restart. touch /tmp/stay = 20 more minutes,
+# touch /tmp/restart = end now (watchdog reset, so the log is kept for slot B)
+if [ -x /usr/sbin/dropbear ] && [ -s /etc/dropbear/authorized_keys ]; then
+	[ -f /etc/passwd ] || echo 'root:x:0:0:root:/root:/bin/sh' > /etc/passwd
+	[ -f /etc/group ] || echo 'root:x:0:' > /etc/group
+	mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
+	/usr/sbin/dropbear -R -s -g -p 22 2>/dev/null && log "SSH on 192.168.1.1:22 (key only)"
+fi
+
+# 5G (/modem.sh): memory copies of the modem data with all storage locked read-only, then the original modem
+# programs, then a data call and a ping from this system. In the background, so the status page keeps running
+if [ -f /modem.sh ] && [ -x /opt/telstra/bin/ccci_mdinit ]; then
+	. /modem.sh
+	leds_loop & keys_loop &
+	( modem_data && { net_macs; wifi_load & modem_start && modem_keep; }; mlog "bring-up ended (state $(cat /sys/kernel/ccci/boot))" ) &
+fi
+
+t=0
+while [ $t -lt $HOLD ]; do sleep 30; t=$((t + 30)); bridge_all
+	[ -e /tmp/stay ] && { rm -f /tmp/stay; HOLD=$((HOLD + 1200)); log "hold extended to ${HOLD}s"; }
+	[ -e /tmp/restart ] && { log "restart requested"; break; }
+	[ $t = 90 ] && snap 90s
+	status $t
+done
+command -v modem_stop > /dev/null && modem_stop
+snap final
+log "### final state"; logcmd ip -s link
+# End with a watchdog reset, not a plain reboot: only after a watchdog reset does LK save this run's ramoops/console
+# zone (where meteor2_ramlog keeps the log) into expdb and put it back for slot B's pstore; after a plain reboot it
+# restores the previous saved snapshot instead. Opening /dev/watchdog and never writing to it lets it expire.
+log "restarting now (watchdog reset, so LK keeps this log)"
+sync
+if [ -e /dev/watchdog ]; then exec 9>/dev/watchdog; sleep 120; fi
+reboot -f

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Reads the gpio-keys input device and runs OpenWrt's /etc/rc.button/<name> scripts as the button-hotplug module would
+# (ACTION=pressed / released, BUTTON, SEEN = seconds held). RESET = "reset" (OpenWrt: short press restarts, 5 s or more
+# resets to factory settings), WPS = "wps" (no script by default), LIGHT = "lights" (all status lights off / on).
+ev=""; for d in /sys/class/input/input*; do [ "$(cat $d/name 2>/dev/null)" = gpio_keys ] && ev=/dev/input/$(ls $d | grep -m1 '^event'); done
+[ -n "$ev" ] && [ -c "$ev" ] || { logger -t telstra-buttons "no gpio_keys input device"; sleep 60; exit 1; }
+run() { [ -x "/etc/rc.button/$2" ] || [ -f "/etc/rc.button/$2" ] || return 0
+	ACTION=$1 BUTTON=$2 SEEN=$3 sh "/etc/rc.button/$2" < /dev/null > /dev/null 2>&1 & }
+# struct input_event on arm64: 16 bytes time, u16 type, u16 code, s32 value; one read() of 24 bytes = one event
+exec 3< "$ev"
+while e=$(dd bs=24 count=1 <&3 2>/dev/null | hexdump -v -e '4/4 "%u " 2/2 " %u" 1/4 " %d"') && [ -n "$e" ]; do
+	set -- $e; s=$1; ty=$5; code=$6; val=$7
+	[ "$ty" = 1 ] || continue
+	case $code in 408) b=reset;; 529) b=wps;; 542) b=lights;; *) continue;; esac
+	case $val in
+		1) eval "t_$b=$s"; logger -t telstra-buttons "$b pressed"; run pressed $b 0;;
+		0) eval "t0=\${t_$b:-$s}"; h=$(( s - t0 )); logger -t telstra-buttons "$b released after ${h}s"; run released $b $h;;
+	esac
+done
+logger -t telstra-buttons "input device closed"; exit 1

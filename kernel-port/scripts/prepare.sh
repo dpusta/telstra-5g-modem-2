@@ -1,0 +1,14 @@
+#!/bin/bash
+# Common first step of every build: pristine 6.12.118 -> /k/linux, the backport/ overlay, apply.py, then the config.
+# usage (inside the build container): prepare.sh [initramfs list file]
+set -euo pipefail
+P=$(bash /p/scripts/pristine.sh)
+mkdir -p /k/linux
+# puts every patched file back to pristine (build outputs stay, so builds are incremental). By content, and with the
+# current time on what it rewrites: with -a (times kept) a file put back to pristine looked older than its object,
+# so make reused the object built from the patched version (owrt8 kept the 3 s watchdog of the stage markers).
+rsync -rlD --checksum "$P"/ /k/linux/
+cp -r /p/backport/. /k/linux/
+python3 /p/scripts/apply.py
+cd /k/linux
+bash /p/scripts/config.sh "${1:-}"

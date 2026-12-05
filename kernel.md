@@ -69,11 +69,16 @@ Closed but not used here: GPS daemon `mnld`, `1905daemon` library.
 - [ ] Build BL31 v1.6 for mt6890 from the SDK, compare with the router's `tee_a`/`tee_b`.
 - [ ] Only with the same A/B trial and fallback as the kernel (per-slot `tee_a`/`tee_b`). Never touch the preloader or LK.
 
-### 4. Kernel 6.12 (latest OpenWrt): not planned
+### 4. Kernel 6.12 (latest OpenWrt): not planned, scope now measured
 Blocked by missing platform support, not by closed code: mainline Linux has no MT6890/T750 support (clocks, pinctrl,
 PMIC, PCIe, Ethernet, memory protection, power management) and above all no CCCI modem interface, which is large and
 tied to 4.19. Wi-Fi alone would be possible (MT7915 is supported by the open `mt76` driver). This would be a port of
-MediaTek's whole platform layer.
+MediaTek's whole platform layer. Re-checked December 2026 against the actual source trees: mainline 6.12.118 has zero
+MT6890 support; the SDK's `ext_kernel-4.19` has all of it, so the port is limited by porting effort, not closed code.
+The per-component assessment and a staged lab plan are in `KERNEL_PORT.md`. **Update Dec 2026: the code-side port has
+since been carried out** — a full 6.12.118 `Image` + board DTB with clocks, pinctrl, eMMC, Ethernet, the vendor eCCCI
+stack and PCIe all built-in now builds from the SDK sources (still untested on hardware, still not the product):
+see `KERNEL_PORT.md` findings and `kernel-port/`.
 
 ## Rules for all of the above
 - Never write the preloader, LK, `proinfo`, IMEI/calibration, modem partitions or anything outside the steps named here.

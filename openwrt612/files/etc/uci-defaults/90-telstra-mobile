@@ -1,0 +1,22 @@
+# Mobile internet first (metric 10), the WAN socket second (metric 20); both in the firewall's wan zone, with their
+# IPv6 parts (wan_6 is the DHCPv6 child the telstra protocol adds; wanb6 is DHCPv6 on the WAN socket).
+uci -q batch <<C
+set network.wan=interface
+set network.wan.proto='telstra'
+set network.wan.apn='internet'
+set network.wan.roaming='0'
+set network.wan.metric='10'
+set network.wanb.metric='20'
+set network.wanb6=interface
+set network.wanb6.proto='dhcpv6'
+set network.wanb6.device='@wanb'
+commit network
+C
+i=0; while n=$(uci -q get "firewall.@zone[$i].name"); do
+	if [ "$n" = wan ]; then
+		for x in wan_6 wanb wanb6; do uci -q get "firewall.@zone[$i].network" | grep -qw "$x" || uci add_list "firewall.@zone[$i].network=$x"; done
+		uci commit firewall
+	fi
+	i=$((i + 1))
+done
+exit 0

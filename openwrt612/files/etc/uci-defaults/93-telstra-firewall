@@ -1,0 +1,7 @@
+# Enable nftables Software Flow Offload by default on 6.12 (replaces 4.19's vendor hw_nat to cut routing/NAT CPU load).
+# Can be toggled in LuCI (Network > Firewall > Routing/NAT Offloading).
+uci -q get firewall.@defaults[0] > /dev/null && {
+	uci set firewall.@defaults[0].flow_offloading='1'
+	uci commit firewall
+}
+exit 0

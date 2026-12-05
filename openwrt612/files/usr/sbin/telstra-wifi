@@ -1,0 +1,26 @@
+#!/bin/sh
+# Wi-Fi radios (Linux 6.12): two MT7915 on PCIe. Their calibration is in the checked memory copies of nvcfg (made by
+# telstra-data): e2p-5g for PCI domain 0 (pcie0), e2p-2g for domain 1 (pcie1), as the stock driver uses them. The driver
+# (mt7915e, a module of this kernel) reads it as mediatek/meteor2-eeprom-<domain>.bin; the copies stay in memory
+# (/tmp/telstra-fw, searched before /lib/firmware). Without checked copies the radios stay off.
+# Wi-Fi settings are OpenWrt's own (/etc/config/wireless, LuCI: Network > Wireless).
+log() { logger -t telstra-wifi "$*"; }
+[ -e /tmp/telstra/OK ] && [ -s /mnt/vendor/nvcfg/e2p-5g ] && [ -s /mnt/vendor/nvcfg/e2p-2g ] || { log "Wi-Fi not started: no checked calibration copies"; exit 0; }
+# the kernel tried to load regulatory.db while it was still switching to the real root (no file yet) and does not retry
+# by itself: without this the country rules never load and 5 GHz stays off
+iw reg reload 2>/dev/null
+first=""; uci -q get wireless.radio0 > /dev/null || first=1
+F=/tmp/telstra-fw; mkdir -p $F/mediatek
+cp /mnt/vendor/nvcfg/e2p-5g $F/mediatek/meteor2-eeprom-0000.bin && cp /mnt/vendor/nvcfg/e2p-2g $F/mediatek/meteor2-eeprom-0001.bin || { log "Wi-Fi not started: calibration not copied"; exit 0; }
+printf %s $F > /sys/module/firmware_class/parameters/path
+K=/lib/modules/$(uname -r)
+for m in mt76 mt76-connac-lib mt7915e; do grep -q "^$(echo $m | tr - _) " /proc/modules || insmod "$K/$m.ko" || log "$m not loaded"; done
+log "radios: $(ls /sys/class/ieee80211 2>/dev/null | tr '\n' ' ')"
+# first start (or after a factory reset): OpenWrt 25.12 creates both radios ENABLED as an open network "OpenWrt". With
+# no admin password yet, that would open the LAN to anyone nearby: wait for the generated config, switch the radios off
+# (the owner turns them on in LuCI with their own settings)
+if [ -n "$first" ]; then
+	(	n=0; while [ $n -lt 60 ] && ! uci -q get wireless.radio0 > /dev/null; do sleep 1; n=$((n + 1)); done
+		for r in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device$/\1/p"); do uci set "wireless.$r.disabled=1"; done
+		uci commit wireless; wifi; log "first start: Wi-Fi switched off until set up" ) &
+fi

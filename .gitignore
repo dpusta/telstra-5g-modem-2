@@ -11,3 +11,7 @@
 results-*/
 router_known_hosts
 .DS_Store
+# 6.12 port: raw SDK extracts and build outputs stay out of git (backport/ holds the ported GPL-2.0 kernel sources & DTS)
+/kernel-port/sdk-src/
+/kernel-port/out/
+/openwrt612/work/
