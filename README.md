@@ -103,6 +103,14 @@ bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img commit
 * [docs/TESTING.md](docs/TESTING.md): QEMU test suite coverage.
 * [docs/STOCK-FIRMWARE.md](docs/STOCK-FIRMWARE.md): audit notes on the third-party stock firmware.
 
+## Contributing & Testing
+
+Issues and PRs are welcome — especially if you own an AW1000 Ultra / Telstra 5G Modem 2 and can help test:
+
+- **2.5G WAN (`eth0` / RTL8221B)** throughput above 1 Gbit/s
+- **Other hardware revisions or carrier variants** (board DTB/GPIO differences, newer Fibocom FG360 baseband versions/hashes)
+- **5-second RESET button** factory-reset path on real hardware
+
 ## Licence
 
 The scripts, patches, and programs in this repository are GPL-2.0-only (see [LICENSE](LICENSE)). OpenWrt and Linux kernel
