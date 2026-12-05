@@ -5,9 +5,9 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 4.19.190 (Fibocom)** fallback build. Bootloaders (preloader/LK) and modem firmware stay untouched.
 
 > **Status (December 2026): tested and running on real hardware.**
-> Slot A runs **Linux 6.12.118 (`owrt13` + `612-18`)** permanently; Slot B keeps **Linux 4.19.190 (image 8)** as an
-> untouched A/B fallback. Read [docs/FINDINGS.md](docs/FINDINGS.md) before flashing: a mistake can brick the router and
-> **there is no proven USB/BROM recovery method** for this model.
+> Slot A runs **Linux 6.12.118 (`owrt14` + `612-19`)** permanently (`tainted=0`, `0` kernel warnings, idle load `~0.10`);
+> Slot B keeps **Linux 4.19.190 (image 8)** as an untouched A/B fallback. Read [docs/FINDINGS.md](docs/FINDINGS.md) before
+> flashing: a mistake can brick the router and **there is no proven USB/BROM recovery method** for this model.
 
 ## Two Kernel Tracks
 
@@ -16,9 +16,9 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 | **Current release** | `owrt14` + `612-19` | Fibocom 4.19.190 + `image 8` |
 | **Build location** | `kernel-port/` + `openwrt612/` | `build.sh` + `setup/` + `full/` |
 | **Kernel** | Self-built mainline 6.12.118 + MT6890/eCCCI backport | Signed Fibocom FG360 NA 4.19.190 + board DTB |
-| **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |
-| **Firewall & Offload** | **`firewall4` (`nftables`) + Software Flow Offload** | Legacy `fw3` (`iptables-legacy`) + vendor `hw_nat` |
-| **QoS / Bufferbloat** | `fq_codel` default qdisc, `CAKE`, `HTB`, `IFB`, `BBR`, `tc-tiny` | Basic qdiscs (bypassed by `hw_nat`) |
+| **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless (use `HE80` on 5 GHz for full 4×4 chains; `HE160` drops MT7915 to 2×2) | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |
+| **Firewall & Offload** | **`firewall4` (`nftables`) + Software Flow Offload** + 4-core IRQ/RPS balancing (`telstra-tune`) | Legacy `fw3` (`iptables-legacy`) + vendor `hw_nat` |
+| **QoS / Bufferbloat** | `CAKE` (`diffserv4 dual-srchost nat ack-filter`) on 5G, `fq_codel` default qdisc, `BBR`, 4 MiB socket buffers, `tc-tiny` | Basic qdiscs (bypassed by `hw_nat`) |
 | **Mobile data (5G/LTE)** | 5G NSA + LTE CA, **IPv4 + IPv6** (`/64` delegated to LAN), auto-reconnect | 5G NSA + LTE CA, IPv4 only |
 | **VPN & VLANs** | Built-in **WireGuard** + NEON ChaCha20/Poly1305, built-in **802.1Q VLANs** | Not included |
 | **Hardening** | `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `ZERO_CALL_USED_REGS`, `MODULE_SIG_FORCE`, `dmesg_restrict=1`, `vm.mmap_rnd_bits=24`, no `/dev/mem` or `debugfs`, **`procd-ujail` + `procd-seccomp`** | No namespaces/seccomp (4.19 kernel limits) |
@@ -30,13 +30,13 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 
 ## Prebuilt 6.12 Kernel Release (Pure GPL-2.0)
 
-Prebuilt **Linux 6.12.118 (`owrt13`)** kernel artifacts — **100% GPL-2.0, zero proprietary vendor binaries or router
-flash bytes** — are published under **Releases** so you don't have to compile the kernel yourself:
+Prebuilt **Linux 6.12.118 (`owrt14`)** kernel artifacts — **100% GPL-2.0, zero proprietary vendor binaries or router
+flash bytes** — are published under **Releases** ([`v25.12.6-6.12-owrt14`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.6-6.12-owrt14)) so you don't have to compile the kernel yourself:
 
-- `telstra-meteor2-6.12.118-owrt13-Image.gz` — compiled Linux 6.12.118 `Image` (`gunzip` into `kernel-port/out/openwrt/Image`)
-- `telstra-meteor2-6.12.118-owrt13-mt6890-meteor2.dtb` — board device tree (`kernel-port/out/openwrt/mt6890-meteor2.dtb`)
-- `telstra-meteor2-6.12.118-owrt13-modules.tar.gz` — the 3 signed `mt76`/`mt76-connac-lib`/`mt7915e` `.ko` modules (`kernel-port/out/openwrt/modules/`)
-- `telstra-meteor2-6.12.118-owrt13-config` — exact kernel `.config` (`kernel-port/out/openwrt/config`)
+- `telstra-meteor2-6.12.118-owrt14-Image.gz` — compiled Linux 6.12.118 `Image` (`gunzip` into `kernel-port/out/openwrt/Image`)
+- `telstra-meteor2-6.12.118-owrt14-mt6890-meteor2.dtb` — board device tree (`kernel-port/out/openwrt/mt6890-meteor2.dtb`)
+- `telstra-meteor2-6.12.118-owrt14-modules.tar.gz` — the 3 signed `mt76`/`mt76-connac-lib`/`mt7915e` `.ko` modules (`kernel-port/out/openwrt/modules/`)
+- `telstra-meteor2-6.12.118-owrt14-config` — exact kernel `.config` (`kernel-port/out/openwrt/config`)
 - `SHA256SUMS` — SHA-256 checksums
 
 Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules)
@@ -68,22 +68,22 @@ docker exec -e PROFILE=openwrt telstra-kp bash /p/scripts/build.sh
 # 2. Pack & sign boot_a with your router's boot header + MediaTek SDK test keys
 STOCK_TEXT_OFFSET=1 python3 kernel/make-boot.py --raw out/boot-original-PRIVATE.img \
   kernel-port/out/openwrt/Image kernel-port/out/openwrt/mt6890-meteor2.dtb \
-  /path/to/hsm_test_keys out/boot-612-owrt13-PRIVATE.img
-shasum -a 256 out/boot-612-owrt13-PRIVATE.img | cut -c1-64 > out/boot-612-owrt13-PRIVATE.img.sha256
+  /path/to/hsm_test_keys out/boot-612-owrt14-PRIVATE.img
+shasum -a 256 out/boot-612-owrt14-PRIVATE.img | cut -c1-64 > out/boot-612-owrt14-PRIVATE.img.sha256
 
 # 3. Build the clean OpenWrt 25.12.6 rootfs + LuCI sysupgrade .bin (auto-fetches linux-firmware + signed wireless-regdb)
-bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 18
+bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 19
 ```
 
 ### 3. Flashing Safely (A/B Slot Trial)
 Always flash kernel changes from **Slot B** into **Slot A** with a 1-try trial so Slot B stays untouched as automatic fallback:
 ```sh
 # From Slot B (wired Ethernet recommended):
-BOOT=out/boot-612-owrt13-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img kernel
-bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img prepare
-TRIES=1 BOOT=out/boot-612-owrt13-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img trial
+BOOT=out/boot-612-owrt14-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img kernel
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img prepare
+TRIES=1 BOOT=out/boot-612-owrt14-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img trial
 # After verifying Slot A + /tmp/bootguard.ok:
-bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-18-PRIVATE.img commit
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img commit
 ```
 
 ---

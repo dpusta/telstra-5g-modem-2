@@ -6,7 +6,7 @@ The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellul
 * Kernel: `kernel-port`, `PROFILE=openwrt` (netboot hardware set + squashfs/overlay + `nftables` / Software Flow Offload,
   `fq_codel`/CAKE/HTB/IFB/BBR, built-in 802.1Q, WireGuard + NEON ChaCha20/Poly1305, hardening + `MODULE_SIG_FORCE=y`; no
   built-in bring-up system; `root=/dev/mmcblk0p28` via the DT bootargs). Signed like the test images.
-* System: `openwrt612/build-mac.sh <image 8 root> <n>` → `out/telstra-owrt612-<n>-PRIVATE.img` (256 MiB raw for
+* System: `openwrt612/build-mac.sh <image 8 root OR raw telstra-image8-PRIVATE.img> <n>` → `out/telstra-owrt612-<n>-PRIVATE.img` (256 MiB raw for
   rootfs_a) + `out/telstra-owrt612-<n>-upgrade-PRIVATE.bin` (LuCI/sysupgrade archive). Official signed OpenWrt 25.12.6
   packages (`firewall4`, `nftables-json`, `miniupnpd-nftables`, `procd-seccomp`, `procd-ujail`, `wireguard-tools`,
   `luci-proto-wireguard`, `tc-tiny`, `wpad`, `wifi-scripts`, `iw`, `iwinfo`, `wireless-regdb`), image 8's finalize/boot
@@ -15,10 +15,11 @@ The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellul
   * `02_network`: model name (`Telstra 5G Modem 2 (Arcadyan AW1000 Ultra)`), LAN = lan0-lan4, `wanb` = eth0 (WAN socket, DHCP, metric 20); `wan` = 5G (proto telstra, metric 10)
   * `91-telstra-mac`: the router's own MACs (nvcfg lan_mac → br-lan, wan_mac → eth0)
   * `93-telstra-firewall`: Software Flow Offload enabled by default
-  * `99-telstra-hardening.conf`: `vm.mmap_rnd_bits=24`
+  * `99-telstra-hardening.conf`: `vm.mmap_rnd_bits=24`, `BBR`, 4 MiB socket buffers, `netdev_max_backlog=4096`
+  * `telstra-tune` + `etc/hotplug.d/net/99-telstra-tune`: pins 5G `DPMAIF_AP`/`CCIF_AP_DATA` IRQs to CPU 1, sets RPS (`ccmni1` → CPUs 2–3, `phy0-ap0` → CPU 2, `phy1-ap0` → CPU 3, `eth1` left on CPU 0), and attaches `CAKE` (`diffserv4 nat dual-srchost ack-filter unlimited`) on `ccmni1`
   * `telstra-wifi`: calibration copies to /tmp/telstra-fw, then signed mt7915e; OpenWrt's own Wi-Fi config (LuCI), off on first start
   * `telstra.sh`: IPv6 via a DHCPv6 child (`wan_6`, extendprefix: the /64 goes to the LAN)
-  * `telstra-monitor`: + data-path check; `telstra-leds`: mac80211 + LIGHT toggle; `telstra-buttons`: gpio-keys →
+  * `telstra-monitor`: + data-path check; `telstra-leds`: mac80211 + LIGHT toggle (45 s AT signal poll); `telstra-buttons`: gpio-keys →
     /etc/rc.button (reset: short = restart, 5 s = factory reset; lights; wps)
   * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q kmods (verified against kernel config)
   * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v1`), writes only `rootfs_a`, verifies exact `mt7915e.ko` match with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)

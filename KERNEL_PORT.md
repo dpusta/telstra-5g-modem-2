@@ -768,6 +768,25 @@ Slot A is still a one-try trial until committed (a restart before that returns t
   * Slot-A 6.12 `sysupgrade` (`openwrt612/files/lib/upgrade/platform.sh`, format `telstra-meteor2-612-p28-v1`): writes only
     `rootfs_a` (`mmcblk0p28`), preserves settings via `/upper/sysupgrade.tgz`, and requires exact `mt7915e.ko` SHA256 match
     with the running kernel so rootfs-only upgrades never break signed Wi-Fi modules.
+- 2026-12-05: polished kernel owrt14 (`out/boot-612-owrt14-PRIVATE.img`, sha256 `649c6f1b…`, 18.3 MiB) + image 612-19
+  (`out/telstra-owrt612-19-PRIVATE.img`, sha256 `31baa8e4…`, plus `out/telstra-owrt612-19-upgrade-PRIVATE.bin`, sha256
+  `3d48c284…`) flashed via slot B round-trip (with pre-injected `/upper/sysupgrade.tgz` settings backup over Wi-Fi),
+  verified live, and COMMITTED on slot A (`misc 00414230000000000f0201010e020101`, verified with `iflag=direct`):
+  * **`tainted=0`, `0` kernel warnings** with `FORTIFY_SOURCE=y`: converted legacy `[0]` trailing arrays in
+    `ccci_fsm_internal.h` and `port_rpc.h` to C99 `[]`.
+  * **Accurate idle load average (`0.05–0.15`):** switched `ccci_poll1` idle sleep to `msleep_interruptible` (`SW`).
+  * **Quiet `dmesg`:** demoted noisy per-open `ttyCMIPC6` (`port_proxy.c`) and 20 s `ccmni` stats (`ccmni.c`) to debug;
+    reduced `telstra-leds` AT signal poll from 15 s to 45 s.
+  * **4-core IRQ/RPS + `CAKE` + buffers:** `telstra-tune` + `99-telstra-tune` hotplug (`add`/`move`) pins 5G `DPMAIF_AP`
+    and `CCIF_AP_DATA` IRQs to CPU 1, spreads RX RPS across CPUs 2–3 (`ccmni1=c`, `phy0-ap0=4`, `phy1-ap0=8`, `eth1=0`),
+    attaches `CAKE` (`diffserv4 dual-srchost nat ack-filter unlimited`) on `ccmni1`; `99-telstra-hardening.conf` sets
+    `BBR`, 4 MiB socket buffers, and `netdev_max_backlog=4096`.
+  * **5 GHz Wi-Fi measurement:** tested `HE160` on MT7915 (`phy0`) — confirmed 160 MHz drops MT7915 from 4×4 to 2×2
+    (chains 2 & 3 off, ~40× more TX failures, rate drop from 1,134 to 68 MBit/s). Reverted to `HE80` (4×4 active,
+    1,134 MBit/s TX / 1,020 MBit/s RX, `0` TX failures, instant startup without 60 s DFS scan).
+  * **Dropped `CPU_FREQ`/`CPU_IDLE`/`mtk_ppe`:** temps stay 36–42 °C without idle/cpufreq, avoiding vendor SPM/MCUPM
+    wake-latency/hang risk; `mtk_ppe` does not accelerate 5G (`ccmni1`).
+  * Published pure GPL-2.0 `owrt14` kernel release (`v25.12.6-6.12-owrt14`) on public GitHub repo.
 - Baseband provenance: the router's modem (FG360-EAU, 81107.7000.00.08.01.27, built 2024-03-26) comes from Fibocom's
   build tree (same project paths as their 2021 EAU/NA packages, Telstra code); its key certificates (cert1md/cert1) are
   identical to Fibocom's official ones - and contain MediaTek's public SDK test key (all SDK keys are that one pair), so
