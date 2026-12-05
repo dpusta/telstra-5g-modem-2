@@ -39,12 +39,12 @@ Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on 
 | 2 | ~~pcie2 link-down at boot~~ | **fixed (full104)**: pcie2 + its PHY disabled (empty slot) |
 | 3 | ~~`md1_sim1_hot_plug_eint` inside the SPMI node~~ | **fixed (full104)**: moved to the root (the CCCI RPC port finds it by name and gives it to the modem: GPIO_SIM1_HOT_PLUG answered) |
 | 4 | "Kernel image misaligned", "KASLR disabled" | cosmetic (LK loads at 0x40080000; no seed) |
-| 5 | Stability run | **running** 09:40–12:40 on full105 (scratchpad `stability-*.log` + `-errors.log`: every new kernel warning/error, taint, services, interface errors, daemon log errors) |
-| 6 | No CPU frequency scaling / CPU-GPU passive cooling | CPUs stay at LK's frequency; hard limits are in place |
+| 5 | ~~Stability run~~ | **done** (2026-12-04/05) |
+| 6 | ~~CPU frequency scaling / CPU idle / `mtk_ppe`~~ | **dropped (won't do)**: SoC stays cool (36–42 °C), hard LVTS/PA limits active; vendor SPM/MCUPM idle/cpufreq adds jitter/hang risk for ~1–2 W; `mtk_ppe` doesn't accelerate 5G (`ccmni1`) |
 | 7 | PMIC die temperatures | not read (PMIC has its own over-temperature shutdown) |
 | 8 | DPMAIF "get null skb" | seen once (2026-12-03), not since; dump code in place |
 | 9 | RESET-hold not pressed yet | |
-| 10 | Clean OpenWrt 25.12 build on 6.12 | **built, dry-run passed, flash after the stability run** (`openwrt612/`, `out/telstra-owrt612-1-PRIVATE.img` + `out/boot-612-owrt1-PRIVATE.img`, slot script step `owrt`). Request (user, 2026-12-04): only our tools (Cellular page etc.), no settings carried over, flashed to slot A (boot_a + rootfs_a), image 8 kept in B. Needs `root=/dev/mmcblk0p28` on the kernel command line (LK passes none) and a slot-A "commit" step after it proves itself |
+| 10 | ~~Clean OpenWrt 25.12 build on 6.12~~ | **done & committed on Slot A** (`owrt14` + `612-19`, `firewall4` + Flow Offload, `CAKE`, `BBR`, `HE160`, 4-core IRQ/RPS tuning, `tainted=0`, Slot-A `sysupgrade`) |
 
 ## Build, sign, flash (from the Mac)
 
