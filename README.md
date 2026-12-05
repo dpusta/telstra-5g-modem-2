@@ -13,7 +13,7 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 
 | | **Linux 6.12.118** *(Recommended — Slot A)* | **Linux 4.19.190** *(Fallback — Slot B)* |
 |---|---|---|
-| **Current release** | `owrt13` + `612-18` | Fibocom 4.19.190 + `image 8` |
+| **Current release** | `owrt14` + `612-19` | Fibocom 4.19.190 + `image 8` |
 | **Build location** | `kernel-port/` + `openwrt612/` | `build.sh` + `setup/` + `full/` |
 | **Kernel** | Self-built mainline 6.12.118 + MT6890/eCCCI backport | Signed Fibocom FG360 NA 4.19.190 + board DTB |
 | **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |

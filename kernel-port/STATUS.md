@@ -1,15 +1,15 @@
 # Linux 6.12 on the Telstra 5G Modem 2 (MT6890): status
 
-Snapshot of 2026-12-05. **Slot A runs the optimized, hardened OpenWrt 25.12.6 on Linux 6.12 permanently** (`owrt13` + `612-18`). The full history is in `../KERNEL_PORT.md`; this file is the summary.
+Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on Linux 6.12 permanently** (`owrt14` + `612-19`). The full history is in `../KERNEL_PORT.md`; this file is the summary.
 
 ## Where the router is now
 
 | | |
 |---|---|
-| Slot A (active, permanent) | boot_a = `out/boot-612-owrt13-PRIVATE.img` (`052b7e6a…`); rootfs_a = `out/telstra-owrt612-18-PRIVATE.img` (`7a54a9a3…`) |
+| Slot A (active, permanent) | boot_a = `out/boot-612-owrt14-PRIVATE.img` (`649c6f1b…`); rootfs_a = `out/telstra-owrt612-19-PRIVATE.img` (`31baa8e4…`) |
 | Slot B (fallback) | image 8 (OpenWrt 25.12 on Fibocom 4.19 kernel) with prior settings: untouched |
 | misc | `00414230000000000f0201010e020101` (A 15/2/successful, B 14/2/successful) |
-| LuCI sysupgrade archive | `out/telstra-owrt612-18-upgrade-PRIVATE.bin` (`2d73b77f…`, format `telstra-meteor2-612-p28-v1`) |
+| LuCI sysupgrade archive | `out/telstra-owrt612-19-upgrade-PRIVATE.bin` (`3d48c284…`, format `telstra-meteor2-612-p28-v1`) |
 
 ## What works on 6.12.118
 
