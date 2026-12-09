@@ -31,16 +31,39 @@ if [ "${FLASHIMG:-}" = 1 ]; then
 	[ "$(wc -l < "$R/etc/modules.d/10-telstra") $(grep -A1 -x gps_drv "$R/etc/modules.d/10-telstra" | tail -1) $(head -1 "$R/etc/modules.d/10-telstra")" = "52 mtk_warp fibocom_pcb_verison_driver" ] || { echo "the early drivers were not added correctly"; exit 1; }
 fi
 mkdir -p "$R/lib/firmware"; install -m 644 $O/lib/firmware/mt7915_patch_e2_hdr.bin "$R/lib/firmware/"
-# modem and cooling programs: unmodified and private to them
-mkdir -p "$R/opt/telstra/bin" "$R/opt/telstra/lib" "$R/etc/thermal" "$R/data" "$R/mnt/vendor"; n=0
-while read -r h p; do
-	case "$p" in usr/bin/*) d=$R/opt/telstra/bin/${p##*/};; *) d=$R/opt/telstra/lib/${p##*/};; esac
-	cp -L "$O/$p" "$d"; chmod 755 "$d"; [ "$(sha256sum "$d" | cut -d' ' -f1)" = "$h" ] || { echo "not the expected file: $p"; exit 1; }; n=$((n+1))
-done < /exp/ram/modem.list
-[ $n = 15 ] || { echo "modem list is not complete"; exit 1; }
-install -m 755 $O/usr/bin/thermal_core "$R/opt/telstra/bin/"; install -m 644 $O/etc/thermal/thermal.conf "$R/etc/thermal/"
-for l in $(readelf -d $O/usr/bin/thermal_core | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do [ -e "$R/opt/telstra/lib/$l" ] || [ -e "$R/lib/$l" ] || [ -e "$R/usr/lib/$l" ] || { echo "thermal_core needs $l"; exit 1; }; done
-install -m 644 $O/etc/config/netagent "$R/etc/config/netagent"
+# modem and cooling programs: copy the 6 vendor binaries from the router's own rootfs and resolve their
+# transitive DT_NEEDED libraries from the same rootfs (supports both the original reseller 19.07.7 dump
+# with libubus.so.20210603/libjson-c.so.2 and clean stock Fibocom/Arcadyan builds with libubus.so/libjson-c.so.4)
+mkdir -p "$R/opt/telstra/bin" "$R/opt/telstra/lib" "$R/etc/thermal" "$R/data" "$R/mnt/vendor"
+for b in ccci_fsd ccci_mdinit mipc_wan_cli mtk_netagent nvram_daemon thermal_core; do
+	[ -f "$O/usr/bin/$b" ] || { echo "missing vendor program: usr/bin/$b"; exit 1; }
+	install -m 755 "$O/usr/bin/$b" "$R/opt/telstra/bin/$b"
+done
+install -m 644 "$O/etc/thermal/thermal.conf" "$R/etc/thermal/"
+need() { readelf -dW "$1" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'; }
+have() { [ -e "$R/opt/telstra/lib/$1" ] || [ -e "$R/lib/$1" ] || [ -e "$R/usr/lib/$1" ]; }
+changed=1; while [ $changed = 1 ]; do changed=0
+	for x in "$R"/opt/telstra/bin/* "$R"/opt/telstra/lib/*; do [ -f "$x" ] || continue
+		for l in $(need "$x"); do
+			case $l in libc.so|libgcc_s.so.1|libstdc++.so.6) have "$l" || { echo "base system lacks $l"; exit 1; }; continue;; esac
+			[ -e "$R/opt/telstra/lib/$l" ] && continue
+			src=""
+			for d in "$O/lib" "$O/usr/lib"; do [ -e "$d/$l" ] && { src="$d/$l"; break; }; done
+			[ -n "$src" ] || { echo "vendor rootfs lacks $l (needed by ${x##*/})"; exit 1; }
+			cp -L "$src" "$R/opt/telstra/lib/$l"; chmod 755 "$R/opt/telstra/lib/$l"; changed=1
+		done
+	done
+done
+# report any vendor binary/library whose hash isn't in the tested reseller or Fibocom pin lists
+for x in "$R"/opt/telstra/bin/* "$R"/opt/telstra/lib/*; do [ -f "$x" ] || continue
+	h=$(sha256sum "$x" | cut -d' ' -f1)
+	if ! grep -q "^$h " /exp/ram/modem.list /exp/data/fibocom-na.list; then
+		echo "NOTE: ${x##*/} ($h) differs from tested reseller/Fibocom hashes (using your stock rootfs build)"
+		if [ "${STRICT_VENDOR_HASH:-}" = 1 ]; then exit 1; fi
+	fi
+done
+n=$(find "$R/opt/telstra/bin" "$R/opt/telstra/lib" -maxdepth 1 -type f | wc -l)
+install -m 644 "$O/etc/config/netagent" "$R/etc/config/netagent"
 # Wi-Fi: the original driver's default settings files are only templates; our script writes the real ones into memory
 mkdir -p "$R/usr/share/telstra" "$R/etc/wireless/mediatek"
 for k in 1 2; do install -m 644 $O/etc/wireless/mediatek/mt7915.$k.dat "$R/usr/share/telstra/"; ln -s /tmp/telstra-wifi/mt7915.$k.dat "$R/etc/wireless/mediatek/mt7915.$k.dat"; done
@@ -53,4 +76,4 @@ printf "config dropbear main\n\toption enable '1'\n\toption PasswordAuth 'on'\n\
 [ -z "$(find "$R" -name 'disable_thermal*' -o -name 'ql_ril*' -o -name 'telnetd*' -o -name '*tailscale*' -o -name '*openclash*' -o -name 'fibo*' | grep -vxE "$R/lib/modules/$KV/fibocom_(pcb_verison|pin|rf_set)_driver\.ko" | head -1)" ] || { echo "an unwanted file is in the image"; exit 1; }
 [ -z "$(find "$R/etc/dropbear" -type f | head -1)" ] || { echo "an SSH key is in the image"; exit 1; }
 ! grep -rlE 'mkfs|githubusercontent|HNXYWIFI|mt_gpio.*41|(mode|dir|out) 41 ' "$R/usr/sbin/"telstra-* "$R/etc/init.d/"telstra-* "$R/lib/netifd/proto/telstra.sh" | grep . || { echo "unexpected command in our scripts"; exit 1; }
-echo "full system ready: $(wc -l < "$R/etc/modules.d/10-telstra") drivers, $((n+1)) original programs and libraries, $(du -sm "$R" | cut -f1) MiB unpacked"
+echo "full system ready: $(wc -l < "$R/etc/modules.d/10-telstra") drivers, $n original programs and libraries, $(du -sm "$R" | cut -f1) MiB unpacked"

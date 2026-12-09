@@ -70,7 +70,7 @@ ck "no settings of any router (no Wi-Fi, network or password files from elsewher
 ck "no SSH keys" '[ -z "$(find $R/etc/dropbear -type f | head -1)" ]'
 ck "no unwanted programs" '[ -z "$(find $R -name "disable_thermal*" -o -name "ql_ril*" -o -name "telnetd*" -o -name "*tailscale*" -o -name "*openclash*" -o -name "fibo*" | head -1)" ]'
 ck "no formatting or download commands in our scripts" '! grep -lE "mkfs|githubusercontent|HNXYWIFI|mt_gpio.*41|(mode|dir|out) 41 " $R/usr/sbin/telstra-* $R/etc/init.d/telstra-* $R/lib/netifd/proto/telstra.sh | grep -q .'
-ck "modem programs present (6) and libraries (10)" '[ $(ls $R/opt/telstra/bin | wc -l) = 6 ] && [ $(ls $R/opt/telstra/lib | wc -l) = 10 ]'
+ck "modem programs present (6) and libraries (>=8)" '[ $(ls $R/opt/telstra/bin | wc -l) = 6 ] && [ $(ls $R/opt/telstra/lib | wc -l) -ge 8 ]'
 ck "Wi-Fi: 3 signed modules, firmware, regdb, wpad, detection" '[ $(ls $R/lib/modules/*/*.ko | wc -l) = 3 ] && for ko in $R/lib/modules/*/*.ko; do tail -c 28 "$ko" | grep -q "Module signature appended" || exit 1; done && ls $R/lib/firmware/mediatek/mt7915_wm.bin $R/lib/firmware/regulatory.db > /dev/null && [ -x $R/usr/sbin/wpad ] && [ -d $R/etc/hotplug.d/ieee80211 ]'
 ck "firewall4, ujail, WireGuard, tc" '[ -x $R/sbin/fw4 ] && [ -x $R/usr/sbin/nft ] && [ -x $R/sbin/ujail ] && [ -x $R/usr/bin/wg ] && [ -L $R/sbin/tc ] && [ -x $R/usr/libexec/tc-tiny ]'
 ck "start order: data 05, wifi 06, network 20, modem 21" '[ -L $R/etc/rc.d/S05telstra-data ] && [ -L $R/etc/rc.d/S06telstra-wifi ] && [ -L $R/etc/rc.d/S20network ] && [ -L $R/etc/rc.d/S21telstra-modem ]'

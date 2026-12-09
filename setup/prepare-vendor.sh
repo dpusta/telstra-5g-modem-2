@@ -8,7 +8,15 @@ I=$1; [ "$(head -c 4 "$I")" = hsqs ] || { echo "$I does not start with a squashf
 rm -rf /b/root; unsquashfs -q -n -d /b/root "$I" >/dev/null
 grep -q "DISTRIB_RELEASE='19.07.7'" /b/root/etc/openwrt_release || echo "WARNING: not the 19.07.7-based stock system this was built against"
 [ -d /b/root/lib/modules/4.19.190 ] || { echo "no 4.19.190 drivers: wrong firmware"; exit 1; }
-[ "$(sha256sum < /b/root/bin/modem_status | cut -d' ' -f1)" = bc58ec4e923c7873bcd3759d67294e69a40dbcc9a5757d9a217113cd96b3edfd ] || echo "WARNING: /bin/modem_status differs from the tested one (the kernel needs the file to exist; the build checks the hash)"
+if [ -f /b/root/bin/modem_status ]; then
+	[ "$(sha256sum < /b/root/bin/modem_status | cut -d' ' -f1)" = bc58ec4e923c7873bcd3759d67294e69a40dbcc9a5757d9a217113cd96b3edfd ] || echo "WARNING: /bin/modem_status differs from the tested reseller build"
+else
+	echo "NOTE: /bin/modem_status not present (clean stock/Fibocom rootfs)"
+fi
 n=0; while read -r m; do [ -f /b/root/lib/modules/4.19.190/$m.ko ] || { echo "missing driver $m"; n=1; }; done < /exp/data/modules.order; [ $n = 0 ] || exit 1
-while read -r h p; do [ "$(sha256sum < /b/root/$p 2>/dev/null | cut -d' ' -f1)" = "$h" ] || echo "WARNING: $p differs from the tested file"; done < /exp/ram/modem.list
+for b in ccci_fsd ccci_mdinit mipc_wan_cli mtk_netagent nvram_daemon thermal_core; do
+	[ -f "/b/root/usr/bin/$b" ] || { echo "missing modem program usr/bin/$b"; exit 1; }
+	h=$(sha256sum < "/b/root/usr/bin/$b" | cut -d' ' -f1)
+	grep -q "^$h " /exp/ram/modem.list /exp/data/fibocom-na.list || echo "NOTE: usr/bin/$b ($h) differs from tested reseller/Fibocom hashes"
+done
 echo "vendor files ready in /b/root"
