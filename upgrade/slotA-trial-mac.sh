@@ -35,7 +35,7 @@ state(){ S 'echo "$(tr " " "\n" < /proc/cmdline | grep -E "^(root|bootslot)=" | 
 misc(){ S 'dd if=/dev/mmcblk0p1 bs=1 skip=2048 count=16 2>/dev/null | hexdump -v -e "1/1 \"%02x\""' </dev/null; }
 setmisc(){ # $1 = the 8 slot bytes in hex, $2 = expected 16-byte record after writing. The bytes are built in a file and
 	# checked before anything is written (BusyBox printf stops at a zero byte, so zeros come from /dev/zero)
-	S "rm -f /tmp/slot.bin; for b in \$(echo $1 | sed 's/../& /g'); do if [ \$b = 00 ]; then dd if=/dev/zero bs=1 count=1 2>/dev/null; else printf \"\\\\\$(printf %o 0x\$b)\"; fi; done > /tmp/slot.bin; [ \"\$(hexdump -v -e '1/1 \"%02x\"' /tmp/slot.bin)\" = $1 ] && [ \$(wc -c < /tmp/slot.bin) = 8 ] && blockdev --setrw /dev/mmcblk0p1 && dd if=/tmp/slot.bin of=/dev/mmcblk0p1 bs=1 seek=2056 count=8 conv=notrunc,fsync 2>/dev/null; sync; blockdev --setro /dev/mmcblk0p1; rm -f /tmp/slot.bin" </dev/null
+	S "rm -f /tmp/slot.bin; for b in \$(echo $1 | sed 's/../& /g'); do if [ \$b = 00 ]; then dd if=/dev/zero bs=1 count=1 2>/dev/null; else printf \"\\\\\$(printf %o 0x\$b)\"; fi; done > /tmp/slot.bin; [ \"\$(hexdump -v -e '1/1 \"%02x\"' /tmp/slot.bin)\" = $1 ] && [ \$(wc -c < /tmp/slot.bin) = 8 ] && (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p1 || true) && [ \"\$(cat /sys/class/block/mmcblk0p1/ro)\" = 0 ] && dd if=/tmp/slot.bin of=/dev/mmcblk0p1 bs=1 seek=2056 count=8 conv=notrunc,fsync 2>/dev/null; sync; (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p1 || true); rm -f /tmp/slot.bin" </dev/null
 	[ "$(misc)" = "$2" ]; }
 waitdown(){ for i in $(seq 1 90); do ping -c 1 -W 1000 $R >/dev/null 2>&1 || return 0; sleep 2; done; return 1; }
 waitup(){ for i in $(seq 1 ${1:-120}); do [ "$(S 'echo up' </dev/null)" = up ] && return 0; sleep 5; done; return 1; }
@@ -43,7 +43,7 @@ H=$(cat "$I.sha256" 2>/dev/null); [ ${#H} = 64 ] && [ "$(shasum -a 256 "$I" | cu
 st=$(state); say "router now: $st"
 case $STEP in
 prepare)
-	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p28/uevent) $(blockdev --getsize64 /dev/mmcblk0p28) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p1/uevent)"' </dev/null)
+	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p28/uevent) $(( $(cat /sys/class/block/mmcblk0p28/size) * 512 )) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p1/uevent)"' </dev/null)
 	[ "$pre" = "rootfs_a 268435456 misc" ] || stop "unexpected partitions: $pre"
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
 	# the original record, or the one a finished trial leaves (A: no tries, priority 0: it cannot start)
@@ -51,7 +51,7 @@ prepare)
 	gzip -9nc "$I" | S 'cat > /tmp/slotA.img.gz' ; [ "$(S 'zcat /tmp/slotA.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$H" ] || stop "upload did not verify"
 	say "checks passed: running from B, p28 is rootfs_a (256 MiB), misc is $([ "$m" = $MISC_ORIG ] && echo the original record || echo the record of a finished trial); image uploaded and verified"
 	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/slotA.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
-	T=600 S "blockdev --setrw /dev/mmcblk0p28 && zcat /tmp/slotA.img.gz | dd of=/dev/mmcblk0p28 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p28 bs=1M count=256 iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p28; rm -f /tmp/slotA.img.gz; [ \"\$r\" = $H ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS rootfs_a written and verified (slot B and misc untouched)" || stop "rootfs_a did not verify";;
+	T=600 S "OF=''; IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 oflag=direct 2>/dev/null && { OF=oflag=direct; IF=iflag=direct; }; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p28 || true) && [ \"\$(cat /sys/class/block/mmcblk0p28/ro)\" = 0 ] && zcat /tmp/slotA.img.gz | dd of=/dev/mmcblk0p28 bs=1M \$OF conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p28 bs=1M count=256 \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p28 || true); rm -f /tmp/slotA.img.gz; [ \"\$r\" = $H ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS rootfs_a written and verified (slot B and misc untouched)" || stop "rootfs_a did not verify";;
 trial)
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
 	m=$(misc); [ "$m" = $MISC_ORIG ] || [ "$m" = $MISC_FALLBACK ] || stop "misc is neither the original record nor a finished trial's: $m"
@@ -75,7 +75,7 @@ observe)
 kernel)
 	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
-	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p26/uevent) $(blockdev --getsize64 /dev/mmcblk0p26) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p39/uevent)"' </dev/null)
+	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p26/uevent) $(( $(cat /sys/class/block/mmcblk0p26/size) * 512 )) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p39/uevent)"' </dev/null)
 	[ "$pre" = "boot_a 33554432 boot_b" ] || stop "unexpected partitions: $pre"
 	cur=$(S 'echo "$(dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64) $(dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64)"' </dev/null)
 	# boot_a may hold the original (= boot_b), this image, or one of our own earlier test images (out/boot-612-*.sha256)
@@ -84,7 +84,7 @@ kernel)
 	gzip -9nc "$B" | S 'cat > /tmp/boot_a.img.gz'; [ "$(S 'zcat /tmp/boot_a.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$BH" ] || stop "upload did not verify"
 	say "checks passed: on slot B, p26 is boot_a (32 MiB), boot_a = boot_b (original) or this image; new image uploaded and verified"
 	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/boot_a.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
-	T=300 S "blockdev --setrw /dev/mmcblk0p26 && zcat /tmp/boot_a.img.gz | dd of=/dev/mmcblk0p26 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; rm -f /tmp/boot_a.img.gz; [ \"\$r\" = $BH ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a written and verified (boot_b, misc and slot B untouched)" || stop "boot_a did not verify: run kernel-restore";;
+	T=300 S "OF=''; IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 oflag=direct 2>/dev/null && { OF=oflag=direct; IF=iflag=direct; }; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p26 || true) && [ \"\$(cat /sys/class/block/mmcblk0p26/ro)\" = 0 ] && zcat /tmp/boot_a.img.gz | dd of=/dev/mmcblk0p26 bs=1M \$OF conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p26 bs=1M \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p26 || true); rm -f /tmp/boot_a.img.gz; [ \"\$r\" = $BH ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a written and verified (boot_b, misc and slot B untouched)" || stop "boot_a did not verify: run kernel-restore";;
 kernel-b)
 	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
 	O=${ORIG:-}; OH=$(cat "$O.sha256" 2>/dev/null); [ ${#OH} = 64 ] && [ "$(shasum -a 256 "$O" | cut -d' ' -f1)" = "$OH" ] || stop "ORIG image or its .sha256 missing or wrong"
@@ -119,7 +119,7 @@ kernel-b)
 	say "PASS original record written back (B successful, A 14/2/1): $(misc)";;
 kernel-restore)
 	H2=$(S 'dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null); [ ${#H2} = 64 ] || stop "cannot read boot_b"
-	T=300 S "blockdev --setrw /dev/mmcblk0p26 && dd if=/dev/mmcblk0p39 of=/dev/mmcblk0p26 bs=1M conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; [ \"\$r\" = $H2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a = boot_b again" || stop "boot_a restore did not verify";;
+	T=300 S "IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && IF=iflag=direct; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p26 || true) && [ \"\$(cat /sys/class/block/mmcblk0p26/ro)\" = 0 ] && dd if=/dev/mmcblk0p39 of=/dev/mmcblk0p26 bs=1M conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p26 bs=1M \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p26 || true); [ \"\$r\" = $H2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a = boot_b again" || stop "boot_a restore did not verify";;
 pstore)
 	S 'grep -q " /sys/fs/pstore " /proc/mounts || mount -t pstore pstore /sys/fs/pstore' </dev/null
 	files=$(S 'ls /sys/fs/pstore' </dev/null); [ -n "$files" ] || stop "pstore is empty (no warm restart since the kernel under test ran, or a power cycle cleared it)"
