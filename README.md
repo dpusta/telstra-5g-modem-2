@@ -5,7 +5,7 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 4.19.190 (Fibocom)** fallback build. Bootloaders (preloader/LK) and modem firmware stay untouched.
 
 > **Status (December 2026): tested and running on real hardware.**
-> Slot A runs **Linux 6.12.118 (`owrt14` + `612-19`)** permanently (`tainted=0`, `0` kernel warnings, idle load `~0.10`);
+> Slot A runs **Linux 6.12.118 (`owrt15` + `612-19`)** permanently (`tainted=0`, `0` kernel warnings, idle load `~0.10`);
 > Slot B keeps **Linux 4.19.190 (image 8)** as an untouched A/B fallback. Read [docs/FINDINGS.md](docs/FINDINGS.md) before
 > flashing: a mistake can brick the router and **there is no proven USB/BROM recovery method** for this model.
 
@@ -17,7 +17,7 @@ walks through the Linux 6.12 port trial by trial.
 
 | | **Linux 6.12.118** *(Recommended — Slot A)* | **Linux 4.19.190** *(Fallback — Slot B)* |
 |---|---|---|
-| **Current release** | `owrt14` + `612-19` | Fibocom 4.19.190 + `image 8` |
+| **Current release** | `owrt15` + `612-19` | Fibocom 4.19.190 + `image 8` |
 | **Build location** | `kernel-port/` + `openwrt612/` | `build.sh` + `setup/` + `full/` |
 | **Kernel** | Self-built mainline 6.12.118 + MT6890/eCCCI backport | Signed Fibocom FG360 NA 4.19.190 + board DTB |
 | **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless (use `HE80` on 5 GHz for full 4×4 chains; `HE160` drops MT7915 to 2×2) | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |
@@ -34,13 +34,13 @@ walks through the Linux 6.12 port trial by trial.
 
 ## Prebuilt 6.12 Kernel Release (Pure GPL-2.0)
 
-Prebuilt **Linux 6.12.118 (`owrt14`)** kernel artifacts — **100% GPL-2.0, zero proprietary vendor binaries or router
-flash bytes** — are published under **Releases** ([`v25.12.6-6.12-owrt14`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.6-6.12-owrt14)) so you don't have to compile the kernel yourself:
+Prebuilt **Linux 6.12.118 (`owrt15`)** kernel artifacts — **100% GPL-2.0, zero proprietary vendor binaries or router
+flash bytes** — are published under **Releases** ([`v25.12.6-6.12-owrt15`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.6-6.12-owrt15)) so you don't have to compile the kernel yourself:
 
-- `telstra-meteor2-6.12.118-owrt14-Image.gz` — compiled Linux 6.12.118 `Image` (`gunzip` into `kernel-port/out/openwrt/Image`)
-- `telstra-meteor2-6.12.118-owrt14-mt6890-meteor2.dtb` — board device tree (`kernel-port/out/openwrt/mt6890-meteor2.dtb`)
-- `telstra-meteor2-6.12.118-owrt14-modules.tar.gz` — the 3 signed `mt76`/`mt76-connac-lib`/`mt7915e` `.ko` modules (`kernel-port/out/openwrt/modules/`)
-- `telstra-meteor2-6.12.118-owrt14-config` — exact kernel `.config` (`kernel-port/out/openwrt/config`)
+- `telstra-meteor2-6.12.118-owrt15-Image.gz` — compiled Linux 6.12.118 `Image` (`gunzip` into `kernel-port/out/openwrt/Image`)
+- `telstra-meteor2-6.12.118-owrt15-mt6890-meteor2.dtb` — board device tree (`kernel-port/out/openwrt/mt6890-meteor2.dtb`)
+- `telstra-meteor2-6.12.118-owrt15-modules.tar.gz` — the 3 signed `mt76`/`mt76-connac-lib`/`mt7915e` `.ko` modules (`kernel-port/out/openwrt/modules/`)
+- `telstra-meteor2-6.12.118-owrt15-config` — exact kernel `.config` (`kernel-port/out/openwrt/config`)
 - `SHA256SUMS` — SHA-256 checksums
 
 Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules)
@@ -72,8 +72,8 @@ docker exec -e PROFILE=openwrt telstra-kp bash /p/scripts/build.sh
 # 2. Pack & sign boot_a with your router's boot header + MediaTek SDK test keys
 STOCK_TEXT_OFFSET=1 python3 kernel/make-boot.py --raw out/boot-original-PRIVATE.img \
   kernel-port/out/openwrt/Image kernel-port/out/openwrt/mt6890-meteor2.dtb \
-  /path/to/hsm_test_keys out/boot-612-owrt14-PRIVATE.img
-shasum -a 256 out/boot-612-owrt14-PRIVATE.img | cut -c1-64 > out/boot-612-owrt14-PRIVATE.img.sha256
+  /path/to/hsm_test_keys out/boot-612-owrt15-PRIVATE.img
+shasum -a 256 out/boot-612-owrt15-PRIVATE.img | cut -c1-64 > out/boot-612-owrt15-PRIVATE.img.sha256
 
 # 3. Build the clean OpenWrt 25.12.6 rootfs + LuCI sysupgrade .bin (auto-fetches linux-firmware + signed wireless-regdb)
 bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 19
@@ -83,11 +83,19 @@ bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 19
 Always flash kernel changes from **Slot B** into **Slot A** with a 1-try trial so Slot B stays untouched as automatic fallback:
 ```sh
 # From Slot B (wired Ethernet recommended):
-BOOT=out/boot-612-owrt14-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img kernel
+BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img kernel
 bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img prepare
-TRIES=1 BOOT=out/boot-612-owrt14-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img trial
+TRIES=1 BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img trial
 # After verifying Slot A + /tmp/bootguard.ok:
 bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img commit
+```
+
+Kernel-only update of a running, committed `612-19` system (config, DTB and modules unchanged, as `owrt14` → `owrt15`):
+```sh
+# writes boot_a + a one-try trial record, reboots; a kernel that fails falls back to Slot B
+TRIES=1 SSH_AUTH="-o BatchMode=yes" BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img live
+# after /tmp/bootguard.ok:
+SSH_AUTH="-o BatchMode=yes" bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img commit
 ```
 
 ---
