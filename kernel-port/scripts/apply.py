@@ -1309,4 +1309,19 @@ if "apply.py 30" not in t:
          "	}\n\n")
     write(ETH, t)
 
+# 31. ccmni TCP receive stalls (issue #2): with ENABLE_WQ_GRO and no MODEM_CAP_NAPI (DPMAIF on MT6890) the vendor
+#     driver feeds TCP to napi_gro_receive()/napi_gro_flush() from its own RX path, never from a NAPI poll. On 4.19
+#     that delivered packets at once; since 5.4 GRO queues finished skbs on napi->rx_list (gro_normal_one), which only
+#     reaches the stack at napi_complete_done() or once net.core.gro_normal_batch (8) segments pile up. So every
+#     inbound TCP packet waited for 7 more from any flow (seconds on a quiet link; ICMP/UDP unaffected). Deliver the
+#     list ourselves after each flush. (openwrt612 also ships net.core.gro_normal_batch=1 as a backstop.)
+CC = f"{M}/ccmni/ccmni.c"
+sub_all(CC, "#include <net/ip.h>\n", "#include <net/ip.h>\n#include <net/gro.h>\n", 1)
+sub_all(CC, "\t\t\tnapi_gro_receive(ccmni->napi, skb);\n\t\t\tccmni_gro_flush(ccmni);\n",
+        "\t\t\tnapi_gro_receive(ccmni->napi, skb);\n\t\t\tccmni_gro_flush(ccmni);\n"
+        "\t\t\tgro_normal_list(ccmni->napi);\t/* apply.py 31 */\n")
+sub_all(CC, "\t\tccmni->rx_gro_cnt++;\n\t\tnapi_gro_flush(ccmni->napi, false);\n",
+        "\t\tccmni->rx_gro_cnt++;\n\t\tnapi_gro_flush(ccmni->napi, false);\n"
+        "\t\tgro_normal_list(ccmni->napi);\t/* apply.py 31 */\n")
+
 print("apply: all edits present")

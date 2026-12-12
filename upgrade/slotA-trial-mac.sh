@@ -156,7 +156,9 @@ live)
 	echo "$st" | grep -q "bootslot=a" || stop "not running from slot A"
 	MISC_INTRIAL=00414230000000000f0000000e020101
 	# a slot-A trial record with 0-3 tries left (LK counts a try down at each start), slot B unchanged as the fallback
-	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101|$MISC_TRY|$MISC_FALLBACK) ;; *) stop "misc is not a trial record: $m";; esac
+	# or the committed slot-A record (A 15/2/successful, B 14/2/successful): a kernel update of the permanent system;
+	# the trial record written below still makes the next start one counted try with slot B as the fallback
+	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101|$MISC_TRY|$MISC_FALLBACK|00414230000000000f0201010e020101) ;; *) stop "misc is not a trial record: $m";; esac
 	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p26/uevent) $(blockdev --getsize64 /dev/mmcblk0p26) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p39/uevent) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p1/uevent)"' </dev/null)
 	[ "$pre" = "boot_a 33554432 boot_b misc" ] || stop "unexpected partitions: $pre"
 	cur=$(S 'echo "$(dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64) $(dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64)"' </dev/null)
@@ -170,7 +172,9 @@ live)
 	[ $ok = 0 ] || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"
 	[ "$(S 'dd if=/dev/mmcblk0p39 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -c1-64' </dev/null)" = "$B0" ] || stop "BOOT_B CHANGED: DO NOT RESTART; ask for help"
 	say "PASS boot_a written and verified, misc set for one slot-A try ($(misc)), boot_b unchanged; restarting"
-	S 'touch /tmp/restart' </dev/null; waitdown || say "NOTE: router never went down"
+	# the test system restarts on /tmp/restart; the OpenWrt system (kernel update of the permanent system) has no such
+	# watcher, so it is restarted with reboot
+	S 'touch /tmp/restart; [ -f /etc/openwrt_release ] && { sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null & }; true' </dev/null; waitdown || say "NOTE: router never went down"
 	for i in $(seq 1 120); do [ "$(S 'uname -r' </dev/null)" = 6.12.118 ] && break; sleep 5; done
 	st=$(state); say "router answers: $st ($(S 'uname -r' </dev/null))";;
 commit)
@@ -182,7 +186,7 @@ commit)
 	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" || stop "not running from slot A: $st"
 	case "$(S 'cat /etc/telstra-image' </dev/null)" in 612-*) ;; *) stop "slot A is not running the OpenWrt 6.12 system";; esac
 	[ "$(S '[ -e /tmp/bootguard.ok ] && echo healthy' </dev/null)" = healthy ] || stop "the start guard has not confirmed a healthy start yet"
-	m=$(misc); [ "$m" = 00414230000000000f0000000e020101 ] || [ "$m" = 00414230000000000f0100000e020101 ] || stop "misc is not a slot-A trial record: $m"
+	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101) ;; *) stop "misc is not a slot-A trial record: $m";; esac	# 0-3 tries left (live: TRIES=1..3)
 	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
 	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"
 	say "PASS slot A is permanent: $(misc) (A 15/2/successful, B 14/2/successful as the fallback)";;

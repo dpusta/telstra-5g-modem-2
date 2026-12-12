@@ -6,7 +6,7 @@ Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on 
 
 | | |
 |---|---|
-| Slot A (active, permanent) | boot_a = `out/boot-612-owrt14-PRIVATE.img` (`649c6f1b…`); rootfs_a = `out/telstra-owrt612-19-PRIVATE.img` (`31baa8e4…`) |
+| Slot A (active, permanent) | boot_a = `out/boot-612-owrt15-PRIVATE.img` (`33d1879b…`, 2026-12-12: owrt14 + apply.py 31; config/DTB/modules unchanged); rootfs_a = `out/telstra-owrt612-19-PRIVATE.img` (`31baa8e4…`) |
 | Slot B (fallback) | image 8 (OpenWrt 25.12 on Fibocom 4.19 kernel) with prior settings: untouched |
 | misc | `00414230000000000f0201010e020101` (A 15/2/successful, B 14/2/successful) |
 | LuCI sysupgrade archive | `out/telstra-owrt612-19-upgrade-PRIVATE.bin` (`3d48c284…`, format `telstra-meteor2-612-p28-v1`) |
@@ -45,6 +45,7 @@ Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on 
 | 8 | DPMAIF "get null skb" | seen once (2026-12-03), not since; dump code in place |
 | 9 | RESET-hold not pressed yet | |
 | 10 | ~~Clean OpenWrt 25.12 build on 6.12~~ | **done & committed on Slot A** (`owrt14` + `612-19`, `firewall4` + Flow Offload, `CAKE`, `BBR`, `HE160`, 4-core IRQ/RPS tuning, `tainted=0`, Slot-A `sysupgrade`) |
+| 11 | Inbound TCP stalls on 5G (issue #2) | **fixed (apply.py 31, owrt15, flashed + committed 2026-12-12)**: the vendor ccmni hands TCP to GRO outside a NAPI poll; since 5.4 GRO only delivers `napi->rx_list` at `gro_normal_batch` (8), so TCP waited for 8 packets from any flow (0.02–0.9 s connects on a quiet link, seconds on others; ICMP/UDP fine). The driver now calls `gro_normal_list()` after each flush; `openwrt612/files/etc/sysctl.d/98-ccmni-gro.conf` (`gro_normal_batch=1`) is the backstop for older kernels. Verified on owrt15 with `gro_normal_batch=8`: 15 connects to 1.1.1.1 in 20–40 ms (612-19: 0.02–0.86 s). Kernel-only update: the rootfs and its modules stay valid (same signing key, byte-identical `.ko`); `slotA-trial-mac.sh live` now also accepts the committed slot-A record and restarts OpenWrt with `reboot` |
 
 ## Build, sign, flash (from the Mac)
 
