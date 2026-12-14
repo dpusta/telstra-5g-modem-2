@@ -13,6 +13,11 @@ Fibocom FG360-EAU modem), shipped with **both** a modern hardened **Linux 6.12.1
 pre-joined to the seller's Tailscale network, plus what else was in the stock firmware. [Part 2](https://blog.euhe.eu/posts/telstra-5g-modem-2-linux-6-12/)
 walks through the Linux 6.12 port trial by trial.
 
+> **This project is free.** Its only source is this repository, and its only releases are on this repository's
+> [Releases](https://github.com/dpusta/telstra-5g-modem-2/releases) page. Paid or token-locked firmware for this router
+> built on it (for example "Byte Ultra") is not mine, and I don't support it. The code is GPL-2.0: if you bought such a
+> build, you are entitled to its full source code from the seller.
+
 ## Two Kernel Tracks
 
 | | **Linux 6.12.118** *(Recommended — Slot A)* | **Linux 4.19.190** *(Fallback — Slot B)* |
