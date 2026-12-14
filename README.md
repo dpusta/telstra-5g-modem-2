@@ -17,7 +17,7 @@ walks through the Linux 6.12 port trial by trial.
 
 | | **Linux 6.12.118** *(Recommended — Slot A)* | **Linux 4.19.190** *(Fallback — Slot B)* |
 |---|---|---|
-| **Current release** | `owrt15` + `612-19` | Fibocom 4.19.190 + `image 8` |
+| **Current release** | `owrt15` + `612-20` | Fibocom 4.19.190 + `image 8` |
 | **Build location** | `kernel-port/` + `openwrt612/` | `build.sh` + `setup/` + `full/` |
 | **Kernel** | Self-built mainline 6.12.118 + MT6890/eCCCI backport | Signed Fibocom FG360 NA 4.19.190 + board DTB |
 | **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless (use `HE80` on 5 GHz for full 4×4 chains; `HE160` drops MT7915 to 2×2) | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |
@@ -76,18 +76,18 @@ STOCK_TEXT_OFFSET=1 python3 kernel/make-boot.py --raw out/boot-original-PRIVATE.
 shasum -a 256 out/boot-612-owrt15-PRIVATE.img | cut -c1-64 > out/boot-612-owrt15-PRIVATE.img.sha256
 
 # 3. Build the clean OpenWrt 25.12.6 rootfs + LuCI sysupgrade .bin (auto-fetches linux-firmware + signed wireless-regdb)
-bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 19
+bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 20
 ```
 
 ### 3. Flashing Safely (A/B Slot Trial)
 Always flash kernel changes from **Slot B** into **Slot A** with a 1-try trial so Slot B stays untouched as automatic fallback:
 ```sh
 # From Slot B (wired Ethernet recommended):
-BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img kernel
-bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img prepare
-TRIES=1 BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img trial
+BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-20-PRIVATE.img kernel
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-20-PRIVATE.img prepare
+TRIES=1 BOOT=out/boot-612-owrt15-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-20-PRIVATE.img trial
 # After verifying Slot A + /tmp/bootguard.ok:
-bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-19-PRIVATE.img commit
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-20-PRIVATE.img commit
 ```
 
 Kernel-only update of a running, committed `612-19` system (config, DTB and modules unchanged, as `owrt14` → `owrt15`):
