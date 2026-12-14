@@ -23,7 +23,7 @@ walks through the Linux 6.12 port trial by trial.
 | **Wi-Fi (2× MT7915)** | Mainline `mt7915e` (`mt76`) + signed `regulatory.db`, standard LuCI Wireless (use `HE80` on 5 GHz for full 4×4 chains; `HE160` drops MT7915 to 2×2) | Vendor `mt_wifi` + `mtk_warp` (WED), custom LuCI page (needs reboot to apply) |
 | **Firewall & Offload** | **`firewall4` (`nftables`)** + 4-core IRQ/RPS balancing (`telstra-tune`; single-CPU RPS on `ccmni1` and Software Flow Offload off by default to avoid UDP gaming jitter — toggleable in LuCI) | Legacy `fw3` (`iptables-legacy`) + vendor `hw_nat` |
 | **QoS / Bufferbloat** | `fq_codel` on 5G + default qdisc (`CAKE` + `tc-tiny` built in for optional bandwidth-capped SQM), `BBR`, 4 MiB socket buffers | Basic qdiscs (bypassed by `hw_nat`) |
-| **Mobile data (5G/LTE)** | 5G NSA + LTE CA, **IPv4 + IPv6** (`/64` delegated to LAN), auto-reconnect | 5G NSA + LTE CA, IPv4 only |
+| **Mobile data (5G/LTE)** | 5G NSA + LTE CA, **IPv4 + IPv6** (`/64` delegated to LAN), auto-reconnect, optional **automatic band selection** (Cellular page: avoids congested sub-1 GHz LTE bands, falls back to all bands by itself) | 5G NSA + LTE CA, IPv4 only |
 | **VPN & VLANs** | Built-in **WireGuard** + NEON ChaCha20/Poly1305, built-in **802.1Q VLANs** | Not included |
 | **Hardening** | `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `ZERO_CALL_USED_REGS`, `MODULE_SIG_FORCE`, `dmesg_restrict=1`, `vm.mmap_rnd_bits=24`, no `/dev/mem` or `debugfs`, **`procd-ujail` + `procd-seccomp`** | No namespaces/seccomp (4.19 kernel limits) |
 | **Thermals & Cooling** | Kernel LVTS (12 zones) + board NTCs + 5G PA MUTT cooler (no `thermal_core` needed) | Vendor `thermal_core` + kernel thermal zones |

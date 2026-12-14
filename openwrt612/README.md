@@ -19,6 +19,10 @@ The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellul
   * `telstra-tune` + `etc/hotplug.d/net/99-telstra-tune`: pins 5G `DPMAIF_AP`/`CCIF_AP_DATA` IRQs to CPU 1, sets RPS (`ccmni1` → CPU 2 single-core to avoid UDP reordering, `phy0-ap0` → CPU 2, `phy1-ap0` → CPU 3, `eth1` left on CPU 0), and attaches `fq_codel` on `ccmni1` (`CAKE` + `tc-tiny` stay built in for optional bandwidth-capped SQM)
   * `telstra-wifi`: calibration copies to /tmp/telstra-fw, then signed mt7915e; OpenWrt's own Wi-Fi config (LuCI), off on first start
   * `telstra.sh`: IPv6 via a DHCPv6 child (`wan_6`, extendprefix: the /64 goes to the LAN)
+  * `telstra-bandsteer` (off by default; switched on the Cellular page, `network.wan.band_steer`): prefers the LTE bands above 1 GHz
+    (evening congestion on B8/B20/B28 shows up as lag spikes even on an idle link), falls back to all bands after 3 minutes
+    without internet or 3 laggy checks (never for lag while the connection is in use), retries the preferred bands every
+    30 minutes when the connection is quiet; needs `fping`; decisions in `logread -e bandsteer`
   * `telstra-monitor`: + data-path check; `telstra-leds`: mac80211 + LIGHT toggle (45 s AT signal poll); `telstra-buttons`: gpio-keys →
     /etc/rc.button (reset: short = restart, 5 s = factory reset; lights; wps)
   * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q kmods (verified against kernel config)

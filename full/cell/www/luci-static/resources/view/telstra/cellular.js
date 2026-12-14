@@ -8,6 +8,29 @@
 var callStatus = rpc.declare({ object: 'telstra-cell', method: 'status' });
 var callSetMode = rpc.declare({ object: 'telstra-cell', method: 'set_mode', params: [ 'mode' ] });
 var callReconnect = rpc.declare({ object: 'telstra-cell', method: 'reconnect' });
+var callBandSteer = rpc.declare({ object: 'telstra-cell', method: 'band_steer', params: [ 'enable' ] });
+
+// Automatic band selection (telstra-bandsteer): status, recent decisions and the on/off switch
+function bandSteer(b) {
+	if (!b) return E('p', _('Not available in this build.'));
+	var on = b.enabled;
+	var state = !on ? _('Off: the modem uses all bands.')
+		: b.using == 'pref' ? _('On: using the preferred bands (%s).').format(b.pref || '-')
+		: _('On: using all bands (%s) for now; the preferred ones are tried again when the connection is quiet.').format(b.all || '-');
+	var btn = E('button', { 'class': 'btn ' + (on ? 'cbi-button-reset' : 'cbi-button-apply'), 'click': ui.createHandlerFn(null, function() {
+		if (!on && !confirm(_('Switch on automatic band selection? The router will prefer the higher LTE bands and reconnect (about 30 seconds) when it changes bands.'))) return;
+		if (on && b.using == 'pref' && !confirm(_('Switch off automatic band selection? The router reconnects with all bands (about 30 seconds).'))) return;
+		return callBandSteer(!on).then(function(r) {
+			ui.addNotification(null, E('p', r && r.ok ? (on ? _('Automatic band selection is off.') : _('Automatic band selection is on.')) : _('Could not change band selection: ') + ((r && r.error) || '')), r && r.ok ? 'info' : 'warning');
+		});
+	}) }, on ? _('Switch off') : _('Switch on'));
+	var out = [
+		E('p', _('Low LTE bands (below 1 GHz, e.g. B8, B20, B28) reach far but are often congested in the evening, which shows up as lag spikes and lost packets even when nobody else is using the connection. With automatic band selection the router prefers the other bands, goes back to all bands if the connection drops for 3 minutes or stays laggy, and tries the preferred bands again later when the connection is quiet. It never changes bands for lag alone while the connection is in use. Leave it off if the low bands are the only good signal where you are.')),
+		E('p', {}, [ E('b', state), ' ', btn ])
+	];
+	if (b.log && b.log.length) out.push(E('pre', { 'style': 'font-size:90%;white-space:pre-wrap' }, b.log.join('\n')));
+	return E('div', {}, out);
+}
 
 function quality(kind, v) {
 	if (v == null) return [ '-', '' ];
@@ -67,6 +90,8 @@ return view.extend({
 		out.push(cells.length ? E('table', { 'class': 'table' }, [ E('tr', { 'class': 'tr table-titles' }, [ _('Type'), _('Band'), _('ARFCN'), _('PCI'), _('RSRP'), _('RSRQ') ].map(function(h) { return E('th', { 'class': 'th left' }, h); })) ].concat(cells.map(function(c) {
 			return E('tr', { 'class': 'tr' }, [ c.rat, c.band, c.arfcn, c.pci, c.rsrp != null ? c.rsrp + ' dBm' : '-', c.rsrq != null ? c.rsrq + ' dB' : '-' ].map(function(v) { return E('td', { 'class': 'td left' }, String(v == null ? '-' : v)); }));
 		}))) : E('p', '-'));
+		out.push(E('h3', _('Automatic band selection')));
+		out.push(bandSteer(s.bandsteer));
 		out.push(E('h3', _('Temperatures')));
 		out.push(rows([ [ _('System chip'), t.soc_max != null ? t.soc_max + ' °C' : '-' ], [ _('Modem'), t.md_rf != null ? t.md_rf + ' °C' : '-' ], [ _('4G amplifier'), t.ltepa_ntc != null ? t.ltepa_ntc + ' °C' : '-' ], [ _('5G amplifier'), t.nrpa_ntc != null ? t.nrpa_ntc + ' °C' : '-' ] ]));
 		return E('div', {}, out);

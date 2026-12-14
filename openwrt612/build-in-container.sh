@@ -29,7 +29,8 @@ APK="chroot $T /usr/bin/apk --root /tmp/new --arch aarch64_cortex-a53 --keys-dir
 cp $S/telstra-kernel-612.apk $T/tmp/telstra-kernel-612.apk
 $APK add --initdb --no-network --allow-untrusted /tmp/telstra-kernel-612.apk 2>&1 | tail -1
 P="base-files busybox procd procd-seccomp procd-ujail netifd fstools block-mount ubox ubus ubusd uci logd mtd urngd dropbear ca-bundle apk-mbedtls uclient-fetch libustream-mbedtls dnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only uhttpd uhttpd-mod-ubus luci-light luci-app-firewall luci-app-upnp miniupnpd-nftables luci-proto-ipv6 luci-proto-wireguard wireguard-tools tc-tiny jsonfilter swconfig e2fsprogs blkid blockdev coreutils-timeout ip-full libstdcpp6 zlib"
-P="$P wpad-basic-mbedtls wifi-scripts iw iwinfo wireless-regdb"	# MT7915 firmware: linux-firmware files, staged
+P="$P wpad-basic-mbedtls wifi-scripts iw iwinfo wireless-regdb"
+P="$P fping"	# telstra-bandsteer (automatic band selection) measures lag with it	# MT7915 firmware: linux-firmware files, staged
 rm -rf $T/tmp/new/var; mkdir -p $T/tmp/new/tmp; ln -s tmp $T/tmp/new/var
 if ! $APK --no-cache add --no-scripts $P > /b/add612.log 2>&1; then grep -vE '^\(' /b/add612.log | head -40; echo "INSTALL FAILED"; exit 1; fi
 tail -1 /b/add612.log

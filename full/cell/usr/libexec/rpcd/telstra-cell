@@ -1,7 +1,7 @@
 #!/bin/sh
 # rpcd backend for the LuCI "Cellular" page. status is read-only; set_mode accepts only the 4 known network modes.
 case "$1" in
-list) echo '{ "status": {}, "set_mode": { "mode": 21 }, "reconnect": {} }'; exit 0 ;;
+list) echo '{ "status": {}, "set_mode": { "mode": 21 }, "reconnect": {}, "band_steer": { "enable": true } }'; exit 0 ;;
 call) ;;
 *) exit 1 ;;
 esac
@@ -15,8 +15,9 @@ status)
 	up=$(echo "$W" | jsonfilter -q -e '@.up'); upt=$(echo "$W" | jsonfilter -q -e '@.uptime'); ip=$(echo "$W" | jsonfilter -q -e '@["ipv4-address"][0].address')
 	rx=0; tx=0; [ -n "$D" ] && [ -r /sys/class/net/$D/statistics/rx_bytes ] && { rx=$(cat /sys/class/net/$D/statistics/rx_bytes); tx=$(cat /sys/class/net/$D/statistics/tx_bytes); }
 	T=$(temps)
+	BS=null; [ -x /usr/sbin/telstra-bandsteer ] && BS=$(/usr/sbin/telstra-bandsteer --status 2>/dev/null); [ -n "$BS" ] || BS=null
 	A=$(TELSTRA_WAIT=15 telstra-at "AT+COPS?" "AT+CEREG?" "AT+ERAT?" AT+ECSQ AT+ECELL "AT+ECAINFO?" "AT+CPIN?" AT+CGMR 2>/dev/null | tr -d '\r')
-	printf '%s\n' "$A" | awk -v up="${up:-false}" -v upt="${upt:-0}" -v ip="$ip" -v dev="$D" -v rx="$rx" -v tx="$tx" -v temps="$(echo $T)" -v ant="$ant" '
+	printf '%s\n' "$A" | awk -v up="${up:-false}" -v upt="${upt:-0}" -v ip="$ip" -v dev="$D" -v rx="$rx" -v tx="$tx" -v temps="$(echo $T)" -v ant="$ant" -v bs="$BS" '
 	function q(s) { gsub(/[\\"]/, "", s); return "\"" s "\"" }
 	function num(v) { return (v ~ /^-?[0-9]+(\.[0-9]+)?$/) ? v : "null" }
 	function lteband(e) {
@@ -63,7 +64,7 @@ status)
 		else printf "\"nr\":null,"
 		printf "\"cells\":[%s],", cells
 		printf "\"wan\":{\"up\":%s,\"uptime\":%s,\"ipv4\":%s,\"device\":%s,\"rx_bytes\":%s,\"tx_bytes\":%s},", (up == "true" ? "true" : "false"), num(upt), q(ip), q(dev), num(rx), num(tx)
-		nt = split(temps, t, " "); printf "\"temps\":{"; for (i = 1; i + 1 <= nt; i += 2) printf "%s%s:%s", (i > 1 ? "," : ""), q(t[i]), num(int(t[i + 1] / 1000)); printf "}}\n"
+		nt = split(temps, t, " "); printf "\"temps\":{"; for (i = 1; i + 1 <= nt; i += 2) printf "%s%s:%s", (i > 1 ? "," : ""), q(t[i]), num(int(t[i + 1] / 1000)); printf "},\"bandsteer\":%s}\n", bs
 	}'
 	;;
 set_mode)
@@ -74,6 +75,11 @@ set_mode)
 	;;
 reconnect)
 	logger -t telstra-cell "reconnect requested from LuCI"; ifup wan; echo '{"ok":true}'
+	;;
+band_steer)
+	read -r IN; e=$(echo "$IN" | jsonfilter -q -e '@.enable')
+	[ -x /usr/sbin/telstra-bandsteer ] || { echo '{"ok":false,"error":"not installed"}'; exit 0; }
+	case "$e" in true|1) /usr/sbin/telstra-bandsteer --enable ;; false|0) /usr/sbin/telstra-bandsteer --disable ;; *) echo '{"ok":false,"error":"enable must be true or false"}' ;; esac
 	;;
 *) echo '{"error":"unknown method"}' ;;
 esac
