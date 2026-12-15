@@ -4,10 +4,12 @@
 # Mac version, made from ram/linux/run-test.sh: the same checks, but over Wi-Fi and without prompts (the owner is away and approved this run).
 # Only /coldtest and one start script are written; both remove themselves. Router internet goes off until the router restarts by itself (about 10-15 minutes).
 set -u; umask 077; cd "$(dirname "$0")" || exit 1
-IF=en0; NET=OpenWrt; NETS='OpenWrt OpenWrt-24'; sha256sum(){ shasum -a 256 "$@"; }
+IF=${WIFI_IF:-}; NET=OpenWrt; NETS='OpenWrt OpenWrt-24'; sha256sum(){ shasum -a 256 "$@"; }
 MODE=$(cat mode 2>/dev/null); R=192.168.1.1; PORT=22; SEC=300; LATE=900; GIVEUP=1500; WAITMIN=15; [ "$MODE" = wifi ] && SEC=480; [ "$MODE" = full ] || { echo "only for the full test"; exit 1; }; SEC=3600; LATE=3900; GIVEUP=4800; WAITMIN=65; MAXDL=32; MIN5=12; MIN2=6; PINGS=60; MINPING=300; PARTS="about an hour"; [ -f plan ] && . ./plan; [ "$MODE" = modem ] && { SEC=900; LATE=1500; GIVEUP=2400; WAITMIN=25; }; VM=${RAMTEST_VM:-}; PIN=$PWD/router_known_hosts; OLDAUTH=(-o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1)
 if [ -n "$VM" ]; then R=127.0.0.1; PORT=2201; SEC=${RAMTEST_SEC:-120}; PIN=$RAMTEST_PIN; OLDAUTH=(-i "$RAMTEST_OLDKEY" -o IdentitiesOnly=yes -o BatchMode=yes -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa); fi
 for c in ssh ssh-keygen shasum timeout networksetup dig curl awk grep; do command -v $c >/dev/null || { echo "STOPPED: please install '$c' first. Nothing was changed."; exit 1; }; done
+# the Mac's Wi-Fi port: en0 on laptops, often en1 on desktops (Ethernet is en0 there); "AirPort" on very old macOS
+[ -n "$IF" ] || IF=$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port: (Wi-Fi|AirPort)$/{getline; print $2; exit}'); [ -n "$IF" ] || { echo "STOPPED: this Mac has no Wi-Fi port that macOS manages. Nothing was changed."; exit 1; }
 shasum -a 256 -c SHA256SUMS >/dev/null || { echo "STOPPED: the files did not copy correctly. Nothing was changed."; exit 1; }
 [ "$(cat image.sum)" = 3c1d7eef7600b91314abbacf32b070f009ddfa142cd44dab96d560a47aec616c ] && [ "$(gzip -dc new.img.gz | shasum -a 256 | cut -d' ' -f1)" = "$(cat image.sum)" ] || { echo "STOPPED: this is not the expected image. Nothing was changed."; exit 1; }
 [ "$(cat image.first)" = 17 ] || { echo "STOPPED: the write order is not the proven one. Nothing was changed."; exit 1; }
