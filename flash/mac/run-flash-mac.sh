@@ -33,8 +33,9 @@ say "connecting (the router's saved identity is checked before your password is 
 O(){ timeout 60 "${OLD[@]}" -S "$CTL" -o ControlMaster=no -o BatchMode=yes root@$R "$@"; }
 B1=$(O 'cat /proc/sys/kernel/random/boot_id' </dev/null); [ -n "$B1" ] || stop "could not read the router's status"
 if [ -z "$VM" ]; then
-	got=$(O 'echo "$(sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release) $(uname -r) $(tr " " "\n" < /proc/cmdline | grep ^root= | tail -1) $(tr "\0" "\n" < /proc/device-tree/compatible | grep -cx telstra,meteor2) $(cat /proc/ccci_res) $(cat /sys/class/block/mmcblk0/size)"' </dev/null)
-	[ "$got" = "19.07.7 4.19.190 root=/dev/mmcblk0p41 1 success 30547968" ] || stop "this is not the expected router or system: $got"
+	# the partitions the tools use, by name, number, start and size (not the total capacity: the same router ships with different eMMC sizes)
+	got=$(O 'echo "$(sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release) $(uname -r) $(tr " " "\n" < /proc/cmdline | grep ^root= | tail -1) $(tr "\0" "\n" < /proc/device-tree/compatible | grep -cx telstra,meteor2) $(cat /proc/ccci_res) $(echo $(for n in misc boot_a rootfs_a boot_b rootfs_b; do for p in /sys/class/block/mmcblk0p*; do grep -qx PARTNAME=$n $p/uevent && echo $n:${p##*mmcblk0}:$(cat $p/start):$(cat $p/size); done; done))"' </dev/null)
+	[ "$got" = "19.07.7 4.19.190 root=/dev/mmcblk0p41 1 success misc:p1:64:1024 boot_a:p26:552000:65536 rootfs_a:p28:618560:524288 boot_b:p39:1345600:65536 rootfs_b:p41:1412160:524288" ] || stop "this is not the expected router or system: $got"
 	[ "$(O 'cut -d. -f1 /proc/uptime' </dev/null)" -ge 300 ] 2>/dev/null || stop "the router has been on for less than 5 minutes; wait and try again"
 	O 'ubus call system watchdog' </dev/null | grep -q '"running"' || stop "the router's watchdog is not running"
 	[ "$(O 'echo $(( $(cat /proc/sys/kernel/tainted) & 160 ))' </dev/null)" = 0 ] || stop "the running system already has a kernel memory-error or crash flag; restart the router first"
