@@ -45,7 +45,7 @@ for t in iptables ip6tables; do
 done
 k=0; while read -r h p; do
 	case "$p" in usr/bin/*) f=$V/bin/${p##*/};; *) f=$V/lib/${p##*/};; esac
-	[ "$(sha256sum "$f" | cut -d' ' -f1)" = "$h" ] || fail "${p##*/} is not the expected file"; k=$((k+1))
+	g=$(sha256sum "$f" | cut -d' ' -f1); case ",$h," in *",$g,"*) ;; *) fail "${p##*/} is not the expected file";; esac; k=$((k+1))
 done < /ram/modem.list
 [ $k -ge 5 ] || fail "the modem file list is empty"
 for d in $DEVS; do [ -c $d ] || fail "$d does not exist"; done

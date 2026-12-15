@@ -57,7 +57,7 @@ done
 # report any vendor binary/library whose hash isn't in the tested reseller or Fibocom pin lists
 for x in "$R"/opt/telstra/bin/* "$R"/opt/telstra/lib/*; do [ -f "$x" ] || continue
 	h=$(sha256sum "$x" | cut -d' ' -f1)
-	if ! grep -q "^$h " /exp/ram/modem.list /exp/data/fibocom-na.list; then
+	if ! grep -Eq "(^|,)$h[ ,]" /exp/ram/modem.list /exp/data/fibocom-na.list; then
 		echo "NOTE: ${x##*/} ($h) differs from tested reseller/Fibocom hashes (using your stock rootfs build)"
 		if [ "${STRICT_VENDOR_HASH:-}" = 1 ]; then exit 1; fi
 	fi

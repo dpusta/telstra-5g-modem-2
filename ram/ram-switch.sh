@@ -44,12 +44,13 @@ if [ -e "$N/ram/want-wifi" ]; then
 	unset a e s k; umask 022
 fi
 # 5G test image only: copy the original modem programs from the read-only system, and check every one against our list
+# (a line may list several known-good hashes, separated by commas)
 if [ -e "$N/ram/want-modem" ]; then
 	mkdir -p "$N/opt/telstra/bin" "$N/opt/telstra/lib" "$N/etc/config" || die "could not create the modem folders"
 	n=0
 	while read -r h p; do
 		case "$p" in usr/bin/*) d="$N/opt/telstra/bin/${p##*/}";; lib/*|usr/lib/*) d="$N/opt/telstra/lib/${p##*/}";; *) die "unexpected file in the modem list";; esac
-		cp -L "/rom/$p" "$d" && [ "$(sha256sum "$d" | cut -d' ' -f1)" = "$h" ] && chmod 755 "$d" || die "modem file $p is missing or not the expected one"
+		cp -L "/rom/$p" "$d" && g=$(sha256sum "$d" | cut -d' ' -f1) && case ",$h," in *",$g,"*) true;; *) false;; esac && chmod 755 "$d" || die "modem file $p is missing or not the expected one"
 		n=$((n+1))
 	done < "$N/ram/modem.list"
 	[ "$n" = "$(wc -l < "$N/ram/modem.list")" ] && [ "$n" -ge 5 ] || die "the modem file list is not complete"

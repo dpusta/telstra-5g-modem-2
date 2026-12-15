@@ -17,6 +17,6 @@ n=0; while read -r m; do [ -f /b/root/lib/modules/4.19.190/$m.ko ] || { echo "mi
 for b in ccci_fsd ccci_mdinit mipc_wan_cli mtk_netagent nvram_daemon thermal_core; do
 	[ -f "/b/root/usr/bin/$b" ] || { echo "missing modem program usr/bin/$b"; exit 1; }
 	h=$(sha256sum < "/b/root/usr/bin/$b" | cut -d' ' -f1)
-	grep -q "^$h " /exp/ram/modem.list /exp/data/fibocom-na.list || echo "NOTE: usr/bin/$b ($h) differs from tested reseller/Fibocom hashes"
+	grep -Eq "(^|,)$h[ ,]" /exp/ram/modem.list /exp/data/fibocom-na.list || echo "NOTE: usr/bin/$b ($h) differs from tested reseller/Fibocom hashes"
 done
 echo "vendor files ready in /b/root"
