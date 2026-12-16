@@ -44,6 +44,20 @@ The Mac script asks for the stock root password through SSH (the router's host k
 `AVOID_HOST=<ip>` stops the run if that device (e.g. a file server) is on, because Wi-Fi is open during the test.
 `ram/linux/run-test.sh` is the wired Linux variant of the memory test.
 
+**From Linux, by cable:** the same bundle contains `run-install-linux.sh` (made by `flash/linux/make.py` from the Mac
+script, with the Wi-Fi steps replaced by the cable checks of `ram/linux/run-test.sh`). It runs in stages; run them in
+this order, and only go on when the previous one ends with `RESULT: ... PASSED`:
+
+```sh
+STAGE=dry   ./run-install-linux.sh   # copies and checks everything, writes nothing, restarts nothing
+STAGE=cold  ./run-install-linux.sh   # cold start into memory and every check before the write, then back. Writes nothing
+STAGE=check ./run-install-linux.sh   # the same, plus the flasher's read-only check of rootfs_b. Writes nothing
+STAGE=flash ./run-install-linux.sh   # the same, then writes rootfs_b only after you type FLASH
+```
+
+It needs `ssh`, `sha256sum`, `timeout`, `ip`, `ping`, `curl`, `getent`, `gzip` and `tar`, and the computer must reach
+the router directly through the cable (no Wi-Fi, no VPN). Tested in the QEMU VM only so far, not yet on a router.
+
 After the install: no root password and an open Wi-Fi called `OpenWrt` (and `OpenWrt-24` on 2.4 GHz). Set both right
 away; Wi-Fi changes apply after a restart.
 

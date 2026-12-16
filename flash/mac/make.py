@@ -107,4 +107,4 @@ s=s[:a]+r'''	IS=$(cat image.sum); rc=""; wrote=""
 # the flasher stopped the memory system's own restart request: do not ask again if flash-run is already restarting
 r('if [ -n "$up" ] && [ -z "${RAMTEST_NOREQ:-}" ]; then','if [ -n "$up" ] && { [ "${rc:-}" = 1 ] || [ "${rc:-}" = 2 ]; }; then req=$(el); say "flash-run restarts the router by itself"\nelif [ -n "$up" ] && [ -z "${RAMTEST_NOREQ:-}" ]; then')
 r('[ $bad = 0 ] && say "RESULT: ALL PASSED" || say "RESULT: SOME CHECKS FAILED"','say "RESULT: NOT FLASHED. The original system was kept"; bad=1')
-open(D+"flash/mac/run-flash-mac.sh","w").write(s); print("written:",len(s.splitlines()),"lines")
+open(os.environ.get("FLASH_OUT",D+"flash/mac/run-flash-mac.sh"),"w").write(s); print("written:",len(s.splitlines()),"lines")

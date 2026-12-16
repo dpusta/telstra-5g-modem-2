@@ -16,7 +16,7 @@ for f in mt7615e-sku.dat mt7615e-sku-bf.dat; do take etc/wireless/mediatek/$f et
 # cold-start test: nothing is loaded yet, so the drivers are needed too. They are copied from the router's own read-only system and checked.
 if [ -n "${COLD:-}" ]; then
  : > $R/ram/want-cold
- KV=4.19.190; while read -r m; do cmp -s $R/lib/modules/$KV/$m.ko /b/root/lib/modules/$KV/$m.ko || { echo "driver $m is not the original one"; exit 1; }; take lib/modules/$KV/$m.ko lib/modules/$KV/$m.ko; done < /b/modules.order
+ KV=4.19.190; while read -r m; do cmp -s $R/lib/modules/$KV/$m.ko /b/root/lib/modules/$KV/$m.ko || { echo "driver $m is not the original one"; exit 1; }; take lib/modules/$KV/$m.ko lib/modules/$KV/$m.ko; done < /exp/data/modules.order
  if [ "$COLD" = hwnat ]; then echo "$(sha256sum /b/root/lib/modules/$KV/hw_nat.ko | cut -d' ' -f1) lib/modules/$KV/hw_nat.ko lib/modules/$KV/hw_nat.ko" >> $T/list; sed -i 's/^mtk_warp$/mtk_warp\nhw_nat/' $R/etc/modules.d/10-telstra; [ "$(grep -A1 -x mtk_warp $R/etc/modules.d/10-telstra | tail -1)" = hw_nat ] || { echo "hw_nat was not added"; exit 1; }; fi
  [ "$(grep -c '\.ko ' $T/list)" = "$(wc -l < $R/etc/modules.d/10-telstra)" ] || { echo "the driver lists differ"; exit 1; }
 fi
