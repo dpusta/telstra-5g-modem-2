@@ -74,10 +74,15 @@ O 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null & echo asked' </dev/null |
 ssh -F /dev/null -S "$CTL" -O exit x >/dev/null 2>&1
 isold(){ timeout 12 ssh -F /dev/null -p $PORT -o BatchMode=yes -o PubkeyAuthentication=no -o ControlPath=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$PIN" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=4 ${VM:+-o HostKeyAlgorithms=+ssh-rsa} root@$R true 2>&1 </dev/null | grep -q 'Permission denied'; }
 N(){ timeout 25 ssh -q -F /dev/null -p $PORT -i "$W/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/new_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=4 root@$R "$@" </dev/null 2>/dev/null; }
+nl=-99; netlog(){ [ -z "$VM" ] || return 0; [ $(( $(el)-nl )) -ge 15 ] || return 0; nl=$(el)
+	echo "$(date +%H:%M:%S) +$(el)s link=$(cat /sys/class/net/$dev/carrier 2>/dev/null) addr=$(ip -4 -o addr show dev $dev 2>/dev/null | awk '{printf "%s,", $4}') ping=$(ping -I $dev -c 1 -W 1 $R >/dev/null 2>&1 && echo yes || echo no) ssh=$(timeout 5 bash -c 'exec 3<>/dev/tcp/$0/22 && head -c 4 <&3' $R 2>/dev/null | grep -q SSH- && echo yes || echo no) neigh=$(ip neigh show $R dev $dev 2>/dev/null | awk '{print $NF}')" >> "$OUT/network-wait-PRIVATE.txt"; }
+netsum(){ [ -z "$VM" ] && [ -s "$OUT/network-wait-PRIVATE.txt" ] || return 0; local f="$OUT/network-wait-PRIVATE.txt"
+	say "this computer's side while waiting ($(wc -l < "$f") checks): cable link up $(grep -c ' link=1 ' "$f"), with a 192.168.1.x address $(grep -c ' addr=192\.168\.1\.' "$f"), ping answered $(grep -c ' ping=yes ' "$f"), SSH port answered $(grep -c ' ssh=yes ' "$f"). Details: network-wait-PRIVATE.txt"; }
 REL='sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release'
 up=""; oldback=""; lost=""; cycled=0; pf=0; never=""
 # the original system still answers for a few seconds after the request. After contact was lost, it only answers if the test did not switch
 while [ "$(el)" -lt 420 ]; do
+	[ -z "$lost" ] || netlog
 	if [ -z "$lost" ]; then
 		if alive; then pf=0; else pf=$((pf+1)); fi
 		[ $pf -ge 3 ] && { lost=$(el); say "the router went down for the restart after ${lost}s"; }
@@ -214,7 +219,7 @@ if [ -n "$up" ]; then
 	fi
 elif [ -n "$never" ]; then say "FAIL the router never went down, so the test did not start. It is removed below"; bad=1
 elif [ -n "$oldback" ]; then say "FAIL our system was not seen; the ORIGINAL system is back after ${oldback}s. The reason is read below"; bad=1
-else say "FAIL neither system answered within 7 minutes. Still watching for the original system"; bad=1; fi
+else say "FAIL neither system answered within 7 minutes. Still watching for the original system"; bad=1; netsum; fi
 # --- restart: ask for it now (the timer stays as a backup), and watch when the new system really stops answering
 clock(){ date -d "@$((T0+$1))" +%H:%M:%S; }
 req=""; seen=""; [ -n "$up" ] && [ "$(N 'cat /proc/sys/kernel/random/boot_id')" = "$B1" ] && seen=$(el); [ -n "$seen" ] || say "our system does not answer at the end of the tests"
@@ -225,6 +230,7 @@ fi
 say "backup timer: about $(clock $SEC). Please do NOT unplug the router before $(clock $LATE), unless this script tells you to"
 back=$oldback; told=""; note=0; forgot=""; cyc=$(el)
 while [ -z "$back" ] && [ "$(el)" -lt $GIVEUP ]; do
+	[ -n "$seen" ] && [ $(( $(el)-seen )) -lt 25 ] || netlog
 	if [ -n "$up" ] && [ "$(N 'cat /proc/sys/kernel/random/boot_id')" = "$B1" ]; then seen=$(el)
 	elif isold; then back=$(el); break
 	elif [ $(( $(el)-${seen:-0} )) -ge 25 ]; then
@@ -249,7 +255,7 @@ else
 		# it must stop answering soon after we asked, and not before
 		if [ "${seen:-0}" -le $((req+30)) ] && [ "${seen:-0}" -ge $((req-15)) ] && [ $((back-req)) -le 300 ]; then say "PASS it restarted by itself when asked"
 		else say "FAIL the restart did not follow our request (our system stopped at ${seen:-?}s, the request was at ${req}s)"; bad=1; fi
-	elif [ -z "$seen" ]; then say "NOT PROVEN our system never answered, so the reason for the restart is unknown"; bad=1
+	elif [ -z "$seen" ]; then say "NOT PROVEN our system never answered, so the reason for the restart is unknown"; bad=1; [ -n "$up" ] || netsum
 	elif [ "$seen" -lt $((SEC-30)) ]; then say "FAIL our system stopped answering $((SEC-seen))s before the timer: power cycle, freeze or unexpected restart"; bad=1
 	else say "PASS it kept running until the timer restarted it"; fi
 fi

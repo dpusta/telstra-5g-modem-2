@@ -111,6 +111,19 @@ r("grep -c 'checks passed: target mmcblk0p41,'", "grep -c \"checks passed: targe
 n1 = s.count("ping -n -c "); assert n1 == 2, n1; s = s.replace("ping -n -c ", "ping ${dev:+-I $dev} -n -c ")
 n2 = s.count("curl -4 -s "); assert n2 == 1, n2; s = s.replace("curl -4 -s ", "curl ${dev:+--interface $dev} -4 -s ")
 
+# --- while waiting after the restart: what this computer sees on the cable, every ~15 s (real router only), so a run where
+# nothing answers shows whether the cable link, this computer's address, ping or the SSH port was the missing part
+r("REL='sed -n", """nl=-99; netlog(){ [ -z "$VM" ] || return 0; [ $(( $(el)-nl )) -ge 15 ] || return 0; nl=$(el)
+	echo "$(date +%H:%M:%S) +$(el)s link=$(cat /sys/class/net/$dev/carrier 2>/dev/null) addr=$(ip -4 -o addr show dev $dev 2>/dev/null | awk '{printf "%s,", $4}') ping=$(ping -I $dev -c 1 -W 1 $R >/dev/null 2>&1 && echo yes || echo no) ssh=$(timeout 5 bash -c 'exec 3<>/dev/tcp/$0/22 && head -c 4 <&3' $R 2>/dev/null | grep -q SSH- && echo yes || echo no) neigh=$(ip neigh show $R dev $dev 2>/dev/null | awk '{print $NF}')" >> "$OUT/network-wait-PRIVATE.txt"; }
+netsum(){ [ -z "$VM" ] && [ -s "$OUT/network-wait-PRIVATE.txt" ] || return 0; local f="$OUT/network-wait-PRIVATE.txt"
+	say "this computer's side while waiting ($(wc -l < "$f") checks): cable link up $(grep -c ' link=1 ' "$f"), with a 192.168.1.x address $(grep -c ' addr=192\\.168\\.1\\.' "$f"), ping answered $(grep -c ' ping=yes ' "$f"), SSH port answered $(grep -c ' ssh=yes ' "$f"). Details: network-wait-PRIVATE.txt"; }
+REL='sed -n""")
+r('while [ "$(el)" -lt 420 ]; do\n', 'while [ "$(el)" -lt 420 ]; do\n\t[ -z "$lost" ] || netlog\n')
+r('then say "NOT PROVEN our system never answered, so the reason for the restart is unknown"; bad=1\n', 'then say "NOT PROVEN our system never answered, so the reason for the restart is unknown"; bad=1; [ -n "$up" ] || netsum\n')
+r('while [ -z "$back" ] && [ "$(el)" -lt $GIVEUP ]; do\n', 'while [ -z "$back" ] && [ "$(el)" -lt $GIVEUP ]; do\n\t[ -n "$seen" ] && [ $(( $(el)-seen )) -lt 25 ] || netlog\n')
+r('else say "FAIL neither system answered within 7 minutes. Still watching for the original system"; bad=1; fi\n',
+  'else say "FAIL neither system answered within 7 minutes. Still watching for the original system"; bad=1; netsum; fi\n')
+
 for w in ("networksetup", "system_profiler", "route -n get", "date -r ", "shasum", " dig ", "$IF", "-W 1000", "DRYRUN:-}\" ]; then"):
     assert w not in s, w
 open(D + "flash/linux/run-install-linux.sh", "w").write(s); os.chmod(D + "flash/linux/run-install-linux.sh", 0o755)
