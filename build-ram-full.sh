@@ -10,6 +10,8 @@ take(){ h=$(sha256sum "$R/$2" | cut -d' ' -f1); echo "$h $1 $2" >> $T/list; mkdi
 while read -r h p; do case "$p" in usr/bin/*) take $p opt/telstra/bin/${p##*/};; *) take $p opt/telstra/lib/${p##*/};; esac; done < /exp/ram/modem.list
 take usr/bin/thermal_core opt/telstra/bin/thermal_core; take etc/thermal/thermal.conf etc/thermal/thermal.conf; take etc/config/netagent etc/config/netagent
 take lib/firmware/mt7915_patch_e2_hdr.bin lib/firmware/mt7915_patch_e2_hdr.bin
+# the 2.5G WAN socket's PHY program and its firmware files (etc/init.d/telstra-phy), if the build had them
+if [ -e $R/opt/telstra/bin/aqrd ]; then take usr/bin/aqrd opt/telstra/bin/aqrd; for f in AQRFWID24163_VER926.cld aqr112c_spi_flash_ok.cld; do take etc/$f etc/$f; done; fi
 for k in 1 2; do take etc/wireless/mediatek/mt7915.$k.dat usr/share/telstra/mt7915.$k.dat; done
 take etc/wireless/l1profile.dat etc/wireless/l1profile.dat
 for f in mt7615e-sku.dat mt7615e-sku-bf.dat; do take etc/wireless/mediatek/$f etc/wireless/mediatek/$f; echo "$(sha256sum "$V/etc/wireless/mediatek/$f" | cut -d' ' -f1) etc/wireless/mediatek/$f rom/etc/wireless/mediatek/$f" >> $T/list; done

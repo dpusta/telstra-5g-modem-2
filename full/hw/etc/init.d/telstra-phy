@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+# The separate 2.5G WAN socket (eth0) has its own PHY (RTL8221B). The bootloader leaves its reset line (GPIO 64) low, and
+# only the router's own aqrd releases it and sets the PHY up (through the Ethernet driver's /dev/mdio_ops). The original
+# system starts it as S00aqrd with the same arguments; this is that program, unmodified (original file, checked).
+# Without it the 4 LAN sockets work, but that socket has no link.
+START=19
+USE_PROCD=1
+start_service() {
+	[ -e /etc/telstra-mode ] && return 0
+	[ -x /opt/telstra/bin/aqrd ] && [ -c /dev/mdio_ops ] || return 0
+	procd_open_instance
+	procd_set_param command /opt/telstra/bin/aqrd -L 255
+	procd_set_param env LD_LIBRARY_PATH=/opt/telstra/lib
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param respawn 60 2 5
+	procd_close_instance
+}

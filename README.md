@@ -48,7 +48,7 @@ flash bytes** — are published under **Releases** ([`v25.12.6-6.12-owrt15`](htt
 - `telstra-meteor2-6.12.118-owrt15-config` — exact kernel `.config` (`kernel-port/out/openwrt/config`)
 - `SHA256SUMS` — SHA-256 checksums
 
-Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules)
+Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules and the 2.5G PHY program `aqrd` with its 2 firmware files)
 from **your own router's firmware**, full rootfs `.img`/`.bin` files are **built locally** from your own `rootfs_b.img`
 dump and never redistributed here.
 

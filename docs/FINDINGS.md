@@ -172,7 +172,7 @@ command line). If it fails, a work item restarts the router after about 5 minute
 * AP side: the CCCI driver (built into the kernel) and the original programs `ccci_mdinit` (the kernel only accepts
   modem start requests from a process with this name), `ccci_fsd`, `nvram_daemon`, `mtk_netagent`, `mipc_wan_cli`, plus
   `thermal_core` (power-amplifier temperature limits 82/90/100 °C: never leave it out). These run unmodified from
-  `/opt/telstra` with their own libraries.
+  `/opt/telstra` with their own libraries. So does `aqrd`, for the 2.5G socket (§9).
 * Data path: `ccmni1`. The netifd protocol `telstra` drives the data call with `mipc_wan_cli` (IPv4, APN default
   `internet`, roaming off by default).
 
@@ -222,6 +222,13 @@ Network mode values for `telstra-cli --nw_set_rat N` (from `mipc_wan_cli`'s own 
 
 ## 9. Networking, offload and SQM
 
+* **Ports:** the 4 LAN sockets are the MT7531 switch (`eth1`). The separate 2.5G WAN socket is `eth0`, with its own
+  RTL8221B PHY at MDIO 7; the original system bridges both into the home network. The bootloader leaves that PHY's reset
+  line (GPIO 64) low. Only the original `aqrd` (started as `S00aqrd`) releases it: it makes the vendor `mt_gpio` file
+  writable (`chmod 777`), pulses GPIO 64 low then high (200 ms each), and sets the PHY up through `/dev/mdio_ops` (built
+  into the Ethernet driver). Without it that socket has no link (seen in a cold start on a tester's router, 2026-12-17);
+  the LAN sockets don't need it. Our system runs the same file, unmodified, from `etc/init.d/telstra-phy` (not yet
+  tested on a router).
 * Hardware NAT (`hw_nat`, the PPE) is required in practice: turning its hooks off at run time froze mobile receive in one
   test; a system that never loads it was not tested.
 * **SQM does not work with hardware NAT:** established flows bypass the kernel's queues (about 900 packets went through

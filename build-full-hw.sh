@@ -40,6 +40,15 @@ for b in ccci_fsd ccci_mdinit mipc_wan_cli mtk_netagent nvram_daemon thermal_cor
 	install -m 755 "$O/usr/bin/$b" "$R/opt/telstra/bin/$b"
 done
 install -m 644 "$O/etc/thermal/thermal.conf" "$R/etc/thermal/"
+# 2.5G WAN socket: the router's own PHY program and the two firmware files it opens (see etc/init.d/telstra-phy)
+if [ -f "$O/usr/bin/aqrd" ]; then
+	install -m 755 "$O/usr/bin/aqrd" "$R/opt/telstra/bin/aqrd"
+	for f in AQRFWID24163_VER926.cld aqr112c_spi_flash_ok.cld; do install -m 644 "$O/etc/$f" "$R/etc/$f"; done
+	while read -r h p; do [ "$(sha256sum < "$O/$p" | cut -d' ' -f1)" = "$h" ] || { echo "NOTE: $p differs from the tested file"; [ "${STRICT_VENDOR_HASH:-}" != 1 ] || exit 1; }; done < /exp/data/phy.list
+	ln -s ../init.d/telstra-phy "$R/etc/rc.d/S19telstra-phy"
+else
+	echo "NOTE: usr/bin/aqrd not present: the 2.5G WAN socket will have no link (the 4 LAN sockets work)"
+fi
 need() { readelf -dW "$1" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'; }
 have() { [ -e "$R/opt/telstra/lib/$1" ] || [ -e "$R/lib/$1" ] || [ -e "$R/usr/lib/$1" ]; }
 changed=1; while [ $changed = 1 ]; do changed=0
@@ -57,7 +66,7 @@ done
 # report any vendor binary/library whose hash isn't in the tested reseller or Fibocom pin lists
 for x in "$R"/opt/telstra/bin/* "$R"/opt/telstra/lib/*; do [ -f "$x" ] || continue
 	h=$(sha256sum "$x" | cut -d' ' -f1)
-	if ! grep -Eq "(^|,)$h[ ,]" /exp/ram/modem.list /exp/data/fibocom-na.list; then
+	if ! grep -Eq "(^|,)$h[ ,]" /exp/ram/modem.list /exp/data/fibocom-na.list /exp/data/phy.list; then
 		echo "NOTE: ${x##*/} ($h) differs from tested reseller/Fibocom hashes (using your stock rootfs build)"
 		if [ "${STRICT_VENDOR_HASH:-}" = 1 ]; then exit 1; fi
 	fi

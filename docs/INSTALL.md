@@ -56,7 +56,16 @@ STAGE=flash ./run-install-linux.sh   # the same, then writes rootfs_b only after
 ```
 
 It needs `ssh`, `sha256sum`, `timeout`, `ip`, `ping`, `curl`, `getent`, `gzip` and `tar`, and the computer must reach
-the router directly through the cable (no Wi-Fi, no VPN). Tested in the QEMU VM only so far, not yet on a router.
+the router directly through the cable (no Wi-Fi, no VPN). Use a native Linux system: under WSL2 the cable connection
+disappears while the router restarts.
+
+**Plug the cable into one of the 4 LAN sockets, not the separate 2.5G WAN socket.** That socket has its own PHY, which
+only the router's own `aqrd` program starts. The original system starts it after the one-time cold-start script, and
+bundles built before `aqrd` was added to our system (`etc/init.d/telstra-phy`) don't start it at all. With `aqrd`, the
+2.5G socket should work too, but that is not yet tested on a router.
+
+Tested: every stage in the QEMU VM. On a router (AW1000 Ultra, native Ubuntu, LAN socket): `dry` and `cold` passed;
+`check` and `flash` not yet.
 
 After the install: no root password and an open Wi-Fi called `OpenWrt` (and `OpenWrt-24` on 2.4 GHz). Set both right
 away; Wi-Fi changes apply after a restart.
