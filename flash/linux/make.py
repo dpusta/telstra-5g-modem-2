@@ -111,6 +111,20 @@ r("grep -c 'checks passed: target mmcblk0p41,'", "grep -c \"checks passed: targe
 n1 = s.count("ping -n -c "); assert n1 == 2, n1; s = s.replace("ping -n -c ", "ping ${dev:+-I $dev} -n -c ")
 n2 = s.count("curl -4 -s "); assert n2 == 1, n2; s = s.replace("curl -4 -s ", "curl ${dev:+--interface $dev} -4 -s ")
 
+# --- the internet check right after the mobile connection comes up: same rule (at least 8 of 10 answers in one round),
+# but more rounds for up to 60 s, because the link can still be settling. If it never passes, save what the router sees.
+r("""		ck "this computer has internet through our system" yes "$(ping ${dev:+-I $dev} -n -c 10 -i 0.5 1.1.1.1 2>/dev/null | awk '/packets transmitted/{print ($4>=8) ? "yes" : "no: " $4 " of " $1}')"
+""", """		inet(){ ping ${dev:+-I $dev} -n -c 10 -i 0.5 1.1.1.1 2>/dev/null | awk '/packets transmitted/{print ($4>=8) ? "yes" : "no: " $4 " of " $1}'; }
+		t2=$(el); net=$(inet)
+		while [ "$net" != yes ] && [ $(( $(el)-t2 )) -lt 60 ]; do say "no internet through our system yet ($net), trying again (up to 60s)"; sleep 5; net=$(inet); done
+		[ "$net" = yes ] && [ $(( $(el)-t2 )) -ge 10 ] && say "internet through our system worked after $(( $(el)-t2 ))s"
+		if [ "$net" != yes ]; then
+			N 'd=$(ubus call network.interface.wan status | jsonfilter -e @.l3_device); echo "## wan up=$(ubus call network.interface.wan status | jsonfilter -e @.up) device=$d data=$([ -e /tmp/telstra/OK ] && echo ok || echo not-ok)"; echo "## addresses and routes"; ip -4 addr; ip -4 route; echo "## the router itself, over the mobile link"; ping -c 5 -W 2 ${d:+-I $d} 1.1.1.1 2>&1 | tail -n 3; echo "## forwarding"; cat /proc/sys/net/ipv4/ip_forward; iptables -L FORWARD -v -n 2>&1 | head -n 25; echo "## NAT"; iptables -t nat -L POSTROUTING -v -n 2>&1 | head -n 25; echo "## connections"; cat /proc/sys/net/netfilter/nf_conntrack_count 2>&1; echo "## system log"; logread 2>&1 | tail -n 80; echo "## kernel log"; dmesg | tail -n 40' > "$OUT/internet-check-PRIVATE.txt"
+			say "what the router saw is in internet-check-PRIVATE.txt (it contains the mobile addresses; check before sharing)"
+		fi
+		ck "this computer has internet through our system" yes "$net"
+""")
+
 # --- while waiting after the restart: what this computer sees on the cable, every ~15 s (real router only), so a run where
 # nothing answers shows whether the cable link, this computer's address, ping or the SSH port was the missing part
 r("REL='sed -n", """nl=-99; netlog(){ [ -z "$VM" ] || return 0; [ $(( $(el)-nl )) -ge 15 ] || return 0; nl=$(el)

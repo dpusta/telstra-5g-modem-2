@@ -126,7 +126,15 @@ if [ -n "$up" ]; then
 			[ "$st" = "data-ok wan=true eth0 eth1 ra0 rai0" ] && break; [ -n "$st" ] || join; sleep 5
 		done
 		ck "modem data checked, mobile internet connected, both Wi-Fi radios on" "data-ok wan=true eth0 eth1 ra0 rai0" "$st"
-		ck "this computer has internet through our system" yes "$(ping ${dev:+-I $dev} -n -c 10 -i 0.5 1.1.1.1 2>/dev/null | awk '/packets transmitted/{print ($4>=8) ? "yes" : "no: " $4 " of " $1}')"
+		inet(){ ping ${dev:+-I $dev} -n -c 10 -i 0.5 1.1.1.1 2>/dev/null | awk '/packets transmitted/{print ($4>=8) ? "yes" : "no: " $4 " of " $1}'; }
+		t2=$(el); net=$(inet)
+		while [ "$net" != yes ] && [ $(( $(el)-t2 )) -lt 60 ]; do say "no internet through our system yet ($net), trying again (up to 60s)"; sleep 5; net=$(inet); done
+		[ "$net" = yes ] && [ $(( $(el)-t2 )) -ge 10 ] && say "internet through our system worked after $(( $(el)-t2 ))s"
+		if [ "$net" != yes ]; then
+			N 'd=$(ubus call network.interface.wan status | jsonfilter -e @.l3_device); echo "## wan up=$(ubus call network.interface.wan status | jsonfilter -e @.up) device=$d data=$([ -e /tmp/telstra/OK ] && echo ok || echo not-ok)"; echo "## addresses and routes"; ip -4 addr; ip -4 route; echo "## the router itself, over the mobile link"; ping -c 5 -W 2 ${d:+-I $d} 1.1.1.1 2>&1 | tail -n 3; echo "## forwarding"; cat /proc/sys/net/ipv4/ip_forward; iptables -L FORWARD -v -n 2>&1 | head -n 25; echo "## NAT"; iptables -t nat -L POSTROUTING -v -n 2>&1 | head -n 25; echo "## connections"; cat /proc/sys/net/netfilter/nf_conntrack_count 2>&1; echo "## system log"; logread 2>&1 | tail -n 80; echo "## kernel log"; dmesg | tail -n 40' > "$OUT/internet-check-PRIVATE.txt"
+			say "what the router saw is in internet-check-PRIVATE.txt (it contains the mobile addresses; check before sharing)"
+		fi
+		ck "this computer has internet through our system" yes "$net"
 		ck "IMEI, calibration and activation copies unchanged" same "$(N '/usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs && echo same')"
 	fi
 	if [ $bad = 0 ] && [ "$STAGE" != cold ]; then
