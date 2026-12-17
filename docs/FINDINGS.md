@@ -53,7 +53,9 @@ halves of both are MediaTek's default SDK test keys, published in a public Media
 boot either. Consequences:
 
 * signatures prove nothing about who made any image on these routers, including the modem firmware;
-* in principle anyone can sign images this router accepts (this project does not do that: it never touches signed images).
+* anyone can sign images this router accepts. This project signs only kernel boot images: `kernel/make-boot.py` re-signs
+  `cert2` with the SDK test image key and leaves `cert1` unchanged (§4). A new kernel is tried on one slot first, with
+  the other slot as the fallback. Preloaders, LK, ATF, `rootfs_sig` and the modem firmware are never signed or written.
 
 **`rootfs_sig` and the system partition.** `rootfs_sig_b` holds one SHA-256 of the whole stock squashfs (107,885,248
 bytes), produced by MediaTek's signing tool for the *download agent* (flash-time check). Evidence that nothing checks
@@ -255,7 +257,8 @@ Network mode values for `telstra-cli --nw_set_rat N` (from `mipc_wan_cli`'s own 
 ## 11. Things that are dangerous on this router
 
 * Never write: `proinfo` (activation), `nvdata`/`nvram`/`para`/`fibo_para`/`board_data` (IMEI, calibration, IDs),
-  `misc` (slots), preloaders/`lk`/`tee`/`boot`/`rootfs_sig`/modem images.
+  preloaders/`lk`/`tee`/`rootfs_sig`/modem images. `misc` (slots) and `boot` only through `upgrade/slotA-trial-mac.sh`,
+  which tries a new kernel on one slot with the other as the fallback, verifies every write and can restore the original.
 * Never run the stock `sysupgrade`/`do_upgrade_ab` (copies bootloaders and modem to the other slot and rewrites `misc`),
   `/sbin/firstboot_full` (zeroes `nvdata` = IMEI/calibration), or copy the stock `S000mount_all` (it can format
   calibration partitions).
