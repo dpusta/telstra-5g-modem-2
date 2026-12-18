@@ -229,8 +229,8 @@ Network mode values for `telstra-cli --nw_set_rat N` (from `mipc_wan_cli`'s own 
   line (GPIO 64) low. Only the original `aqrd` (started as `S00aqrd`) releases it: it makes the vendor `mt_gpio` file
   writable (`chmod 777`), pulses GPIO 64 low then high (200 ms each), and sets the PHY up through `/dev/mdio_ops` (built
   into the Ethernet driver). Without it that socket has no link (seen in a cold start on a tester's router, 2026-12-17);
-  the LAN sockets don't need it. Our system runs the same file, unmodified, from `etc/init.d/telstra-phy` (not yet
-  tested on a router).
+  the LAN sockets don't need it. Our system runs the same file, unmodified, from `etc/init.d/telstra-phy` (tested on
+  a router after the install, 2026-12-18: link and internet through the 2.5G socket).
 * Hardware NAT (`hw_nat`, the PPE) is required in practice: turning its hooks off at run time froze mobile receive in one
   test; a system that never loads it was not tested.
 * **SQM does not work with hardware NAT:** established flows bypass the kernel's queues (about 900 packets went through
