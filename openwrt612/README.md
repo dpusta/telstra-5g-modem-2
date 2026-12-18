@@ -28,3 +28,22 @@ The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellul
   * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q kmods (verified against kernel config)
   * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v1`), writes only `rootfs_a`, verifies exact `mt7915e.ko` match with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
 * Flash (kernel + rootfs): `upgrade/slotA-trial-mac.sh` from slot B (`kernel`, `prepare`, `TRIES=1 trial`, `commit`), or `owrt` from the 6.12 test system.
+
+## Third-party add-ons
+
+**luci-app-5gmodem** ([fildunsky/luci-app-5gmodem](https://github.com/fildunsky/luci-app-5gmodem)) has experimental
+support for this port since 4.2.14 (Lite version). It is not part of this project and its code is not reviewed here.
+Tested with 4.2.14 on a 6.12 router: detection, the dashboard and reconnect work. SMS, USSD and GPS do not (the port
+does not expose them), and the LTE band list is read-only while band steering is on. Before installing, know that it:
+
+* adds its own package feed and signing key, so its future updates install from there and run their install scripts
+  as root;
+* changes the firewall (allows ICMPv6 from `fe80::1` on the mobile side) and dnsmasq (rebind exceptions);
+* turns on its own health monitor, whose "healing" restarts interfaces alongside this port's `telstra-monitor`: switch
+  it off (`uci set 5gmodem.health.healing=0`);
+* looks up the public IP through outside services (Yandex, ip-api) unless that is switched off
+  (`uci set 5gmodem.@5gmodem[0].extip_enabled=0`).
+
+`apk del` does not remove all of it: also delete `/etc/apk/keys/5gmodem.pem`, its line in
+`/etc/apk/repositories.d/customfeeds.list`, `/etc/config/5gmodem` and `/etc/5gmodem`, and undo the firewall and
+dnsmasq changes.
