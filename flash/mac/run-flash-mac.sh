@@ -11,7 +11,7 @@ for c in ssh ssh-keygen shasum timeout networksetup dig curl awk grep; do comman
 # the Mac's Wi-Fi port: en0 on laptops, often en1 on desktops (Ethernet is en0 there); "AirPort" on very old macOS
 [ -n "$IF" ] || IF=$(networksetup -listallhardwareports 2>/dev/null | awk '/^Hardware Port: (Wi-Fi|AirPort)$/{getline; print $2; exit}'); [ -n "$IF" ] || { echo "STOPPED: this Mac has no Wi-Fi port that macOS manages. Nothing was changed."; exit 1; }
 shasum -a 256 -c SHA256SUMS >/dev/null || { echo "STOPPED: the files did not copy correctly. Nothing was changed."; exit 1; }
-[ "$(cat image.sum)" = 3c1d7eef7600b91314abbacf32b070f009ddfa142cd44dab96d560a47aec616c ] && [ "$(gzip -dc new.img.gz | shasum -a 256 | cut -d' ' -f1)" = "$(cat image.sum)" ] || { echo "STOPPED: this is not the expected image. Nothing was changed."; exit 1; }
+[ "$(cat image.sum)" = 0000000000000000000000000000000000000000000000000000000000000000 ] && [ "$(gzip -dc new.img.gz | shasum -a 256 | cut -d' ' -f1)" = "$(cat image.sum)" ] || { echo "STOPPED: this is not the expected image. Nothing was changed."; exit 1; }
 [ "$(cat image.first)" = 17 ] || { echo "STOPPED: the write order is not the proven one. Nothing was changed."; exit 1; }
 OUT=$PWD/results-$(date +%Y%m%d-%H%M%S); mkdir "$OUT"; W=$(mktemp -d); CTL=$W/c
 say(){ echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }
@@ -82,7 +82,7 @@ if [ -n "$up" ]; then
 	ck "our one-time script ran once and cleaned up before the switch" "1 1 1" "$(N 'for x in "removed itself and checked" "nothing is left in storage" "coldtest: switching"; do dmesg | grep -c "$x"; done' | tr '\n' ' ' | sed 's/ $//')"
 	ck "the original modem programs never started in this session" 0 "$(N 'dmesg | sed "/ramsys: disconnecting/q" | grep -cE "ccci_mdinit|ccci_fsd\]"')"
 	for i in $(seq 1 12); do miss=$(N 'for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules || echo -n "$m "; done; echo checked'); [ "$miss" = checked ] && break; sleep 5; done
-	ck "our system loaded all 45 router drivers by itself (missing ones are listed)" "45 checked" "$(N 'wc -l < /etc/modules.d/10-telstra' | tr -d ' ') $miss"
+	ck "our system loaded all 47 router drivers by itself (missing ones are listed)" "47 checked" "$(N 'wc -l < /etc/modules.d/10-telstra' | tr -d ' ') $miss"
 	ck "hw_nat is loaded" 1 "$(N 'grep -c "^hw_nat " /proc/modules')"
 	# the checks above are reported, but only the safety checks below decide whether the Wi-Fi and mobile tests may run
 	early=$bad; bad=0; say "kernel log still starts at the beginning of this start: $(N 'dmesg | grep -c "Booting Linux"') (0 = early lines are gone, so the log checks above can fail for that reason alone)"
@@ -100,7 +100,7 @@ if [ -n "$up" ]; then
 	IS=$(cat image.sum); rc=""; wrote=""
 	P(){ timeout 150 ssh -q -F /dev/null -p $PORT -i "$W/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/new_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=6 root@$R "$@" 2>/dev/null; }
 	DRV=$(N 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo "$n $(grep -c "^hw_nat " /proc/modules)"')
-	ck "all 45 drivers are loaded, including hw_nat (required)" "45 1" "$DRV"
+	ck "all 47 drivers are loaded, including hw_nat (required)" "47 1" "$DRV"
 	if [ $bad = 0 ]; then
 		say "waiting for Wi-Fi and mobile internet (this start must be healthy before anything is written)"
 		t1=$(el); st=""; while [ $(( $(el)-t1 )) -lt 240 ]; do
@@ -163,7 +163,7 @@ if [ -n "$up" ]; then
 			done
 			ck "$1: modem data, mobile internet, both radios, and start marked as successful" "data-ok wan=true eth0 eth1 ra0 rai0 healthy" "$fs"
 			ck "$1: runs from storage (root, settings area)" "overlay ext4 rw" "$(E 'echo $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)')"
-			ck "$1: all 50 drivers, including hw_nat" "50 1" "$(E 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo "$n $(grep -c "^hw_nat " /proc/modules)"')"
+			ck "$1: all 52 drivers, including hw_nat" "52 1" "$(E 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo "$n $(grep -c "^hw_nat " /proc/modules)"')"
 			ck "$1: only our own partition can be written" "mmcblk0p41" "$(E 'echo $(for d in /sys/class/block/mmcblk0*; do [ "$(cat $d/ro)" = 0 ] && echo ${d##*/}; done)')"
 			ck "$1: activation check passed, or is not reported" ok "$(E 'if [ -e /proc/ccci_res ]; then [ "$(cat /proc/ccci_res)" = success ] && echo ok || cat /proc/ccci_res; else echo ok; fi')"
 			ck "$1: firewall blocks by default; mobile side is rejected" "DROP 1" "$(E 'echo $(iptables -S INPUT | sed -n "1s/.* //p") $(iptables -S zone_wan_input | grep -c zone_wan_src_REJECT)')"
