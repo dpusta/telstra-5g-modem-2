@@ -39,8 +39,9 @@ does not expose them), and the LTE band list is read-only while band steering is
 * adds its own package feed and signing key, so its future updates install from there and run their install scripts
   as root;
 * changes the firewall (allows ICMPv6 from `fe80::1` on the mobile side) and dnsmasq (rebind exceptions);
-* turns on its own health monitor, whose "healing" restarts interfaces alongside this port's `telstra-monitor`: switch
-  it off (`uci set 5gmodem.health.healing=0`);
+* turns on its own health monitor. Its "healing" leaves the built-in modem's `wan` to this port's `telstra-monitor`, but
+  can restart other interfaces (`wanb`, and Wi-Fi if Wi-Fi healing is on), and its failover changes default-route
+  metrics;
 * looks up the public IP through outside services (Yandex, ip-api) unless that is switched off
   (`uci set 5gmodem.@5gmodem[0].extip_enabled=0`).
 
