@@ -17,8 +17,10 @@ make package/ubus/compile -j1 V=s > /exp/sdk-out/build.log 2>&1 || { L=$(grep -n
 
 grep -E 'Applying .*900-urandom|patching file ubusd_id.c' /exp/sdk-out/build.log | head -3; grep -E 'warning: .*ubusd_id' /exp/sdk-out/build.log | head || true
 rm -f /exp/sdk-out/ubus*.apk; find bin -name 'ubusd-*.apk' -exec cp {} /exp/sdk-out/ \;; ls -la /exp/sdk-out; sha256sum /exp/sdk-out/*.apk; echo "UBUSD BUILD FINISHED"
-# our modem tool (full/at/telstra-at.c), with the same SDK's aarch64 musl compiler
+# our modem tools (full/at/), with the same SDK's aarch64 musl compiler
 export STAGING_DIR=$PWD/staging_dir; CC=$(ls $STAGING_DIR/toolchain-aarch64_cortex-a53_*_musl/bin/aarch64-openwrt-linux-musl-gcc)
 $CC -Os -Wall -Wextra -o /exp/out/telstra-at /exp/full/at/telstra-at.c -ldl && ${CC%gcc}strip /exp/out/telstra-at
 sha256sum < /exp/full/at/telstra-at.c | cut -d' ' -f1 > /exp/out/telstra-at.src-sha256; file /exp/out/telstra-at; echo "TELSTRA-AT BUILD FINISHED"
+$CC -Os -Wall -Wextra -o /exp/out/telstra-bands /exp/full/at/telstra-bands.c -ldl
+${CC%gcc}strip /exp/out/telstra-bands
 $CC -Os -Wall -Wextra -o /exp/out/telstra-gpio /exp/full/gpio/telstra-gpio.c && ${CC%gcc}strip /exp/out/telstra-gpio && echo "TELSTRA-GPIO BUILD FINISHED"

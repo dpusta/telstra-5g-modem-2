@@ -8,6 +8,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 I8=${1:?image 8 root folder or raw image 8 .img}; V=${2:-18}; C=${BUILD_CONTAINER:-telstra-build}
+[ -f out/telstra-bands ] && [ -s out/telstra-bands ] && [ -x out/telstra-bands ] || {
+	echo "Missing or non-executable out/telstra-bands. Run ./build.sh setup with your rootfs_b image first." >&2
+	exit 1
+}
 KO=kernel-port/out/openwrt
 [ -f "$KO/config" ] && ls "$KO"/modules/mt7915e.ko >/dev/null || { echo "build (or download) the openwrt 6.12 kernel into $KO first"; exit 1; }
 [ -s kernel-port/out/wifi-firmware/regulatory.db.p7s ] || bash kernel-port/scripts/fetch-wifi-firmware.sh
@@ -37,7 +41,7 @@ done
 for p in usr/libexec/rpcd/telstra-cell usr/share/luci/menu.d/luci-app-telstra-cell.json usr/share/rpcd/acl.d/luci-app-telstra-cell.json \
 	www/luci-static/resources/view/telstra/cellular.js; do cp -a "full/cell/$p" "$R/$p"; done
 cp -a openwrt612/files/. "$R/"
-[ -x out/telstra-bands ] && { mkdir -p "$R/usr/libexec/telstra"; cp -a out/telstra-bands "$R/usr/libexec/telstra/telstra-bands"; }
+install -m 755 out/telstra-bands "$R/usr/libexec/telstra/telstra-bands"
 # 3. MT7915 firmware (linux-firmware, kernel.org; OpenWrt 25.12 has no package of it for this target)
 W=kernel-port/out/wifi-firmware/mediatek; mkdir -p "$R/lib/firmware/mediatek"
 for f in mt7915_rom_patch.bin mt7915_wm.bin mt7915_wa.bin; do cp "$W/$f" "$R/lib/firmware/mediatek/"; done

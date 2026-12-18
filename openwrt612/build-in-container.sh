@@ -78,6 +78,7 @@ ck "start order: data 05, wifi 06, network 20, modem 21" '[ -L $R/etc/rc.d/S05te
 ck "boot guard in place (image 8's, no bring-up logger or debug mode)" '[ -x $R/etc/preinit ] && grep -q bootguard $R/etc/preinit && ! grep -qE "BOOTLOG612|telstra-debug" $R/etc/preinit && [ ! -e $R/etc/telstra-debug ] && [ -x $R/etc/preinit.openwrt ] && [ -L $R/etc/rc.d/S99bootguard ]'
 ck "6.12 slot-A sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v1" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
 ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib/firmware/regulatory.db.p7s ] && cmp -s $R/lib/firmware/regulatory.db $S/root/lib/firmware/regulatory.db'
+ck "band selection wrapper and helper" '[ -x $R/usr/sbin/telstra-bands ] && [ -x $R/usr/libexec/telstra/telstra-bands ]'
 ck "Cellular page" '[ -f $R/www/luci-static/resources/view/telstra/cellular.js ] && [ -x $R/usr/libexec/rpcd/telstra-cell ]'
 for f in $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/lib/netifd/proto/telstra.sh $R/lib/upgrade/platform.sh $R/etc/uci-defaults/9*-telstra-* $R/etc/board.d/02_network; do sh -n $f || { echo "FAIL syntax $f"; bad=1; }; done
 [ $bad = 0 ] || { echo "CHECKS FAILED"; exit 1; }
