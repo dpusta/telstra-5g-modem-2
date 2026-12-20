@@ -26,6 +26,12 @@ return view.extend({
 			o.retain = true;
 			o = s.option(form.ListValue, 'channel', _('Channel'));
 			r[2].forEach(function(c) { o.value(c); });
+			if (r[0] == 'radio24') {
+				o = s.option(form.ListValue, 'width', _('Channel width'), _('20 MHz works with all devices. 40 MHz can be faster, but some smart-home devices cannot join it.'));
+				o.value('20', _('20 MHz (recommended)'));
+				o.value('40', _('40 MHz'));
+				o.default = '20';
+			}
 		});
 		return m.render();
 	}

@@ -4,6 +4,7 @@ config radio 'radio24'
 	option security 'open'
 	option key ''
 	option channel '6'
+	option width '20'
 
 config radio 'radio5'
 	option enabled '1'
