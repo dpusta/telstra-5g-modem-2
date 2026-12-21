@@ -3,8 +3,7 @@
 # ONLY ever writes /dev/mmcblk0p28 (rootfs_a) when running from root=/dev/mmcblk0p28 on Linux 6.12, and ONLY accepts
 # a "telstra-meteor2-612-p28-v2" upgrade file (a tar with "manifest" and "image.gz"). Never touches boot_a, boot_b,
 # rootfs_b, misc, or any calibration/modem partition. Kernel updates still go through the A/B slot trial script.
-# Module safety: verifies mt7915e.ko inside the new image matches the running kernel's mt7915e.ko (exact sha256), so a
-# rootfs-only upgrade can never break Wi-Fi when CONFIG_MODULE_SIG_FORCE=y is enabled.
+# Require the complete signed Wi-Fi module set to match the running system.
 
 REQUIRE_IMAGE_METADATA=0
 RAMFS_COPY_BIN="sha256sum blockdev zcat gzip head tee hexdump wc tr uname"
@@ -51,18 +50,28 @@ tu_unpack() {
 	return 0
 }
 
+tu_wifi_matches() {
+	local running="$1" candidate="$2" module cur new
+	for module in mt76.ko mt76-connac-lib.ko mt7915e.ko; do
+		[ -s "$running/$module" ] && [ -s "$candidate/$module" ] || return 1
+		cur=$(sha256sum < "$running/$module") || return 1
+		new=$(sha256sum < "$candidate/$module") || return 1
+		[ -n "$cur" ] && [ "$cur" = "$new" ] || return 1
+	done
+	return 0
+}
+
 platform_check_image() {
-	local t=$(tu_target) rc m kv cur_ko new_ko mod_ok=0
+	local t=$(tu_target) rc m kv mod_ok=0
 	[ -n "$t" ] || { tu_log "this system is not running Linux 6.12 from rootfs_a; refusing"; return 74; }
 	[ "$(blockdev --getsize64 "$t" 2>/dev/null)" = $TU_SIZE ] || { tu_log "$t is not the expected size"; return 74; }
 	tu_unpack "$1"; rc=$?; [ $rc = 0 ] || return $rc
 	kv=$(uname -r)
-	cur_ko=$(sha256sum "/lib/modules/$kv/mt7915e.ko" 2>/dev/null | cut -d' ' -f1)
 	m=/tmp/telstra-chk; mkdir -p $m
 	if mount -t squashfs -o loop,ro /tmp/telstra-new.img $m 2>/dev/null; then
 		[ -x $m/etc/preinit ] && grep -q bootguard $m/etc/preinit; rc=$?
-		new_ko=$(sha256sum "$m/lib/modules/$kv/mt7915e.ko" 2>/dev/null | cut -d' ' -f1)
-		tu_kernel_matches "$(cat "$m/etc/telstra-kernel.sha256" 2>/dev/null)" && [ -n "$cur_ko" ] && [ "$cur_ko" = "$new_ko" ] && mod_ok=1
+		tu_kernel_matches "$(cat "$m/etc/telstra-kernel.sha256" 2>/dev/null)" &&\
+			tu_wifi_matches "/lib/modules/$kv" "$m/lib/modules/$kv" && mod_ok=1
 		umount $m
 	else rc=1; fi
 	rmdir $m 2>/dev/null; rm -f /tmp/telstra-new.img

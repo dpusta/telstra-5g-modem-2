@@ -42,7 +42,7 @@ cd /k/linux
 # modules are added to the initramfs list with the firmware (linux-firmware), regulatory.db + .p7s (wireless-regdb),
 # and hostapd + iw (Debian, with their glibc libraries); the final Image link below then embeds them. Nothing here holds
 # a setting: the test network's name and password are given to the running system over SSH, in RAM only.
-if grep -q '^CONFIG_MT7915E=m' .config; then
+if [[ ${PROFILE:-} != openwrt* ]] && grep -q '^CONFIG_MT7915E=m' .config; then
   MT=drivers/net/wireless/mediatek/mt76
   # one run: modpost needs the fresh vmlinux.o of this config (a modules-only run uses a stale one); only mt76 is kept
   make ARCH=arm64 -j"$(nproc)" Image modules > /k/make-modules.log 2>&1 || { grep -nE "error:|ERROR|Error [0-9]" /k/make-modules.log | head -20; exit 1; }
@@ -68,27 +68,19 @@ if grep -q '^CONFIG_MT7915E=m' .config; then
   } >> $L
   awk '!seen[$1" "$2]++' $L > $L.u && mv $L.u $L	# one entry per path (dir /lib also comes with the modem userspace)
 fi
-make ARCH=arm64 -j"$(nproc)" Image dtbs > /k/make.log 2>&1 || { grep -nE "error:|Error [0-9]" /k/make.log | head -40; tail -8 /k/make.log; exit 1; }
+targets=(Image dtbs)
+if [[ ${PROFILE:-} == openwrt* ]]; then targets+=(modules); fi
+make ARCH=arm64 -j"$(nproc)" "${targets[@]}" > /k/make.log 2>&1 || { grep -nE "error:|Error [0-9]" /k/make.log | head -40; tail -8 /k/make.log; exit 1; }
 O=/p/out${PROFILE:+/$PROFILE}
 mkdir -p "$O"
-cp arch/arm64/boot/Image "$O"/Image
-cp arch/arm64/boot/dts/mediatek/mt6890-meteor2.dtb "$O"/mt6890-meteor2.dtb
-cp .config "$O"/config
-if case "${PROFILE:-}" in openwrt*) true;; *) false;; esac; then
-  # LK keeps the DT's bootargs and appends its own (ramoops.*, bootslot=a, ...). The OpenWrt kernel only ever runs
-  # from boot_a, so its root is rootfs_a (p28); image 8's /etc/preinit guard keeps its start counter there too.
-  # init=/etc/preinit: OpenWrt's own kernels start /etc/preinit first (a patch); mainline starts /sbin/init (procd),
-  # which runs preinit with PREINIT set, and then the guard steps aside (no counter, no health deadline): owrt1 hung.
-  fdtput -t s "$O"/mt6890-meteor2.dtb /chosen bootargs "console=ttyS0,921600n1 loglevel=5 root=/dev/mmcblk0p28 rootfstype=squashfs rootwait ro init=/etc/preinit panic=10 ramoops.ftrace_size=4096 ramoops.record_size=4096 clk_ignore_unused pd_ignore_unused log_buf_len=1M"
-  echo "bootargs: $(fdtget "$O"/mt6890-meteor2.dtb /chosen bootargs)"
-# The module ABI alone cannot identify built-in USB or PPP drivers.
-objcopy=$(command -v aarch64-linux-gnu-objcopy || command -v objcopy)
-"$objcopy" -j .notes -O binary vmlinux "$O/kernel.notes"
-test -s "$O/kernel.notes"
-  rm -rf "$O"/modules; mkdir -p "$O"/modules; cp /k/modstage/*.ko "$O"/modules/ 2>/dev/null || true
-  echo "modules for /lib/modules/$(make -s kernelrelease): $(ls "$O"/modules | tr '\n' ' ')"
+if [[ ${PROFILE:-} == openwrt* ]]; then
+  bash /p/scripts/export-openwrt.sh "$O"
+else
+  cp arch/arm64/boot/Image "$O/Image"
+  cp arch/arm64/boot/dts/mediatek/mt6890-meteor2.dtb "$O/"
+  cp .config "$O/config"
+  (cd "$O" && sha256sum Image mt6890-meteor2.dtb config > SHA256SUMS)
 fi
-cd "$O" && sha256sum Image mt6890-meteor2.dtb config > SHA256SUMS
 export O
 python3 - <<'PY'
 import struct
@@ -99,4 +91,4 @@ win = 0x2800000   # LK's kernel window: 40 MiB from 0x40080000, ending where its
 print(f"Image: text_offset {off:#x}, image_size {size:#x} ({size / 2**20:.1f} MiB) of LK's {win / 2**20:.0f} MiB window")
 if size > win: raise SystemExit("TOO BIG for LK's kernel window")
 PY
-cat SHA256SUMS
+cat "$O/SHA256SUMS"

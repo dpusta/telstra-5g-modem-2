@@ -25,7 +25,7 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
   * `telstra-monitor`: + data-path check; `telstra-leds`: mac80211 + LIGHT toggle (45 s AT signal poll); `telstra-buttons`: gpio-keys →
     /etc/rc.button (reset: short = restart, 5 s = factory reset; lights; wps)
   * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q/PPP kmods (verified against kernel config)
-  * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v2`), writes only `rootfs_a`, verifies kernel ELF notes and exact `mt7915e.ko` match with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
+  * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v2`), writes only `rootfs_a`, verifies kernel ELF notes and exact mt76, mt76-connac-lib and mt7915e module matches with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
 * Flash (kernel + rootfs): `upgrade/slotA-trial-mac.sh` from slot B (`kernel`, `prepare`, `TRIES=1 trial`, `commit`), or `owrt` from the 6.12 test system.
 
 ## Package management and hardware limits
@@ -126,7 +126,7 @@ save the SHA-256 printed by `make-boot.py` in the adjacent `.sha256` file.
 Keep the kernel output directory with its matching `modules/`.
 
 ```sh
-python3 openwrt612/check-pair.py "$BOOT" "$ROOTFS" kernel-port/out/kernel.notes
+python3 openwrt612/check-pair.py "$BOOT" "$ROOTFS" kernel-port/out/openwrt/kernel.notes
 ```
 
 Use the raw 256 MiB image for `ROOTFS`. The upgrade archive has a separate
@@ -135,3 +135,18 @@ have the same version. It cannot authenticate the images or identify a connected
 router. Verify the running slot from boot arguments, partition layout and recovery
 image on the actual unit before writing. Slot priorities alone only describe
 what the bootloader should try next.
+
+## Boot messages with the stock LK loader
+
+* `KASLR disabled due to lack of seed` means that the kernel did not
+  randomize its base on this boot. The OpenWrt profile enables
+  `CONFIG_RANDOMIZE_BASE`, but the tested LK firmware supplies no usable
+  `/chosen/kaslr-seed` and the CPU lacks RNDR. The hardware RNG driver
+  and OpenWrt's saved seed run too late for this step. Never put a
+  constant seed in the DTB.
+* `Kernel image misaligned at boot` is a separate arm64 warning.
+  LK places the image at `0x40080000`, 512 KiB past a 2 MiB boundary.
+  The relocatable kernel boots at this offset. The stock header override
+  preserves the loader convention. Editing the header alone cannot
+  realign the running kernel. Keep the 40 MiB window ending at the
+  pstore reservation (`0x42880000`).

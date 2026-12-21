@@ -5,6 +5,7 @@ import hashlib
 import io
 from pathlib import Path
 import re
+import runpy
 import struct
 import subprocess
 
@@ -24,6 +25,34 @@ def checked(path, mib):
     require(digest.hexdigest() == expected, f'Checksum mismatch: {path}')
 
 
+BOOT = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'kernel/make-boot.py'))
+
+
+def check_tree(boot):
+    """Check the DTB actually selected by LK, not strings in unused padding."""
+    try:
+        table = BOOT['parse'](boot)['dtb']
+        _, entries = BOOT['dt_table_parse'](table)
+        require(len(entries) == 1, 'Expected one device tree')
+        nodes = BOOT['fdt_nodes'](entries[0][1])
+        require(all(name in nodes for name in BOOT['LK_FDT_PATHS']), 'Missing LK device tree nodes')
+        require(any(name == '/memory' or name.startswith('/memory@') for name in nodes),
+                'Missing memory node')
+        require(b'telstra,meteor2' in nodes['/']['compatible'].split(b'\0'), 'Wrong board')
+        raw = nodes['/chosen']['bootargs']
+        require(raw.endswith(b'\0') and b'\0' not in raw[:-1], 'Malformed bootargs')
+        args = raw[:-1].decode('ascii').split()
+    except (KeyError, ValueError, IndexError, struct.error) as error:
+        raise SystemExit('Malformed boot device tree') from error
+    for name, value in (('root', '/dev/mmcblk0p28'), ('rootfstype', 'squashfs'),
+                        ('init', '/etc/preinit'), ('panic', '10')):
+        require([arg for arg in args if arg.partition('=')[0] == name] == [name + '=' + value],
+                'Wrong or duplicate boot argument: ' + name)
+    require('rootwait' in args and 'ro' in args and 'rw' not in args and '--' not in args
+            and not any(arg.partition('=')[0] in ('rdinit', 'meteor2_ramlog') for arg in args),
+            'Expected read-only slot A boot without bring-up options')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('boot', 'rootfs', 'notes'):
@@ -36,7 +65,7 @@ def main():
     require(boot[:8] == b'ANDROID!' and address == 0x40080000 and not ramdisk
             and struct.unpack_from('<II', boot, 36) == (2048, 2)
             and 0 < size < len(boot) - 2048, 'Unexpected boot header')
-    require(b'telstra,meteor2' in boot[2048 + size:], 'Missing Meteor2 DTB')
+    check_tree(boot)
     with gzip.GzipFile(fileobj=io.BytesIO(boot[2048:2048 + size])) as stream:
         kernel = stream.read(40 * 1024**2 + 1)
     require(len(kernel) <= 40 * 1024**2 and kernel[56:60] == b'ARMd'

@@ -15,7 +15,7 @@ for tool in telstra-at telstra-bands; do
         exit 1
     }
 done
-KO=kernel-port/out/openwrt
+KO=${KERNEL_OUT:-kernel-port/out/openwrt}
 [ -f "$KO/config" ] && ls "$KO"/modules/mt7915e.ko >/dev/null || { echo "build (or download) the openwrt 6.12 kernel into $KO first"; exit 1; }
 [ -s kernel-port/out/wifi-firmware/regulatory.db.p7s ] || bash kernel-port/scripts/fetch-wifi-firmware.sh
 bash openwrt612/make-stub-apk.sh
@@ -53,13 +53,7 @@ openssl cms -verify -inform DER -in "${W%/mediatek}/regulatory.db.p7s" -content 
 cp "${W%/mediatek}/regulatory.db" "${W%/mediatek}/regulatory.db.p7s" "$R/lib/firmware/"
 # 4. the kernel's Wi-Fi modules (everything else is built in)
 KV=$(sed -n 's/^# Linux\/arm64 \([^ ]*\) Kernel Configuration$/\1/p' "$KO/config"); [ "$KV" = 6.12.122 ] || { echo "Rebuild the 6.12.122 kernel and modules" >&2; exit 1; }
-for module in "$KO"/modules/*.ko; do
-    LC_ALL=C grep -aq 'vermagic=6[.]12[.]122 ' "$module" || { echo "Unexpected module version: $module" >&2; exit 1; }
-done
-mkdir -p "$R/lib/modules/$KV"; cp "$KO"/modules/*.ko "$R/lib/modules/$KV/"
-test -s "$KO/kernel.notes" || { echo "Rebuild kernel with its ELF notes" >&2; exit 1; }
-mkdir -p "$R/etc"
-shasum -a 256 "$KO/kernel.notes" | cut -d' ' -f1 > "$R/etc/telstra-kernel.sha256"
+bash openwrt612/stage-kernel.sh "$KO" "$R"
 cp "$KO/config" "$S/kernel.config"
 cp openwrt612/build-in-container.sh openwrt612/work/telstra-kernel-612.apk "$S/"
 echo "staged: $(find "$R" -type f | wc -l) files, kernel $KV"

@@ -346,4 +346,5 @@ def main():
         die(__doc__)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -90,6 +90,9 @@ bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 23
 ### 3. Flashing Safely (A/B Slot Trial)
 Always flash kernel changes from **Slot B** into **Slot A** with a 1-try trial so Slot B stays untouched as automatic fallback:
 ```sh
+# On the build host, before writing either partition (requires unsquashfs):
+python3 openwrt612/check-pair.py out/boot-612-122-PRIVATE.img \
+  out/telstra-owrt612-23-PRIVATE.img kernel-port/out/openwrt/kernel.notes
 # From Slot B (wired Ethernet recommended):
 BOOT=out/boot-612-122-PRIVATE.img bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img kernel
 bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img prepare

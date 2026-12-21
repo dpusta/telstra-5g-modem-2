@@ -40,6 +40,49 @@ platform_do_upgrade unused
         self.assertEqual(r.returncode, 1)
         self.assertIn('could not preserve settings', r.stdout)
 
+    def test_real_image_check_rejects_mixed_wifi_stack(self):
+        source = (ROOT / 'files/lib/upgrade/platform.sh').read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            live = root/'live'
+            candidate = root/'telstra-chk'
+            (candidate/'etc').mkdir(parents=True)
+            init = candidate/'etc/preinit'
+            init.write_text('# bootguard')
+            init.chmod(0o755)
+            (candidate/'etc/telstra-kernel.sha256').write_text('matching')
+            names = ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko')
+            for path in (live, candidate):
+                folder = path/'lib/modules/test'
+                folder.mkdir(parents=True)
+                for name in names:
+                    (folder/name).write_text(name)
+
+            script = source.replace('/tmp/telstra-', tmp + '/telstra-').replace(
+                '"/lib/modules/$kv"', str(live) + '/lib/modules/$kv') + """
+tu_target() { echo mock; }
+blockdev() { echo "$TU_SIZE"; }
+tu_unpack() { return 0; }
+uname() { echo test; }
+mount() { return 0; }
+umount() { return 0; }
+tu_kernel_matches() { [ "$1" = matching ]; }
+tu_log() { echo "$*"; }
+platform_check_image sample
+"""
+            def check(expected):
+                result = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+            check(0)
+            for name in names:
+                file = folder/name
+                file.write_text('different')
+                check(74)
+                file.write_text(name)
+            (candidate/'etc/telstra-kernel.sha256').unlink()
+            check(74)
+
     def test_incompatible_archive_fails_before_unpack(self):
         source = (ROOT / 'files/lib/upgrade/platform.sh').read_text()
         for version in ('v1', 'v2'):

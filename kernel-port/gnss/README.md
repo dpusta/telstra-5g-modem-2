@@ -10,7 +10,7 @@ Never unload conninfra or gps_drv. Reboot before trying a new module pair.
 
 The files directory contains the service and loader only. The receiver
 requires the matching factory mnld, libgnsshal and runtime libraries. These
-are not redistributed. The vcn18 module is for supervised power tests only.
+are not redistributed. The receiver service manages vcn18 on demand.
 Stop the receiver before releasing its supplies. Do not autoload it.
 
 The GPS startup sequence must wait for a valid CONN hardware version
@@ -19,9 +19,38 @@ A readable CONN version and two BGF acknowledgements are necessary but
 do not establish a fix. Check for fresh NMEA output and satellite status.
 Do not include raw locations in test logs.
 
-Install the matching signed conninfra.ko and gps_drv.ko under /lib/modules/6.12.122
-and power/vcn18.ko under /opt/fg360-gnss. Install the service files in files/
-and enable only fg360-gnss-driver. The loader waits for bootguard.ok before
+## Build a matched image pair
+
+Use absolute paths to private directories outside this checkout. From the
+prepared Linux tree, run `bash "$REPO/kernel-port/gnss/build.sh"` with
+`SDK_MTK` and `OUTPUT` exported. Set `REPO` to this repository.
+The output includes the OpenWrt DTB, Image, kernel.notes, signed Wi-Fi
+and GNSS modules and both SHA-256 manifests. Keep them together.
+
+Set `RUNTIME` to a private directory containing executable `mnld` plus
+`lib/libgnsshal.so` and its runtime dependencies from the factory system.
+Build the receiver here with the OpenWrt AArch64 musl toolchain on PATH
+and STAGING_DIR set to its staging directory:
+
+```sh
+cd "$REPO"
+aarch64-openwrt-linux-musl-gcc -Os -s -Wl,-z,max-page-size=4096 \
+  -o "$RUNTIME/receiver" kernel-port/gnss/fg360-gnss.c -ldl -pthread
+```
+
+Use only these files and libraries, without settings or location data.
+From the repository root, follow the normal boot packing instructions
+with `$OUTPUT` in place of `kernel-port/out/openwrt` throughout.
+Then build and check the matching rootfs:
+
+```sh
+KERNEL_OUT="$OUTPUT" GNSS_RUNTIME="$RUNTIME" bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 23
+python3 openwrt612/check-pair.py "$BOOT" out/telstra-owrt612-23-PRIVATE.img "$OUTPUT/kernel.notes"
+```
+
+Here `BOOT` is the freshly packed GNSS boot image with its adjacent
+`.sha256` file. Omit both overrides for a standard build.
+Only fg360-gnss-driver starts automatically. The loader waits for bootguard.ok before
 binding either driver. The receiver service takes and releases the supply on
 demand. For 5gmodem builds that use stat for GPS timestamps, apply
 integrations/5gmodem/gps-mtime.patch in the application's script directory
