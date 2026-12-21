@@ -609,6 +609,7 @@
 			 * which is mainline's legacy order; the stock node lists
 			 * five more (RX1-3, two misc, the PHY EINT) that mainline
 			 * does not use */
+			interrupt-names = "fe0", "fe1", "fe2";
 			interrupts = <GIC_SPI 393 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 394 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 402 IRQ_TYPE_LEVEL_HIGH>;

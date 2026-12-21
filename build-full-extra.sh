@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage: build-full-extra.sh <root after build-full-hw.sh with HWNAT=1 FLASHIMG=1>: image 5 additions
 #  - the Cellular page (LuCI) and its read-only modem tool (full/cell; telstra-at built from full/at/telstra-at.c)
-#  - firmware upgrades from LuCI/sysupgrade for this router only (official OpenWrt 25.12.6 stage2/upgraded + full/upgrade/platform.sh)
+#  - firmware upgrades from LuCI/sysupgrade for this router only (official OpenWrt 25.12.7 stage2/upgraded + full/upgrade/platform.sh)
 #  - a clearer note on the Wi-Fi page
 set -euo pipefail
 R=$1; N=/b/new; C=/exp/full/cell; U=/exp/full/upgrade
@@ -12,7 +12,7 @@ for f in usr/sbin/telstra-at usr/libexec/rpcd/telstra-cell usr/share/rpcd/acl.d/
 	m=755; case $f in (*.js|*.json) m=644;; esac; install -D -m $m "$C/$f" "$R/$f"
 done
 # the modem tool is built from full/at/telstra-at.c by sdk-build.sh; the stamp records the source it was built from
-[ -f /exp/out/telstra-at ] && [ "$(cat /exp/out/telstra-at.src-sha256 2>/dev/null)" = "$(sha256sum < /exp/full/at/telstra-at.c | cut -d' ' -f1)" ] || { echo "build telstra-at first (sdk-build.sh): missing or built from another source"; exit 1; }
+[ -f /exp/out/telstra-at ] && [ "$(cat /exp/out/telstra-at.src-sha256 2>/dev/null)" = "$(cat /exp/full/at/telstra-at.c /exp/full/at/mipc.h | sha256sum | cut -d' ' -f1)" ] || { echo "build telstra-at first (sdk-build.sh): missing or built from another source"; exit 1; }
 install -D -m 755 /exp/out/telstra-at "$R/usr/libexec/telstra/telstra-at"
 # antenna switch tool (full/gpio/telstra-gpio.c): the vendor mt_gpio file is read-only, so the switch needs /dev/gpiochip0
 [ -f /exp/out/telstra-gpio ] || { echo "build telstra-gpio first"; exit 1; }

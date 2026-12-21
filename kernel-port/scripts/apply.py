@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply our small, idempotent edits to the 6.12.118 tree at /k/linux.
+"""Apply our small, idempotent edits to the 6.12.122 tree at /k/linux.
 The big code comes from the backport/ overlay; this only registers it."""
 import sys, pathlib
 

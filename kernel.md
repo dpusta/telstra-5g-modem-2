@@ -1,3 +1,5 @@
+> Historical port notes. For OpenWrt 25.12.7 and Linux 6.12.122 follow the [current build instructions](README.md#building-from-source).
+
 # Kernel and vendor code: to-do towards a fully self-built system
 
 State (December 2026): both boot slots run **Fibocom's own kernel** (FG360 NA, Linux 4.19.190, built 2025-06-14 with OpenWrt

@@ -12,7 +12,7 @@ N 'cat /tmp/flash/log' | sed 's/^/   log: /' | cut -c1-150; sync; off
 ck "every byte of the partition is the image" "$NS" "$(p1 d.img)"; ck "nothing else on the disk changed" "$r0" "$(others d.img)"
 echo "##### start from the flashed image"; truncate -s 0 serial.log; boot
 E(){ timeout 20 ssh -q -F /dev/null -p 2401 -o PubkeyAuthentication=no -o PreferredAuthentications=none,password -o NumberOfPasswordPrompts=0 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 root@127.0.0.1 "$1" 2>/dev/null </dev/null; }
-for i in $(seq 1 40); do [ "$(E 'echo up')" = up ] && break; sleep 3; done; ck "the flashed system starts and answers" 25.12.6 "$(E 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release')"
+for i in $(seq 1 40); do [ "$(E 'echo up')" = up ] && break; sleep 3; done; ck "the flashed system starts and answers" 25.12.7 "$(E 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release')"
 sleep 25; echo "   drivers: listed $(E 'wc -l < /etc/modules.d/10-telstra'), loaded from the list: $(E 'n=0; for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules && n=$((n+1)); done; echo $n')"
 echo "   NOT loaded: $(E 'for m in $(cat /etc/modules.d/10-telstra); do grep -q "^$(echo $m | tr - _) " /proc/modules || echo -n "$m "; done')"
 echo "NOT TESTABLE IN THE VM: loading the router drivers (loaded here: $(E 'grep -c "^hw_nat " /proc/modules') hw_nat; the test kernel rejects their version label)"

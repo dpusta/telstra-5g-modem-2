@@ -1,3 +1,5 @@
+> Historical port notes. For OpenWrt 25.12.7 and Linux 6.12.122 follow the [current build instructions](README.md#building-from-source).
+
 # Porting the whole stack to kernel 6.12 — scope assessment (December 2026)
 
 > Current summary: [kernel-port/STATUS.md](kernel-port/STATUS.md) (what works, open items, how to build and flash).

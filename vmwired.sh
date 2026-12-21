@@ -13,8 +13,8 @@ fail=0; ck(){ if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (wante
 w key 2201 19.07.7 30 || { echo "old system did not start"; tail -15 w.log; kill -9 $Q; exit 1; }; sleep 6
 for p in $IMG:/tmp/sys.tgz /exp/ram/ram-switch.sh:/tmp/ram-switch.sh; do timeout 60 ssh $O -i key -p 2201 root@127.0.0.1 "cat > ${p#*:}" < ${p%%:*}; done
 X key 2201 "sh /tmp/ram-switch.sh /tmp/sys.tgz $SUM 90 > /tmp/switch.log 2>&1 &"; T0=$(date +%s); sleep 10
-w rk 2201 25.12.6 25; ck "first port: our system answers with the test key" 25.12.6 "$(X rk 2201 "$V")"
-ck "second port: our system answers too" 25.12.6 "$(X rk 2202 "$V")"
+w rk 2201 25.12.7 25; ck "first port: our system answers with the test key" 25.12.7 "$(X rk 2201 "$V")"
+ck "second port: our system answers too" 25.12.7 "$(X rk 2202 "$V")"
 ck "both ports are in the home network" "eth0 eth1" "$(X rk 2201 'echo $(ls /sys/class/net/br-lan/brif)')"
 ck "no internet connection is set up" "0" "$(X rk 2201 'uci show network | grep -cE "^network\.wan6?="')"
 ck "password login refused" "refused" "$(timeout 15 ssh $O -o PubkeyAuthentication=no -p 2201 root@127.0.0.1 true 2>/dev/null && echo ACCEPTED || echo refused)"

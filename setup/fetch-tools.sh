@@ -1,7 +1,7 @@
 #!/bin/bash
-# Inside the build container: the official OpenWrt 25.12.6 armsr rootfs provides apk and the release signing keys (checksum-checked).
+# Inside the build container: the official OpenWrt 25.12.7 armsr rootfs provides apk and the release signing keys (checksum-checked).
 set -euo pipefail
-B=https://downloads.openwrt.org/releases/25.12.6; F=openwrt-25.12.6-armsr-armv8-generic-targz-rootfs.tar.gz
+B=https://downloads.openwrt.org/releases/25.12.7; F=openwrt-25.12.7-armsr-armv8-generic-targz-rootfs.tar.gz
 mkdir -p /b/dl && cd /b/dl; [ -s $F ] || curl -fsSL $B/targets/armsr/armv8/$F -o $F; curl -fsSL $B/targets/armsr/armv8/sha256sums -o armsr.sums
 [ "$(awk -v f="*$F" '$2==f{print $1}' armsr.sums)" = "$(sha256sum $F | cut -d' ' -f1)" ] && echo "official tools archive: checksum OK" || { echo "CHECKSUM MISMATCH"; exit 1; }
 rm -rf /b/tools && mkdir -p /b/tools && tar -xzf $F -C /b/tools && cd /b/tools

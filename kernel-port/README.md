@@ -1,7 +1,9 @@
-# kernel-port — mainline 6.12 for the Telstra 5G Modem 2 (stages 2–5, code complete)
+# Linux 6.12.122 for the Telstra 5G Modem 2
 
-Part of the staged 6.12 lab track described in `../KERNEL_PORT.md`. Nothing here has been
-written to the router. The running system and `flash/` artifacts are unchanged.
+Use PROFILE=openwrt and the [paired build instructions](../README.md#building-from-source).
+The optional [GNSS modules](gnss/README.md) must use the same build and signing key.
+
+## Earlier bring-up results
 
 **State (2026-12-02, after the second and third (Ethernet) reviews in `../KERNEL_PORT.md`): the full kernel links clean, dtc clean, and a
 signed boot image is made offline by `../kernel/make-boot.py --raw`.**
@@ -14,7 +16,7 @@ on real hardware (that needs a packed boot image + a serial console + your appro
 
 ## What this builds
 
-Linux **6.12.118** (official tarball, checksum verified) plus this MT6890's platform glue,
+Linux **6.12.122** (official tarball, checksum verified) plus this MT6890's platform glue,
 taken from the FG360 SDK source tree (`whirlpool/fg360-sdk-decrypted.tar.gz`,
 `release_sdk/mtk/ext_kernel-4.19/`):
 
@@ -44,8 +46,8 @@ docker exec telstra-kp sh -c 'apt-get update && apt-get -y install build-essenti
 docker exec telstra-kp bash /p/scripts/build.sh            # TELNET=1: adds a no-password telnet shell (lab only)
 ```
 
-`scripts/build.sh` → `prepare.sh`: `pristine.sh` makes sure the official `linux-6.12.118.tar.xz` is unpacked in
-`/k/linux-6.12.118` (downloaded from kernel.org if missing and checked against a pinned sha256; never modified),
+`scripts/build.sh` → `prepare.sh`: `pristine.sh` makes sure the official `linux-6.12.122.tar.xz` is unpacked in
+`/k/linux-6.12.122` (downloaded from kernel.org if missing and checked against a pinned sha256; never modified),
 copies it over `/k/linux`, overlays `backport/`, runs `scripts/apply.py`, then `scripts/config.sh` (arm64 defconfig,
 all other arm64 platforms off, `config/meteor2.config` on top, every fragment line checked in the final `.config`).
 build.sh then generates the initramfs list (`initramfs/init` + Debian's static busybox) and builds `Image dtbs`.

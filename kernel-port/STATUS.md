@@ -1,3 +1,5 @@
+> Historical port notes. For OpenWrt 25.12.7 and Linux 6.12.122 follow the [current build instructions](../README.md#building-from-source).
+
 # Linux 6.12 on the Telstra 5G Modem 2 (MT6890): status
 
 Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on Linux 6.12 permanently** (`owrt14` + `612-19`). The full history is in `../KERNEL_PORT.md`; this file is the summary.

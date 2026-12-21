@@ -1,0 +1,38 @@
+#!/bin/sh /etc/rc.common
+USE_PROCD=1
+START=95
+STOP=10
+start_service() {
+	[ -L /sys/bus/platform/devices/18000000.consys/driver ] || return 1
+	local dir=/opt/fg360-gnss
+	[ -c /dev/gpsdl0 ] && [ -c /dev/gps_emi ] && [ -x "$dir/mnld" ] && [ -x "$dir/receiver" ] || return 1
+	mkdir -p /var/run/fg360-gnss || return 1
+	chmod 700 /var/run/fg360-gnss || return 1
+	if [ ! -d /sys/module/vcn18 ]; then
+		insmod "$dir/vcn18.ko" || return 1
+	fi
+	procd_open_instance mnld
+	procd_set_param env LD_LIBRARY_PATH="$dir/lib"
+	procd_set_param command "$dir/mnld"
+	procd_set_param respawn 60 5 2
+	procd_close_instance
+	procd_open_instance receiver
+	procd_set_param env LD_LIBRARY_PATH="$dir/lib"
+	procd_set_param command "$dir/start-receiver"
+	procd_set_param respawn 60 5 2
+	procd_close_instance
+}
+
+service_stopped() {
+	local n status=/sys/bus/platform/devices/18000000.consys/power/runtime_status
+	[ -d /sys/module/vcn18 ] || return 0
+	for n in 1 2 3 4 5 6; do
+		if ! pidof receiver mnld >/dev/null && [ "$(cat "$status")" = suspended ]; then
+			rmmod vcn18
+			return $?
+		fi
+		sleep 1
+	done
+	logger -t fg360-gnss "Receiver still active, retaining power"
+	return 1
+}

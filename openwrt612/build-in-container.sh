@@ -1,13 +1,19 @@
 #!/bin/bash
-# Runs inside telstra-exp-c (started by openwrt612/build-mac.sh). Builds the clean OpenWrt 25.12.6 system for slot A on
+# Runs inside telstra-exp-c (started by openwrt612/build-mac.sh). Builds the clean OpenWrt 25.12.7 system for slot A on
 # our Linux 6.12 kernel: official signed packages + image 8's boot guard + our tools (staged in /b/stage612).
 set -euo pipefail
 S=/b/stage612; T=/b/tools; N=/b/new612; F=/b/fin612; R=/b/full612; O=/b/out612
-V=${VERSION:-612-1}
+V=${VERSION:-612-23}
+grep -q '^https://downloads.openwrt.org/releases/25[.]12[.]7/' "$T/tmp/repos" || {
+    echo "Run build.sh setup with the 25.12.7 SDK and feeds first" >&2
+    exit 1
+}
 
 echo "### 1. networking, firewall4, SQM, WireGuard & hardening drivers: each must be built into the 6.12 kernel"
 miss=""
-for c in NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NF_TABLES_NETDEV \
+for c in PPP PPP_ASYNC PPP_FILTER PPPOE SLHC CRC_CCITT USB USB_MTU3 USB_MTU3_HOST USB_XHCI_MTK PHY_MTK_TPHY \
+    SCSI BLK_DEV_SD USB_STORAGE USB_ACM USB_SERIAL_OPTION USB_NET_CDCETHER USB_NET_RNDIS_HOST USB_NET_QMI_WWAN USB_NET_CDC_MBIM \
+    NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NF_TABLES_NETDEV \
 	NFT_CT NFT_FLOW_OFFLOAD NFT_CONNLIMIT NFT_LOG NFT_LIMIT NFT_MASQ NFT_REDIR NFT_NAT \
 	NFT_REJECT NFT_REJECT_INET NFT_COMPAT NFT_HASH NFT_FIB NFT_FIB_INET NFT_FIB_IPV4 NFT_FIB_IPV6 \
 	NF_FLOW_TABLE NF_FLOW_TABLE_INET NF_REJECT_IPV4 NF_REJECT_IPV6 \
@@ -28,7 +34,7 @@ APK="chroot $T /usr/bin/apk --root /tmp/new --arch aarch64_cortex-a53 --keys-dir
 # these OpenWrt kmods are built into our kernel (checked in step 1), so apk must not fetch them
 cp $S/telstra-kernel-612.apk $T/tmp/telstra-kernel-612.apk
 $APK add --initdb --no-network --allow-untrusted /tmp/telstra-kernel-612.apk 2>&1 | tail -1
-P="base-files busybox procd procd-seccomp procd-ujail netifd fstools block-mount ubox ubus ubusd uci logd mtd urngd dropbear ca-bundle apk-mbedtls uclient-fetch libustream-mbedtls dnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only uhttpd uhttpd-mod-ubus luci-light luci-app-firewall luci-app-upnp miniupnpd-nftables luci-proto-ipv6 luci-proto-wireguard wireguard-tools tc-tiny jsonfilter swconfig e2fsprogs blkid blockdev coreutils-timeout ip-full libstdcpp6 zlib"
+P="base-files busybox procd procd-seccomp procd-ujail netifd fstools block-mount ubox ubus ubusd uci logd mtd ppp ppp-mod-pppoe urandom-seed urngd dropbear ca-bundle apk-mbedtls uclient-fetch libustream-mbedtls dnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only uhttpd uhttpd-mod-ubus luci luci-app-firewall luci-app-upnp miniupnpd-nftables luci-proto-ipv6 luci-proto-wireguard wireguard-tools tc-tiny jsonfilter swconfig e2fsprogs blkid blockdev coreutils-timeout ip-full libstdcpp6 zlib"
 P="$P wpad-basic-mbedtls wifi-scripts iw iwinfo wireless-regdb"
 P="$P fping"	# telstra-bandsteer (automatic band selection) measures lag with it	# MT7915 firmware: linux-firmware files, staged
 rm -rf $T/tmp/new/var; mkdir -p $T/tmp/new/tmp; ln -s tmp $T/tmp/new/var
@@ -53,7 +59,7 @@ grep -q "cp -a $F" $S/base612.sh || { echo "build-full-base.sh changed"; exit 1;
 bash $S/base612.sh $R
 
 echo "### 5. our tools (image 8's) + the 6.12 parts + slot-A sysupgrade"
-# restore official OpenWrt 25.12.6 sysupgrade/stage2/upgraded that finalize.sh removed; our platform.sh comes from $S/root
+# restore official OpenWrt 25.12.7 sysupgrade/stage2/upgraded that finalize.sh removed; our platform.sh comes from $S/root
 for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do install -m 755 "$N/$f" "$R/$f"; done
 rm -f "$R/lib/upgrade/sysupgrade.backup-only"
 cp -a $S/root/. $R/; (cd $S/root && find . -type f) | while read -r f; do chown 0:0 "$R/$f"; done
@@ -63,7 +69,7 @@ chmod 755 $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/etc/rc.button/lights 
 # no admin password at first start (the OpenWrt default; the owner sets one in LuCI); SSH only on the home network
 sed -i 's/^root:[^:]*:/root::/' "$R/etc/shadow"
 printf "config dropbear main\n\toption enable '1'\n\toption PasswordAuth 'on'\n\toption RootPasswordAuth 'on'\n\toption Port '22'\n\toption DirectInterface 'lan'\n" > "$R/etc/config/dropbear"
-echo "$V" > "$R/etc/telstra-image"; echo "telstra-own-build $V (OpenWrt 25.12.6, Linux $(ls $R/lib/modules)) $(date -u +%Y-%m-%dT%H:%MZ)" > "$R/etc/telstra-build"
+echo "$V" > "$R/etc/telstra-image"; echo "telstra-own-build $V (OpenWrt 25.12.7, Linux $(ls $R/lib/modules)) $(date -u +%Y-%m-%dT%H:%MZ)" > "$R/etc/telstra-build"
 
 echo "### 6. checks"
 bad=0; ck() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; bad=1; fi; }
@@ -76,10 +82,14 @@ ck "Wi-Fi: 3 signed modules, firmware, regdb, wpad, detection" '[ $(ls $R/lib/mo
 ck "firewall4, ujail, WireGuard, tc" '[ -x $R/sbin/fw4 ] && [ -x $R/usr/sbin/nft ] && [ -x $R/sbin/ujail ] && [ -x $R/usr/bin/wg ] && [ -L $R/sbin/tc ] && [ -x $R/usr/libexec/tc-tiny ]'
 ck "start order: data 05, wifi 06, network 20, modem 21" '[ -L $R/etc/rc.d/S05telstra-data ] && [ -L $R/etc/rc.d/S06telstra-wifi ] && [ -L $R/etc/rc.d/S20network ] && [ -L $R/etc/rc.d/S21telstra-modem ]'
 ck "boot guard in place (image 8's, no bring-up logger or debug mode)" '[ -x $R/etc/preinit ] && grep -q bootguard $R/etc/preinit && ! grep -qE "BOOTLOG612|telstra-debug" $R/etc/preinit && [ ! -e $R/etc/telstra-debug ] && [ -x $R/etc/preinit.openwrt ] && [ -L $R/etc/rc.d/S99bootguard ]'
-ck "6.12 slot-A sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v1" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
+ck "6.12 slot-A sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v2" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
 ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib/firmware/regulatory.db.p7s ] && cmp -s $R/lib/firmware/regulatory.db $S/root/lib/firmware/regulatory.db'
 ck "automatic band selection starts by itself when switched on (rc.d link; the service checks band_steer)" '[ -L $R/etc/rc.d/S99telstra-bandsteer ] && grep -q "band_steer)\" = 1 \] || return 0" $R/etc/init.d/telstra-bandsteer'
+ck "modem tools and dialer helpers" '[ -x $R/usr/libexec/telstra/telstra-at ] && [ -x $R/usr/sbin/telstra-cli ] && [ -s $R/usr/libexec/telstra/session.sh ] && [ -s $R/usr/libexec/telstra/health.sh ] && [ -s $R/www/luci-static/resources/protocol/telstra.js ]'
 ck "band selection wrapper and helper" '[ -x $R/usr/sbin/telstra-bands ] && [ -x $R/usr/libexec/telstra/telstra-bands ]'
+ck "LuCI package manager and APK feeds" '[ -x $R/usr/libexec/package-manager-call ] && [ -s $R/www/luci-static/resources/view/package-manager.js ] && [ -s $R/usr/share/luci/menu.d/luci-app-package-manager.json ] && [ -s $R/usr/share/rpcd/acl.d/luci-app-package-manager.json ] && [ -s $R/etc/apk/repositories.d/distfeeds.list ]'
+ck "persistent random seed support without a preinstalled seed" '[ -x $R/sbin/urandom_seed ] && [ -x $R/etc/init.d/urandom_seed ] && [ -s $R/lib/preinit/81_urandom_seed ] && [ ! -e $R/etc/urandom.seed ]'
+ck "PPPoE daemon, protocol and plugin" '[ -x $R/usr/sbin/pppd ] && [ -x $R/lib/netifd/proto/ppp.sh ] && [ -s $R/usr/lib/pppd/*/pppoe.so ]'
 ck "Cellular page" '[ -f $R/www/luci-static/resources/view/telstra/cellular.js ] && [ -x $R/usr/libexec/rpcd/telstra-cell ]'
 for f in $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/lib/netifd/proto/telstra.sh $R/lib/upgrade/platform.sh $R/etc/uci-defaults/9*-telstra-* $R/etc/board.d/02_network; do sh -n $f || { echo "FAIL syntax $f"; bad=1; }; done
 [ $bad = 0 ] || { echo "CHECKS FAILED"; exit 1; }

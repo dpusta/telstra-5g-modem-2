@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Exercise the actual netifd script without a modem or host network changes."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+FILES = Path(__file__).resolve().parent / 'files'
+LIB = FILES / 'usr/libexec/telstra'
+SCRIPT = FILES / 'lib/netifd/proto/telstra.sh'
+
+
+class Telstra(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = d = Path(tmp.name)
+        (d / 'ccmni1/statistics').mkdir(parents=True)
+        (d / 'ccmni1/statistics/rx_packets').write_text('20')
+        (d / 'OK').touch()
+        (d / 'cli').write_text("""#!/bin/sh
+echo "$1" >> calls
+case "$1" in
+--nw_radio_state_get) echo MIPC_NW_RADIO_STATE_ON;;
+--show_sim_status) echo MIPC_SIM_STATUS_COMPLETE_READY;;
+--check_nw_status) echo MIPC_NW_REGISTER_STATE_HOME;;
+--data_call_get) echo "$ACTIVE";;
+--data_call_act) echo "$2" > payload; echo "$REPLY";;
+esac
+""")
+        (d / 'cli').chmod(0o755)
+        for name, src in [('proto', SCRIPT), ('health.sh', LIB/'health.sh'), ('session.sh', LIB/'session.sh')]:
+            code = src.read_text().replace('/tmp/telstra', str(d)).replace('/usr/libexec/telstra', str(d))
+            code = code.replace('/sys/class/net', str(d)).replace('/proc/sys/net/ipv6/conf', str(d))
+            code = code.replace('/usr/sbin/telstra-state', 'echo 4').replace('telstra-cli ', './cli ')
+            (d / name).write_text(code)
+        self.setup = """INCLUDE_ONLY=1
+. ./proto
+tprotected() { return 0; }
+tfail() { echo "$2"; }
+json_get_vars() { :; }
+jsonfilter() { python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1][2:],""))' "$2"; }
+ip() { echo '1: ccmni1 inet 192.0.2.1/32 inet6 2001:db8::1/64'; }
+ping() { [ "$SUCCESS" = "$7" ]; }
+ping6() { [ "$SUCCESS" = "$7" ]; }
+proto_init_update() { :; }
+proto_set_keep() { :; }
+proto_add_ipv4_address() { echo v4; }
+proto_add_ipv4_route() { :; }
+proto_add_ipv6_route() { echo v6; }
+proto_send_update() { :; }
+proto_add_dns_server() { echo dns; }
+proto_run_command() { echo monitor; }
+proto_add_dynamic_defaults() { :; }
+json_init() { :; }
+json_add_string() { :; }
+json_add_int() { :; }
+json_close_object() { :; }
+json_dump() { echo "{}"; }
+ubus() { echo dynamic; }
+"""
+        self.env = dict(REPLY=json.dumps(dict(result=0,cid=0,ifname='ccmni1',
+                        v4_addr='192.0.2.1', v6_addr='fe80::1')), SUCCESS='77.88.8.8')
+
+    def shell(self, script='proto_telstra_setup wan', ok=True, **opts):
+        p = subprocess.run(['sh','-c',self.setup + script], cwd=self.d, text=True,
+                    env={**os.environ, **self.env, **opts}, capture_output=True, timeout=15)
+        self.assertEqual(p.returncode == 0, ok, p.stderr + p.stdout)
+        return p.stdout.splitlines()
+
+    def test_families(self):
+        for family in ['ipv4', 'ipv6', 'ipv4v6']:
+            lines = self.shell(pdptype=family)
+            self.assertEqual('v4' in lines, family != 'ipv6')
+            self.assertEqual('v6' in lines, family != 'ipv4')
+            self.assertEqual('dynamic' in lines, family != 'ipv4')
+            self.assertIn('monitor',lines)
+        self.shell(pdptype='other',ok=False)
+        self.shell(auth='pap',ok=False)
+        self.shell(auth='chap',username='example',password='fixture')
+        self.shell(auth='none',username='ignored',password='ignored')
+        self.shell(auth='chap',username='example',password='x'*64,ok=False)
+
+    def test_missing_v4(self):
+        v6 = json.dumps(dict(result=0,ifname='ccmni1',cid=0,v6_addr='fe80::1'))
+        self.assertNotIn('v4',self.shell(REPLY=v6))
+        self.shell(pdptype='ipv4', REPLY=v6, ok=False)
+        self.shell(REPLY='{"result":1}', ok=False)
+
+    def test_reuse(self):
+        self.shell()
+        call = dict(CID=0,APN='internet',PDP_TYPE=3,iface='ccmni1',v4_addr='192.0.2.1',v6_count=1)
+        self.assertIn('reusing active call on ccmni1',self.shell(ACTIVE=json.dumps(
+            {**call,'APN':'INTERNET.mnc000.mcc000.gprs'})))
+        for change in [{},{'APN':'internet.example'},{'APN':'internet.mncAAA.mcc000.gprs'},{'CID':1},{'APN':'ims'},{'PDP_TYPE':1},{'iface':'foo'},{'v4_addr':'192.0.2.3'}]:
+            (self.d/'calls').write_text('')
+            out = self.shell(ACTIVE=json.dumps({**call,**change}))
+            self.assertEqual('--data_call_deact_apn' in (self.d/'calls').read_text(),bool(change))
+            self.assertIn('monitor',out)
+        self.assertNotIn('reusing active call on ccmni1',self.shell(ACTIVE=json.dumps(call),SUCCESS=''))
+
+    def test_watchdog(self):
+        self.shell("""set -e
+. ./health.sh
+lost=2; telstra_registration ''; test "$lost" = 0
+telstra_registration MIPC_NW_REGISTER_STATE_SEARCHING; test "$lost" = 1
+telstra_registration MIPC_NW_REGISTER_STATE_HOME; test "$lost" = 0
+rx0=20; dead=1; telstra_data_check ccmni1 ipv4v6; test "$dead" = 0
+SUCCESS=2a02:6b8::feed:0ff; telstra_data_check ccmni1 ipv6; test "$dead" = 0
+SUCCESS=; telstra_data_check ccmni1 ipv4; test "$dead" = 1
+if telstra_data_check ccmni1 ipv4; then exit 1; fi
+echo 21 > ccmni1/statistics/rx_packets
+telstra_data_check ccmni1 ipv4; test "$dead" = 0
+""")
+
+
+
+    def test_bandsteer(self):
+        src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
+        body = src[src.index("badpct()"):src.index("# the connection is in use")]
+        self.shell(body + """
+. ./health.sh
+wanif() { echo ccmni1; }
+get() { echo ipv4; }
+fping() {
+    [ "$1" = -I ] && [ "$2" = ccmni1 ] || return 1
+    awk -v t="$ms" 'BEGIN { printf "target :"; for (i=0;i<40;i++) printf " %s", t; print "" }'
+}
+set -e
+ms=110; test "$(badpct)" = 100
+ms=10; test "$(badpct)" = 0
+if badpct 1.1.1.1; then exit 1; fi
+ms=-; if badpct; then exit 1; fi
+""")
+
+    def test_luci_profile(self):
+        subprocess.run(['node', '-e', r'''
+const assert = require('assert');
+const code = require('fs').readFileSync(process.argv[1], 'utf8');
+const fields = {};
+const proto = new Function('network','form','_', code)(
+  { registerProtocol: (_, p) => p, registerErrorCode() {} }, {}, x => x);
+proto.renderFormOptions({taboption: (tab, type, key) => fields[key] = {
+  options: [], conditions: [],
+  value(v) { this.options.push(v); },
+  depends(k, v) { this.conditions.push([k,v]); }
+}});
+assert.strictEqual(fields.pdptype.default, 'ipv4v6');
+assert.strictEqual(fields.auth.default, 'none');
+assert.deepStrictEqual(fields.pdptype.options.sort(), ['ipv4','ipv4v6','ipv6']);
+assert.deepStrictEqual(fields.auth.options.sort(), ['chap','none','pap']);
+assert.strictEqual(fields.password.password, true);
+for (const field of [fields.username, fields.password]) {
+  assert.deepStrictEqual(field.conditions, [['auth','pap'],['auth','chap']]);
+  assert.strictEqual(field.validate('', 'a'.repeat(63)), true);
+  assert.notStrictEqual(field.validate('', 'a'.repeat(64)), true);
+}
+''', FILES/'www/luci-static/resources/protocol/telstra.js'], check=True)
+
+    def test_at_transport(self):
+        src = FILES.parents[1]/'full/at'
+        (self.d/'mock.c').write_text(r'''
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+int mipc_init(const char *n) { return strcmp(n, "mipc_wan_cli"); }
+void mipc_deinit(void) {}
+void *mipc_msg_init(uint16_t t, uint8_t c) { return t==3 && c==16 ? (void*)"req" : NULL; }
+int mipc_msg_add_tlv(void *r, uint16_t t, uint16_t n, const char *s) {
+    if (!r || t!=0x8100 || n!=strlen(s)) abort();
+    return 0;
+}
+void mipc_msg_set_timeout_once(uint32_t t) { if (t!=5000) abort(); }
+void *mipc_msg_sync_timeout(void *r) { return getenv("TIMEOUT") ? NULL : r; }
+void mipc_msg_deinit(void *r) { (void)r; }
+void *mipc_msg_get_val_ptr(void *r, uint16_t t, uint16_t *n) {
+    if (!r) abort();
+    if (t==0) { *n=1; return getenv("REJECT") ? "X" : ""; }
+    if (t!=0x8100) abort();
+    *n=3;
+    return getenv("EMPTY") ? NULL : "OK";
+}
+''')
+        subprocess.run(['cc','-shared','-fPIC','mock.c','-o','libmipc_msg.so'],cwd=self.d,check=True)
+        (self.d/'mipc.h').write_text((src/'mipc.h').read_text().replace('/opt/telstra/lib/', './'))
+        (self.d/'at.c').write_text((src/'telstra-at.c').read_text())
+        subprocess.run(['cc','-Wall','-Werror','at.c','-ldl','-o','at'],cwd=self.d,check=True)
+        for flag, code in [('',0),('TIMEOUT',7),('REJECT',8),('EMPTY',9)]:
+            proc = subprocess.run(['./at','AT+EMMCHLCK?','AT+EPBSEH=?'],cwd=self.d,
+                env={flag:'1'} if flag else {},capture_output=True)
+            self.assertEqual(proc.returncode,code,proc.stderr)
+            if not code:
+                self.assertEqual(proc.stdout.count(b'OK'),2)
+        proc = subprocess.run(['./at','AT+ERAT?','AT+CFUN=0'],cwd=self.d,capture_output=True)
+        self.assertEqual(proc.returncode,3)
+        self.assertFalse(proc.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()
+

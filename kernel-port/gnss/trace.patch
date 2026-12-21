@@ -1,0 +1,53 @@
+--- a/gps/data_link/hw/gps_dl_hw_power_ctrl.c
++++ b/gps/data_link/hw/gps_dl_hw_power_ctrl.c
+@@ -175,12 +175,28 @@
+ 		gps_dl_set_show_reg_rw_log(show_log);
+ }
+ 
++/* Read only the CONN registers used by the power-on sequence.
++ * Never touch the GPS bus before its power acknowledgement. */
++static void meteor2_gnss_trace(const char *stage)
++{
++#define READ_CONN(offset) GDL_HW_RD_CONN_INFRA_REG(0x18000000U + (offset))
++	unsigned int top = READ_CONN(0x20);
++	unsigned int ack = READ_CONN(0x414);
++	unsigned int gps = READ_CONN(0x120c);
++
++	pr_info("meteor2-gnss: %s top=%08x ack=%08x gps=%08x slp=%08x osc=%08x rc=%08x wait=%08x pwr=%08x\n",
++		stage, top, ack, gps, READ_CONN(0x1200), READ_CONN(0x1380),
++		READ_CONN(0x1394), READ_CONN(0x1300), READ_CONN(0x1400));
++#undef READ_CONN
++}
++
+ int gps_dl_hw_gps_common_on(void)
+ {
+ 	bool poll_okay;
+ 	unsigned int poll_ver;
+ 	int i;
+ 
++	meteor2_gnss_trace("initial");
+ 	/* Poll conninfra hw version */
+ 	GDL_HW_CHECK_CONN_INFRA_VER(&poll_okay, &poll_ver);
+ 	if (!poll_okay) {
+@@ -200,6 +216,7 @@
+ 	 * Keep both hardware power acknowledgements mandatory.
+ 	 */
+ 	GDL_HW_SET_CONN_INFRA_BGF_EN(1);
++	meteor2_gnss_trace("bgf");
+ 
+ 	/* GPS SW EMI request
+ 	 * gps_dl_hw_gps_sw_request_emi_usage(true);
+@@ -208,11 +225,13 @@
+ 
+ 	/* Enable GPS function */
+ 	GDL_HW_SET_GPS_FUNC_EN(1);
++	meteor2_gnss_trace("gps");
+ 
+ 	/* bit24: BGFSYS_ON_TOP primary power ack */
+ 	GDL_HW_POLL_CONN_INFRA_ENTRY(CONN_INFRA_RGU_BGFSYS_ON_TOP_PWR_ACK_ST_BGFSYS_ON_TOP_PWR_ACK, 1,
+ 		POLL_DEFAULT, &poll_okay);
+ 	if (!poll_okay) {
++		meteor2_gnss_trace("timeout");
+ 		GDL_LOGE("_fail_bgf_top_1st_pwr_ack_not_okay");
+ 		goto _fail_bgf_top_1st_pwr_ack_not_okay;
+ 	}

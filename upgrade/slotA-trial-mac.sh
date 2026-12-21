@@ -152,7 +152,7 @@ live)
 	# counted try of slot A, so a kernel that fails falls back to slot B by itself. The 6.12 test system has every block
 	# device read-only (/modem.sh): the whole disk is made writable only for these two writes and locked again.
 	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
-	[ "$(S 'uname -r' </dev/null)" = 6.12.118 ] || stop "the router is not running the 6.12 test system"
+	[ "$(S 'uname -r' </dev/null)" = 6.12.122 ] || stop "the router is not running the 6.12 test system"
 	echo "$st" | grep -q "bootslot=a" || stop "not running from slot A"
 	MISC_INTRIAL=00414230000000000f0000000e020101
 	# a slot-A trial record with 0-3 tries left (LK counts a try down at each start), slot B unchanged as the fallback
@@ -175,7 +175,7 @@ live)
 	# the test system restarts on /tmp/restart; the OpenWrt system (kernel update of the permanent system) has no such
 	# watcher, so it is restarted with reboot
 	S 'touch /tmp/restart; [ -f /etc/openwrt_release ] && { sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null & }; true' </dev/null; waitdown || say "NOTE: router never went down"
-	for i in $(seq 1 120); do [ "$(S 'uname -r' </dev/null)" = 6.12.118 ] && break; sleep 5; done
+	for i in $(seq 1 120); do [ "$(S 'uname -r' </dev/null)" = 6.12.122 ] && break; sleep 5; done
 	st=$(state); say "router answers: $st ($(S 'uname -r' </dev/null))";;
 commit)
 	# The user's request (2026-12-04): make the OpenWrt system in slot A permanent; image 8 stays in slot B as a valid,
@@ -198,8 +198,8 @@ owrt)
 	# not come up, its start guard restarts it (at most 10 min) and the preloader then falls back to slot B by itself.
 	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
 	F=${ROOTFS:-}; FH=$(cat "$F.sha256" 2>/dev/null); [ ${#FH} = 64 ] && [ "$(shasum -a 256 "$F" | cut -d' ' -f1)" = "$FH" ] || stop "ROOTFS image or its .sha256 missing or wrong"
-	[ "$(stat -f %z "$F")" = 268435456 ] || stop "ROOTFS image is not 256 MiB"
-	[ "$(S 'uname -r' </dev/null)" = 6.12.118 ] || stop "the router is not running the 6.12 test system"
+	[ "$(wc -c < "$F" | tr -d '[:space:]')" = 268435456 ] || stop "ROOTFS image is not 256 MiB"
+	[ "$(S 'uname -r' </dev/null)" = 6.12.122 ] || stop "the router is not running the 6.12 test system"
 	echo "$st" | grep -q "bootslot=a" || stop "not running from slot A"
 	grep -q ' / ' <<< "$(S 'grep " / " /proc/mounts' </dev/null)" && [ -z "$(S 'grep -E "mmcblk0p28|loop" /proc/mounts' </dev/null)" ] || stop "rootfs_a is in use"
 	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101|$MISC_TRY|$MISC_FALLBACK) ;; *) stop "misc is not a trial record: $m";; esac

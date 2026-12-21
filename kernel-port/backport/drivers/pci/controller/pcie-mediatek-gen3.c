@@ -222,9 +222,6 @@ struct mtk_pcie_port {
 	DECLARE_BITMAP(msi_irq_in_use, PCIE_MSI_IRQS_NUM);
 };
 
-/*begin: modify pcie_loopback_test,by laizhenhao,2021.06.25*/
-static struct mtk_pcie_port port_tmp[4];
-/*end: modify pcie_loopback_test,by laizhenhao,2021.06.25*/
 
 static int mtk_pcie_config_read(struct pci_bus *bus, unsigned int devfn,
 				    int where, int size, u32 *val)
@@ -1020,25 +1017,6 @@ static void mtk_pcie_power_down(struct mtk_pcie_port *port)
 	pm_runtime_disable(port->dev);
 }
 
-/*begin: modify pcie_loopback_test,by laizhenhao,2021.06.25*/
-void power_on_pcie(int slot)
-{
-  if(NULL != &port_tmp[slot]){
-      pr_err("pci_host_num=%d,port=%p\n",slot,&port_tmp[slot]);
-      mtk_pcie_power_up(&port_tmp[slot]);
-  }
-}
-void power_off_pcie(int slot)
-{
-  if(NULL != &port_tmp[slot]){
-      pr_err("pci_host_num=%d,port=%p\n",slot,&port_tmp[slot]);
-      mtk_pcie_power_down(&port_tmp[slot]);
-  }
-}
-
-EXPORT_SYMBOL(power_on_pcie);
-EXPORT_SYMBOL(power_off_pcie);
-/*end: modify pcie_loopback_test,by laizhenhao,2021.06.25*/
 
 
 static int mtk_pcie_setup(struct mtk_pcie_port *port)
@@ -1072,9 +1050,6 @@ static int mtk_pcie_setup(struct mtk_pcie_port *port)
 	port->port_num = of_get_pci_domain_nr(dev->of_node);
 	if (port->port_num >= 0)
 		dev_info(dev, "host bridge domain number %d\n", port->port_num);
-/*begin: modify pcie_loopback_test,by laizhenhao,2021.06.25*/
-    memcpy(&port_tmp[port->port_num],port,sizeof(port));
-/*end: modify pcie_loopback_test,by laizhenhao,2021.06.25*/
 
 	err = mtk_pcie_get_chipid(port);
 	if (err) {

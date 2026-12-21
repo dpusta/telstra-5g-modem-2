@@ -68,13 +68,25 @@ valid "$ALL" && valid "$PREF" && [ "$PREF" != "$ALL" ] || { log "no usable band 
 
 cur() { [ "$(get band_mask)" = "$PREF" ] && echo pref || echo all; }
 wanif() { ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.l3_device 2>/dev/null; }
-up() { fping -a -r 1 -t 1500 1.1.1.1 8.8.8.8 2>/dev/null | grep -q .; }
+. /usr/libexec/telstra/health.sh
+up() {
+	local dev
+	dev=$(wanif)
+	[ -n "$dev" ] && telstra_reachable "$dev" "$(get pdptype)"
+}
 
-# percentage of pings that were lost or slower than 100 ms (40 pings each to two hosts, 10 s)
+# Measure only a responding destination on this uplink. Blocked ICMP
+# targets are not evidence of congestion. Skip an inconclusive trial.
 badpct() {
-	fping -C 40 -p 250 -t 1000 -q 1.1.1.1 8.8.8.8 2>&1 | awk -F: '
-		{ n = split($2, a, " "); for (i = 1; i <= n; i++) { t++; if (a[i] == "-" || a[i] + 0 > 100) b++ } }
-		END { print (t ? int(b * 100 / t) : 100) }'
+	local dev family target
+	dev=$(wanif)
+	family=$(get pdptype)
+	[ -n "$dev" ] && telstra_reachable "$dev" "$family" || return 1
+	target=${1:-$telstra_probe}
+	[ "$target" = "$telstra_probe" ] || return 1
+	fping -I "$dev" -C 40 -p 250 -t 1000 -q "$target" 2>&1 | awk '
+		$2 == ":" { for (i=3; i<=NF; i++) { t++; if ($i=="-") missing++; if ($i=="-" || $i+0>100) b++ } }
+		END { if (t!=40 || missing==40) exit 1; print int(b*100/t) }'
 }
 
 # the connection is in use (a game, a call, a video, a download): 50 packets/s or more over 5 s.
@@ -109,16 +121,18 @@ while sleep 25; do
 
 	if [ "$(cur)" = pref ]; then
 		[ $((now - last_check)) -ge 300 ] || continue; last_check=$now
-		b=$(badpct)
+		b=$(badpct) || { badrun=0; continue; }
 		if [ "$b" -gt 10 ]; then badrun=$((badrun + 1)); log "preferred bands laggy: ${b}% of pings lost or over 100 ms ($badrun/3)"; else badrun=0; fi
 		# never cut the connection for lag alone while it is in use
 		[ $badrun -ge 3 ] && ! in_use && { switch all "laggy (${b}%)"; badrun=0; last_try=$(date +%s); }
 	else
 		[ $((now - last_try)) -ge 1800 ] || continue
 		in_use && continue
-		last_try=$now; before=$(badpct)
+		last_try=$now; up || continue
+		probe=$telstra_probe
+		before=$(badpct "$probe") || continue
 		switch pref "trying them (all bands: ${before}% of pings lost or over 100 ms)"
-		sleep 20; after=$(badpct)
+		sleep 20; after=$(badpct "$probe") || { switch all "measurement unavailable"; continue; }
 		if up && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"
 		else switch all "preferred bands were not better (${after}% vs ${before}%)"; fi
 		last_check=$(date +%s)

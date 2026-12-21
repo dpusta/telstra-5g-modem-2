@@ -1,5 +1,5 @@
 #!/bin/bash
-# Common first step of every build: pristine 6.12.118 -> /k/linux, the backport/ overlay, apply.py, then the config.
+# Common first step of every build: pristine 6.12.122 -> /k/linux, the backport/ overlay, apply.py, then the config.
 # usage (inside the build container): prepare.sh [initramfs list file]
 set -euo pipefail
 P=$(bash /p/scripts/pristine.sh)
@@ -10,5 +10,8 @@ mkdir -p /k/linux
 rsync -rlD --checksum "$P"/ /k/linux/
 cp -r /p/backport/. /k/linux/
 python3 /p/scripts/apply.py
+if [ "${PROFILE:-}" = openwrt ]; then
+    echo '#include "mt6890-meteor2-usb.dtsi"' >> /k/linux/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
+fi
 cd /k/linux
 bash /p/scripts/config.sh "${1:-}"

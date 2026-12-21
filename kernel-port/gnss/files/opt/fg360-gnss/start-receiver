@@ -1,0 +1,8 @@
+#!/bin/sh
+for n in 1 2 3 4 5 6 7 8 9 10; do
+    if grep -q '@mnldinf_basic' /proc/net/unix; then
+        exec /opt/fg360-gnss/receiver --serve /var/run/fg360-gnss/nmea
+    fi
+    sleep 1
+done
+exit 1

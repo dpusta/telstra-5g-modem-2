@@ -1,5 +1,5 @@
 #!/bin/bash
-# Full build of the 6.12 kernel for the Telstra 5G Modem 2 (MT6890): pristine 6.12.118 + backport/ overlay + apply.py,
+# Full build of the 6.12 kernel for the Telstra 5G Modem 2 (MT6890): pristine 6.12.122 + backport/ overlay + apply.py,
 # config from config/meteor2.config, the bring-up initramfs (initramfs/init + Debian's static busybox) built in.
 # Run inside the build container (mounts: /k = volume kport, /p = this folder). Outputs: out/Image, out/mt6890-meteor2.dtb,
 # out/SHA256SUMS, out/config. PROFILE=netboot builds the first-boot test kernel (config/netboot.config: no modem stack,
@@ -81,6 +81,10 @@ if case "${PROFILE:-}" in openwrt*) true;; *) false;; esac; then
   # which runs preinit with PREINIT set, and then the guard steps aside (no counter, no health deadline): owrt1 hung.
   fdtput -t s "$O"/mt6890-meteor2.dtb /chosen bootargs "console=ttyS0,921600n1 loglevel=5 root=/dev/mmcblk0p28 rootfstype=squashfs rootwait ro init=/etc/preinit panic=10 ramoops.ftrace_size=4096 ramoops.record_size=4096 clk_ignore_unused pd_ignore_unused log_buf_len=1M"
   echo "bootargs: $(fdtget "$O"/mt6890-meteor2.dtb /chosen bootargs)"
+# The module ABI alone cannot identify built-in USB or PPP drivers.
+objcopy=$(command -v aarch64-linux-gnu-objcopy || command -v objcopy)
+"$objcopy" -j .notes -O binary vmlinux "$O/kernel.notes"
+test -s "$O/kernel.notes"
   rm -rf "$O"/modules; mkdir -p "$O"/modules; cp /k/modstage/*.ko "$O"/modules/ 2>/dev/null || true
   echo "modules for /lib/modules/$(make -s kernelrelease): $(ls "$O"/modules | tr '\n' ' ')"
 fi

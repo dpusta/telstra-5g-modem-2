@@ -58,7 +58,7 @@ boot(){ qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a55 -smp 4 -
  -device i6300esb -action watchdog=reset -netdev user,id=n0,restrict=on,net=192.168.1.0/24,host=192.168.1.2,dns=192.168.1.3,dhcpstart=192.168.1.100,hostfwd=tcp:127.0.0.1:2501-192.168.1.1:22 -device virtio-net-pci,netdev=n0 \
  -netdev user,id=n1,restrict=on,net=192.168.1.0/24,host=192.168.1.4,dns=192.168.1.5,dhcpstart=192.168.1.120 -device virtio-net-pci,netdev=n1 >> m.log 2>&1 </dev/null & Q=$!; }
 off(){ kill -9 $Q 2>/dev/null; wait $Q 2>/dev/null; }
-who(){ [ "$(N 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release')" = 25.12.6 ] && { echo new; return; }; [ "$(X 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release')" = 19.07.7 ] && echo old; }
+who(){ [ "$(N 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release')" = 25.12.7 ] && { echo new; return; }; [ "$(X 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release')" = 19.07.7 ] && echo old; }
 waitfor(){ for i in $(seq 1 ${2:-40}); do w=$(who); [ "$w" = "$1" ] && return 0; sleep 2; done; return 1; }
 anysys(){ w=""; for i in $(seq 1 45); do w=$(who); [ -n "$w" ] && break; sleep 2; done; echo "$w"; }
 last(){ tac m.log | sed '/Booting Linux on physical/q' | tac; }   # the log of the newest start only
