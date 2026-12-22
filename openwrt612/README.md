@@ -138,12 +138,13 @@ what the bootloader should try next.
 
 ## Boot messages with the stock LK loader
 
-* `KASLR disabled due to lack of seed` means that the kernel did not
-  randomize its base on this boot. The OpenWrt profile enables
-  `CONFIG_RANDOMIZE_BASE`, but the tested LK firmware supplies no usable
-  `/chosen/kaslr-seed` and the CPU lacks RNDR. The hardware RNG driver
-  and OpenWrt's saved seed run too late for this step. Never put a
-  constant seed in the DTB.
+* Check `dmesg | grep KASLR` for `KASLR enabled`. The OpenWrt profile
+  keeps the standard arm64 seed sources and honors `nokaslr`. On Meteor2,
+  if neither the loader nor the CPU supplies a seed, the kernel calls the
+  same secure firmware RNG as the MediaTek driver during early boot.
+  It discards the first sample and rejects errors and repeated values.
+  If this fails, Linux reports `KASLR disabled due to lack of seed`.
+  OpenWrt's saved seed is loaded too late for this step.
 * `Kernel image misaligned at boot` is a separate arm64 warning.
   LK places the image at `0x40080000`, 512 KiB past a 2 MiB boundary.
   The relocatable kernel boots at this offset. The stock header override

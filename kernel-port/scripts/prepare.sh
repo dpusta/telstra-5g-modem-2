@@ -11,6 +11,7 @@ rsync -rlD --checksum "$P"/ /k/linux/
 cp -r /p/backport/. /k/linux/
 python3 /p/scripts/apply.py
 if [ "${PROFILE:-}" = openwrt ]; then
+    python3 /p/scripts/meteor2_kaslr.py
     echo '#include "mt6890-meteor2-usb.dtsi"' >> /k/linux/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
 fi
 cd /k/linux
