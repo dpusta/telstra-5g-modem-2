@@ -6,6 +6,7 @@ proto_telstra_init_config() {
 	available=1
 	proto_config_add_string apn
 	proto_config_add_string pdptype
+	proto_config_add_string probe_target
 	proto_config_add_string auth
 	proto_config_add_string username
 	proto_config_add_string password
@@ -23,13 +24,14 @@ tfail() { # interface, code, [block]
 tprotected() { /usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs; }
 proto_telstra_setup() {
 	local interface="$1" apn roaming band_mask rat_mode t s r ifn a mtu d
-	local pdptype iptype auth authid username password cid profile payload P6
+	local probe_target probe_seen=0 pdptype iptype auth authid username password cid profile payload P6
 	. /usr/libexec/telstra/health.sh
 	. /usr/libexec/telstra/session.sh
-	json_get_vars apn pdptype auth username password roaming band_mask rat_mode $PROTO_DEFAULT_OPTIONS
+	json_get_vars apn probe_target pdptype auth username password roaming band_mask rat_mode $PROTO_DEFAULT_OPTIONS
 	apn=${apn:-internet}
 	pdptype=${pdptype:-ipv4v6}
 	auth=${auth:-none}
+	telstra_numeric "$probe_target" || probe_target=
 	telstra_options || { tfail "$interface" BAD_PROFILE block; return 1; }
 	rat_mode=${rat_mode:-21}
 	echo "$apn" | grep -qE '^[A-Za-z0-9._-]{1,63}$' || { tfail "$interface" BAD_APN block; return 1; }
@@ -80,6 +82,7 @@ proto_telstra_setup() {
 	j() { printf '%s\n' "$r" | jsonfilter -e "@.$1" 2>/dev/null; }
 	profile="$apn:$iptype:$rat_mode:$authid:$band_mask"
 	if telstra_reuse; then
+		probe_seen=1
 		echo "reusing active call on $ifn"
 	else
 		payload=$(telstra_payload) && [ -n "$payload" ] || { tfail "$interface" BAD_PROFILE block; return 1; }
@@ -136,7 +139,7 @@ proto_telstra_setup() {
 		json_close_object
 		ubus call network add_dynamic "$(json_dump)"
 	fi
-	proto_run_command "$interface" /usr/sbin/telstra-monitor "$ifn" "$pdptype"
+	proto_run_command "$interface" /usr/sbin/telstra-monitor "$ifn" "$pdptype" "$probe_seen" "$probe_target"
 }
 proto_telstra_teardown() {
 	local interface="$1" c

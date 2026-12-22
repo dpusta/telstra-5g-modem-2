@@ -27,6 +27,9 @@ return network.registerProtocol('telstra', {
 		o.value('ipv4', _('IPv4 only'));
 		o.value('ipv6', _('IPv6 only'));
 		o.default = 'ipv4v6';
+		o = s.taboption('general', form.Value, 'probe_target', _('Additional mobile probe IP'),
+			_('Optional IPv4 or IPv6 address to ping on the mobile link if the standard probes fail.'));
+		o.datatype = 'ipaddr("nomask")';
 		o = s.taboption('general', form.ListValue, 'auth', _('Authentication'));
 		o.value('none', _('None'));
 		o.value('pap', 'PAP');

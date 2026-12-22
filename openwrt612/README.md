@@ -65,6 +65,7 @@ continue to work. The Telstra protocol accepts the following UCI options.
 
 | Option | Default | Values |
 | --- | --- | --- |
+| probe_target | empty | Optional numeric IPv4 or IPv6 address, checked only on the cellular interface after standard targets fail. Invalid or incompatible targets are ignored. |
 | pdptype | ipv4v6 | ipv4, ipv6, ipv4v6 |
 | auth | none | none, pap, chap |
 | username, password | empty | Both required for PAP and CHAP, 1–63 printable ASCII characters each |
@@ -76,15 +77,18 @@ starts, so only root can see them in process listings. Keep backups private. IPv
 Check DNS separately on multi-WAN systems where another upstream may filter AAAA.
 
 A repeated setup can reuse an unauthenticated call when the saved profile,
-context, device and assigned addresses match and the carrier is not down.
-Explicit disconnects still end the call. The monitor checks incoming packets
-and numeric destinations on the mobile device. Two consecutive silent checks
-trigger recovery only with carrier loss or no usable address in the selected
-families. Either family suffices for dual stack. Filtered ICMP alone cannot
-trigger recovery outside a band trial. A trial requires a successful probe
-before switching and falls back to all bands if the new connection fails
-the reachability or performance check. A silent upstream outage with a valid
-local link may therefore require manual reconnection. Three explicit
+context, device and assigned addresses match and a mobile probe succeeds.
+Explicit disconnects still end the call. Before the first successful probe
+of a session, two silent checks trigger recovery only with carrier loss or
+no usable address. Either family suffices for dual stack. Once a probe
+succeeds, two idle checks with no replies trigger recovery even if the local
+link stays up. Filtering that starts mid-session can cause one reconnect.
+Choose an additional reachable IP in LuCI to avoid this on restricted networks.
+
+Automatic band selection tracks successful probes separately and starts
+over after each band switch. Six missed checks after success on preferred
+bands restore all bands. An inconclusive preferred-band trial still rolls
+back immediately. Three explicit
 registration failures trigger recovery independently.
 A busy MIPC channel does not count as lost registration.
 
