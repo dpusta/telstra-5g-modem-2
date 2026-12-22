@@ -14,7 +14,37 @@ F=/tmp/telstra-fw; mkdir -p $F/mediatek
 cp /mnt/vendor/nvcfg/e2p-5g $F/mediatek/meteor2-eeprom-0000.bin && cp /mnt/vendor/nvcfg/e2p-2g $F/mediatek/meteor2-eeprom-0001.bin || { log "Wi-Fi not started: calibration not copied"; exit 0; }
 printf %s $F > /sys/module/firmware_class/parameters/path
 K=/lib/modules/$(uname -r)
-for m in mt76 mt76-connac-lib mt7915e; do grep -q "^$(echo $m | tr - _) " /proc/modules || insmod "$K/$m.ko" || log "$m not loaded"; done
+wed=0
+rx=0
+if [ -f /etc/telstra-wed-rx-once ] && rm /etc/telstra-wed-rx-once; then
+	sync
+	wed=1
+	rx=1
+elif [ -f /etc/telstra-wed-once ] && rm /etc/telstra-wed-once; then
+	sync
+	wed=1
+elif [ "$(uci -q get network.globals.wed)" = 1 ]; then
+	wed=1
+	[ "$(uci -q get network.globals.wed_rx)" != 1 ] || rx=1
+fi
+if [ "$rx" = 1 ]; then
+	# Both WO processors share SRAM. Use only a verified pair.
+	param=/sys/module/mtk_eth/parameters/mt6890_wo
+	if [ -w "$param" ] && (cd /lib/firmware/mediatek && printf '%s\n' \
+		'59af1d1062945e1551bb81dd677c355becf435702e00fbe604b3ae812fa67866  mt6890_wo0.bin' \
+		'ad41e597e1cba44f829b16954c87a2d3c7d9debfbd438b408d9b7f4e54c88a1b  mt6890_wo1.bin' \
+		| sha256sum -c - >/dev/null 2>&1) && echo 1 > "$param"; then
+		log "WED RX requested with verified WO firmware"
+	else
+		log "WED RX unavailable, keeping TX only"
+	fi
+fi
+for m in mt76 mt76-connac-lib mt7915e; do
+	grep -q "^$(echo $m | tr - _) " /proc/modules && continue
+	set --
+	[ "$m" != mt7915e ] || set -- "wed_enable=$wed"
+	insmod "$K/$m.ko" "$@" || log "$m not loaded"
+done
 log "radios: $(ls /sys/class/ieee80211 2>/dev/null | tr '\n' ' ')"
 # first start (or after a factory reset): OpenWrt 25.12 creates both radios ENABLED as an open network "OpenWrt". With
 # no admin password yet, that would open the LAN to anyone nearby: wait for the generated config, switch the radios off
