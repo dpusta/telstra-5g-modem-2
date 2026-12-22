@@ -76,10 +76,14 @@ starts, so only root can see them in process listings. Keep backups private. IPv
 Check DNS separately on multi-WAN systems where another upstream may filter AAAA.
 
 A repeated setup can reuse an unauthenticated call when the saved profile,
-context, device, addresses and live connectivity match. Explicit disconnects
-still end the call. The monitor checks incoming packets and numeric destinations
-on the mobile device. Two consecutive idle checks with no response trigger
-recovery. Three explicit registration failures trigger recovery independently.
+context, device and assigned addresses match and the carrier is not down.
+Explicit disconnects still end the call. The monitor checks incoming packets
+and numeric destinations on the mobile device. Two consecutive silent checks
+trigger recovery only with carrier loss or no usable address in the selected
+families. Either family suffices for dual stack. Filtered ICMP alone cannot
+trigger recovery or a band fallback. A silent upstream outage with a valid
+local link may therefore require manual reconnection. Three explicit
+registration failures trigger recovery independently.
 A busy MIPC channel does not count as lost registration.
 
 Run the offline tests with Python 3, a POSIX shell, a C compiler and Node.js.

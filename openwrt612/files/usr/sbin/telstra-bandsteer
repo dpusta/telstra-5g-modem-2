@@ -5,9 +5,9 @@
 # prefers the other bands and falls back to all bands when they don't work:
 #   pref = network.wan.band_mask_pref, or the bands in "all" without the low ones
 #   all  = network.wan.band_mask_all, or what the modem had when band selection was switched on
-# On pref: back to all after 3 minutes without internet, or after 3 laggy checks in a row (5 minutes apart; never for
+# On pref: back to all after 3 minutes without a mobile link, or after 3 laggy checks in a row (5 minutes apart; never for
 # lag alone while the connection is in use). On all: every 30 minutes, when the connection has been quiet for 10
-# minutes, try pref and keep it only if it measures better. A switch restarts the mobile connection (about 30 s).
+# minutes, try pref and compare if measurements remain available. A switch restarts the mobile connection (about 30 s).
 #   telstra-bandsteer            run (the service)
 #   telstra-bandsteer --status   JSON for the Cellular page
 #   telstra-bandsteer --enable / --disable
@@ -75,6 +75,12 @@ up() {
 	[ -n "$dev" ] && telstra_reachable "$dev" "$(get pdptype)"
 }
 
+link_lost() {
+	local dev
+	dev=$(wanif)
+	[ -z "$dev" ] || telstra_link_lost "$dev" "$(get pdptype)"
+}
+
 # Measure only a responding destination on this uplink. Blocked ICMP
 # targets are not evidence of congestion. Skip an inconclusive trial.
 badpct() {
@@ -113,8 +119,11 @@ log "running (prefers: $(lte_bands "$PREF"); now on $(cur) bands)"
 down=0; badrun=0; last_try=$(( $(date +%s) - 1680 )); last_check=0
 while sleep 25; do
 	sample
-	if ! up; then down=$((down + 1))
-		if [ $down -ge 6 ] && [ "$(cur)" = pref ]; then switch all "no internet for 3 minutes"; down=0; badrun=0; last_try=$(date +%s); fi
+	if ! up; then
+		badrun=0
+		link_lost || { down=0; continue; }
+		down=$((down + 1))
+		if [ $down -ge 6 ] && [ "$(cur)" = pref ]; then switch all "no mobile link for 3 minutes"; down=0; badrun=0; last_try=$(date +%s); fi
 		continue
 	fi
 	down=0; now=$(date +%s)
@@ -132,8 +141,12 @@ while sleep 25; do
 		probe=$telstra_probe
 		before=$(badpct "$probe") || continue
 		switch pref "trying them (all bands: ${before}% of pings lost or over 100 ms)"
-		sleep 20; after=$(badpct "$probe") || { switch all "measurement unavailable"; continue; }
-		if up && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"
+		sleep 20
+		after=$(badpct "$probe") || {
+			if link_lost; then switch all "mobile link lost"; else log "measurement unavailable; keeping current bands"; fi
+			continue
+		}
+		if ! link_lost && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"
 		else switch all "preferred bands were not better (${after}% vs ${before}%)"; fi
 		last_check=$(date +%s)
 	fi

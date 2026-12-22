@@ -104,7 +104,11 @@ ubus() { echo dynamic; }
             out = self.shell(ACTIVE=json.dumps({**call,**change}))
             self.assertEqual('--data_call_deact_apn' in (self.d/'calls').read_text(),bool(change))
             self.assertIn('monitor',out)
-        self.assertNotIn('reusing active call on ccmni1',self.shell(ACTIVE=json.dumps(call),SUCCESS=''))
+        (self.d/'calls').write_text('')
+        self.assertIn('reusing active call on ccmni1',self.shell(ACTIVE=json.dumps(call),SUCCESS=''))
+        self.assertNotIn('--data_call_deact_apn', (self.d/'calls').read_text())
+        (self.d/'ccmni1/carrier').write_text('0')
+        self.assertNotIn('reusing active call on ccmni1', self.shell(ACTIVE=json.dumps(call)))
 
     def test_credentials_need_hidden_arguments(self):
         login = dict(auth='chap', username='example', password='fixture')
@@ -140,6 +144,7 @@ telstra_registration MIPC_NW_REGISTER_STATE_SEARCHING; test "$lost" = 1
 telstra_registration MIPC_NW_REGISTER_STATE_HOME; test "$lost" = 0
 rx0=20; dead=1; telstra_data_check ccmni1 ipv4v6; test "$dead" = 0
 SUCCESS=2001:4860:4860::8888; telstra_data_check ccmni1 ipv6; test "$dead" = 0
+ip() { :; }
 SUCCESS=; telstra_data_check ccmni1 ipv4; test "$dead" = 1
 if telstra_data_check ccmni1 ipv4; then exit 1; fi
 echo 21 > ccmni1/statistics/rx_packets
@@ -147,6 +152,63 @@ telstra_data_check ccmni1 ipv4; test "$dead" = 0
 """)
 
 
+
+    def test_filtered_network(self):
+        self.shell("""set -e
+. ./health.sh
+rx0=20; dead=1; SUCCESS=
+ip() {
+    [ "$*" = "-o addr show dev ccmni1 scope global" ] || return 1
+    echo "$addresses"
+}
+for addresses in '3: ccmni1 inet 192.0.2.1/32' '3: ccmni1 inet6 2001:db8::1/64'; do
+    case "$addresses" in *inet6*) family=ipv6; wrong=ipv4;; *) family=ipv4; wrong=ipv6;; esac
+    for target in "$family" ipv4v6; do
+        for n in 1 2 3 4; do telstra_data_check ccmni1 "$target"; test "$dead" = 0; done
+    done
+    telstra_link_lost ccmni1 "$wrong"
+done
+addresses="3: ccmni1 inet6 2001:db8::1/64 scope global tentative "
+telstra_link_lost ccmni1 ipv6
+addresses="3: ccmni1 inet 192.0.2.1/32"
+echo 0 >ccmni1/carrier
+telstra_data_check ccmni1 ipv4
+if telstra_data_check ccmni1 ipv4; then exit 1; fi
+echo 1 >ccmni1/carrier
+ip() { return 1; }
+telstra_data_check ccmni1 ipv4; test "$dead" = 0
+telstra_link_lost ccmni2 ipv4
+""")
+
+    def test_bandsteer_filtered(self):
+        src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
+        body = src[src.index("up() {"):src.index("# Measure only")]
+        loop = src[src.index("down=0; badrun=0; last_try="):]
+        setup = """
+. ./health.sh
+wanif() { echo ccmni1; }
+get() { echo ipv4; }
+sample() { :; }
+cur() { echo pref; }
+switch() { echo "$1"; }
+n=0
+sleep() { n=$((n+1)); [ "$n" -le 7 ]; }
+"""
+        self.assertEqual(self.shell(body + setup + loop, SUCCESS=''), [])
+        self.assertEqual(self.shell(body + setup + 'ip() { :; }\n' + loop, SUCCESS=''), ['all'])
+
+        trial = setup + """
+cur() { echo all; }
+sleep() { n=$((n+1)); [ "$n" -le 1 ] || [ "$1" = 20 ]; }
+date() { echo 2000; }
+in_use() { return 1; }
+log() { :; }
+badpct() { [ "$n" = 1 ] && echo 10; }
+switch() { echo "$1"; SUCCESS=; }
+"""
+        trial_loop = loop.replace('1680', '1900')
+        self.assertEqual(self.shell(body + trial + trial_loop), ['pref'])
+        self.assertEqual(self.shell(body + trial + 'ip() { :; }\n' + trial_loop), ['pref', 'all'])
 
     def test_bandsteer(self):
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()

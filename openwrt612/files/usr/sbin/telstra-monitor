@@ -1,6 +1,6 @@
 #!/bin/sh
 # Ends (so that the connection is set up again) if the modem stops, the interface goes away, the network is lost for a
-# while, or nothing comes back through the connection for 2 minutes.
+# while, or the idle link loses its carrier or addressing for two checks.
 # Also turns the modem off if its protected data ever changes.
 . /usr/libexec/telstra/health.sh
 I=$1; family=${2:-ipv4v6}; lost=0; n=0; dead=0; rx0=''
@@ -11,5 +11,5 @@ while sleep 10; do
 	/usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs || { echo "protected data changed: modem turned off"; /etc/init.d/telstra-modem stop; exit 1; }
 	telstra_registration "$(TELSTRA_WAIT=5 telstra-cli --check_nw_status)"
 	[ "$lost" -lt 3 ] || { echo "no network for 3 minutes"; exit 1; }
-	telstra_data_check "$I" "$family" || { echo "no incoming data for 2 minutes"; exit 1; }
+	telstra_data_check "$I" "$family" || { echo "mobile link lost for two checks"; exit 1; }
 done
