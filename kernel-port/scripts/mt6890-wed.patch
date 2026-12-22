@@ -1,0 +1,254 @@
+MT6890 Wi-Fi offload (WED) for mt7915e, wired to Wi-Fi only
+
+Apply after mt6890-ppe.patch. The WED units are the MT7986 generation behind
+an older frame engine, so mainline version 2 code drives them. Off unless
+mt7915e is loaded with wed_enable=1.
+
+--- a/include/linux/soc/mediatek/mtk_wed.h
++++ b/include/linux/soc/mediatek/mtk_wed.h
+@@ -91,6 +91,7 @@
+ 	int wdma_idx;
+ 	int irq;
+ 	u8 version;
++	bool tx_only;	/* no WO firmware: the CPU keeps the receive path */
+ 
+ 	/* used by wlan driver */
+ 	u32 rev_id;
+@@ -252,6 +253,9 @@
+ static inline bool mtk_wed_get_rx_capa(struct mtk_wed_device *dev)
+ {
+ #ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	if (dev->tx_only)
++		return false;
++
+ 	if (dev->version == 3)
+ 		return dev->wlan.hw_rro;
+ 
+--- a/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
+@@ -633,6 +633,20 @@
+ 			reg = <0x00 0x11ee0000 0x00 0x1000>;
+ 		};
+ 
++		/* Wi-Fi offload units, one per PCIe port (stock wed@15010000).
++		 * Idle unless mt7915e is loaded with wed_enable=1. */
++		wed0: wed@15010000 {
++			compatible = "mediatek,mt6890-wed", "syscon";
++			reg = <0x00 0x15010000 0x00 0x1000>;
++			interrupts = <GIC_SPI 406 IRQ_TYPE_LEVEL_HIGH>;
++		};
++
++		wed1: wed@15011000 {
++			compatible = "mediatek,mt6890-wed", "syscon";
++			reg = <0x00 0x15011000 0x00 0x1000>;
++			interrupts = <GIC_SPI 407 IRQ_TYPE_LEVEL_HIGH>;
++		};
++
+ 		eth: ethernet@15100000 {
+ 			compatible = "mediatek,mt6890-eth", "syscon";
+ 			reg = <0x00 0x15100000 0x00 0x20000>;
+@@ -659,6 +673,8 @@
+ 				      "net_2x_sel", "sgmii_sel",
+ 				      "sgmii_sbus_sel";
+ 			mediatek,ethsys = <&ethsys>;
++			mediatek,wed = <&wed0>, <&wed1>;
++			mediatek,wed-infracfg = <&infracfg_ao>;
+ 			mediatek,sgmiisys = <&sgmiisys0 &sgmiisys1>;
+ 			mediatek,sgmiisys_phy = <&sgmiisys_phy0 &sgmiisys_phy1>;
+ 			/* makes the driver wait for the power controller, which
+--- a/drivers/net/wireless/mediatek/mt76/dma.c
++++ b/drivers/net/wireless/mediatek/mt76/dma.c
+@@ -463,7 +463,8 @@
+ 		/* the WO MCU owns the RX path only on WED v2, on newer
+ 		 * versions this buf1 bit carries no drop information
+ 		 */
+-		if (drop && dev->mmio.wed.version == 2)
++		if (drop && dev->mmio.wed.version == 2 &&
++		    mtk_wed_get_rx_capa(&dev->mmio.wed))
+ 			*drop |= !!(buf1 & MT_DMA_CTL_WO_DROP);
+ #endif
+ 	} else {
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.h
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
+@@ -67,6 +67,12 @@
+ #define MTK_FOE_IB2_RX_IDX		GENMASK(18, 17)
+ #define MTK_FOE_IB2_PORT_AG		GENMASK(23, 18)
+ 
++/* MT6890: version 1 fields, but a fourth port bit, a 2-bit ring index and
++ * the station in the version 2 winfo word.
++ */
++#define MTK_FOE_IB2_DEST_PORT_HI_MT6890	BIT(14)
++#define MTK_FOE_IB2_RX_IDX_MT6890	GENMASK(16, 15)
++
+ #define MTK_FOE_IB2_DSCP		GENMASK(31, 24)
+ 
+ /* CONFIG_MEDIATEK_NETSYS_V2 */
+--- a/drivers/net/ethernet/mediatek/mtk_wed.h
++++ b/drivers/net/ethernet/mediatek/mtk_wed.h
+@@ -48,6 +48,7 @@
+ 	u32 debugfs_reg;
+ 	u32 num_flows;
+ 	u8 version;
++	bool mt6890;
+ 	char dirname[5];
+ 	int irq;
+ 	int index;
+@@ -166,6 +167,10 @@
+ 
+ static inline u32 mtk_wed_get_pcie_base(struct mtk_wed_device *dev)
+ {
++	/* MT6890: PCIe MACs 0x8000 apart, one per WED */
++	if (dev->hw->mt6890)
++		return 0x11280000 + dev->hw->index * 0x8000;
++
+ 	if (!mtk_wed_is_v3_or_greater(dev->hw))
+ 		return MTK_WED_PCIE_BASE;
+ 
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.c
+@@ -287,7 +287,9 @@
+ 		val |= FIELD_PREP(MTK_FOE_IB2_DEST_PORT_V2, port);
+ 	} else {
+ 		val &= ~MTK_FOE_IB2_DEST_PORT;
+-		val |= FIELD_PREP(MTK_FOE_IB2_DEST_PORT, port);
++		val |= FIELD_PREP(MTK_FOE_IB2_DEST_PORT, port & 7);
++		if (eth->soc->mt6890_ppe && port >= 8)
++			val |= MTK_FOE_IB2_DEST_PORT_HI_MT6890;
+ 	}
+ 	*ib2 = val;
+ 
+@@ -431,6 +433,16 @@
+ 	struct mtk_foe_mac_info *l2 = mtk_foe_entry_l2(eth, entry);
+ 	u32 *ib2 = mtk_foe_entry_ib2(eth, entry);
+ 
++	if (eth->soc->mt6890_ppe) {
++		*ib2 &= ~MTK_FOE_IB2_PORT_MG;
++		*ib2 |= FIELD_PREP(MTK_FOE_IB2_RX_IDX_MT6890, txq) |
++			MTK_FOE_IB2_WDMA_WINFO;
++		l2->minfo = 0;
++		l2->winfo = FIELD_PREP(MTK_FOE_WINFO_WCID, wcid) |
++			    FIELD_PREP(MTK_FOE_WINFO_BSS, bss);
++		return 0;
++	}
++
+ 	switch (eth->soc->version) {
+ 	case 3:
+ 		*ib2 &= ~MTK_FOE_IB2_PORT_MG_V2;
+--- a/drivers/net/ethernet/mediatek/mtk_wed.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed.c
+@@ -499,7 +499,7 @@
+ 		if (!hw->wed_dev)
+ 			goto out;
+ 
+-		if (mtk_wed_is_v1(hw))
++		if (mtk_wed_is_v1(hw) || hw->mt6890)
+ 			return NULL;
+ 
+ 		/* MT7986 WED devices do not have any pcie slot restrictions */
+@@ -1180,7 +1180,19 @@
+ 	case MTK_WED_BUS_PCIE: {
+ 		struct device_node *np = dev->hw->eth->dev->of_node;
+ 
+-		if (mtk_wed_is_v2(dev->hw)) {
++		if (dev->hw->mt6890) {
++			struct regmap *infra;
++
++			/* route the PCIe interrupts of both ports to WED */
++			infra = syscon_regmap_lookup_by_phandle(np,
++							"mediatek,wed-infracfg");
++			if (IS_ERR(infra)) {
++				dev_err(dev->hw->dev, "no mediatek,wed-infracfg\n");
++				break;
++			}
++
++			regmap_set_bits(infra, 0xc80, BIT(2) | BIT(3));
++		} else if (mtk_wed_is_v2(dev->hw)) {
+ 			struct regmap *regs;
+ 
+ 			regs = syscon_regmap_lookup_by_phandle(np,
+@@ -1208,6 +1220,13 @@
+ 		wed_w32(dev, MTK_WED_PCIE_INT_CTRL,
+ 			FIELD_PREP(MTK_WED_PCIE_INT_CTRL_POLL_EN, 2));
+ 
++		/* MT6890 has no source selection: each WED serves its own port */
++		if (dev->hw->mt6890) {
++			wed_set(dev, MTK_WED_PCIE_INT_CTRL,
++				MTK_WED_PCIE_INT_CTRL_MSK_EN_POLA);
++			break;
++		}
++
+ 		/* pcie interrupt control: pola/source selection */
+ 		wed_set(dev, MTK_WED_PCIE_INT_CTRL,
+ 			MTK_WED_PCIE_INT_CTRL_MSK_EN_POLA |
+@@ -1971,7 +1990,7 @@
+ 	struct mtk_eth *eth = dev->hw->eth;
+ 	struct ethhdr *eh;
+ 
+-	if (!skb)
++	if (!skb || dev->tx_only)
+ 		return;
+ 
+ 	if (reason != MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED)
+@@ -2441,6 +2460,7 @@
+ 	dev->irq = hw->irq;
+ 	dev->wdma_idx = hw->index;
+ 	dev->version = hw->version;
++	dev->tx_only = hw->mt6890;
+ 	dev->hw->pcie_base = mtk_wed_get_pcie_base(dev);
+ 
+ 	if (hw->eth->dma_dev == hw->eth->dev &&
+@@ -2770,7 +2790,8 @@
+ {
+ 	struct mtk_wed_hw *hw = wed->hw;
+ 
+-	if (mtk_wed_is_v1(hw))
++	/* MT6890: flows are only offloaded towards Wi-Fi, by the wired ports */
++	if (mtk_wed_is_v1(hw) || hw->mt6890)
+ 		return -EOPNOTSUPP;
+ 
+ 	switch (type) {
+@@ -2847,7 +2868,9 @@
+ 	hw->wdma = wdma;
+ 	hw->index = index;
+ 	hw->irq = irq;
+-	hw->version = eth->soc->version;
++	/* MT6890: a version 2 WED behind a version 1 frame engine */
++	hw->mt6890 = eth->soc->mt6890_ppe;
++	hw->version = hw->mt6890 ? 2 : eth->soc->version;
+ 
+ 	switch (hw->version) {
+ 	case 2:
+--- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+@@ -195,10 +195,10 @@
+ 	struct mtk_wdma_info info = {};
+ 	int pse_port, dsa_port, queue;
+ 
+-	if (!eth->soc->mt6890_ppe && mtk_flow_get_wdma_info(dev, dest_mac, &info) == 0) {
++	if (mtk_flow_get_wdma_info(dev, dest_mac, &info) == 0) {
+ 		mtk_foe_entry_set_wdma(eth, foe, info.wdma_idx, info.queue,
+ 				       info.bss, info.wcid, info.amsdu);
+-		if (mtk_is_netsys_v2_or_greater(eth)) {
++		if (mtk_is_netsys_v2_or_greater(eth) || eth->soc->mt6890_ppe) {
+ 			switch (info.wdma_idx) {
+ 			case 0:
+ 				pse_port = PSE_WDMA0_PORT;
+@@ -508,10 +508,15 @@
+ 
+ 	if (eth->soc->mt6890_ppe) {
+ 		struct net_device *out = odev;
++		struct mtk_wdma_info info;
+ 
+-		if (!out || (idev == eth->netdev[1] && out != eth->netdev[0]) ||
+-		    (idev == eth->netdev[0] &&
+-		     (mtk_flow_get_dsa_port(&out) < 0 || out != eth->netdev[1])))
++		/* wired to Wi-Fi through WED, or between the wired networks */
++		if (!out)
++			return -EOPNOTSUPP;
++		if (mtk_flow_get_wdma_info(out, data.eth.h_dest, &info) &&
++		    ((idev == eth->netdev[1] && out != eth->netdev[0]) ||
++		     (idev == eth->netdev[0] &&
++		      (mtk_flow_get_dsa_port(&out) < 0 || out != eth->netdev[1]))))
+ 			return -EOPNOTSUPP;
+ 	}
+ 
