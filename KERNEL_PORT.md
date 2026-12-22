@@ -141,7 +141,7 @@ Deliberate approximations, all flagged in the sources:
 | Item | What we do instead | Why it's safe for bring-up |
 |---|---|---|
 | APMIXEDSYS PLL iso/power-on sequence | mainline `clk-pll` (reset-bar only) | all PLLs are `PLL_AO`, locked at boot; don't `clk_set_rate` them yet |
-| eMMC DLL tuning (`msdc_tune.c`) | DT capped at HS52/52MHz | boot-critical eMMC at ~52MB/s is plenty; vendor tuning is a perf item |
+| eMMC DLL tuning (`msdc_tune.c`) | Initial HS52 limit lifted in 25.12.7 | See [eMMC timing](#emmc-timing) for Linux tuning and validation |
 | MT6330 PMIC stack (`vmd1_pmic_setting_on/off`) | the vendor's own `__weak` no-op stubs (`eccci/mt6890/ccci_pmic_glue.c`) | the modem rail is already powered by LK/SCP at boot |
 | efuse/devinfo driver (PCIe PHY impedance trim) | PHY init warns and keeps boot defaults | impedance trims are signal-quality tuning, not enablement |
 | genpd/power-domains | omitted from DT everywhere | bootloader leaves the subsys powered; add the SPM stack if runtime power-off is ever needed |
@@ -837,3 +837,24 @@ for s in cpu?/cpuidle/state1; do
     cat "$s/name" "$s/usage" "$s/time" "$s/rejected"
 done
 ```
+
+### eMMC timing
+
+The non-removable 8-bit eMMC advertises HS200 and HS400 at 1.8 V in the
+board DT, with a 200 MHz clock ceiling. The board supplies an initial
+`hs400-ds-delay` of `0x12814`. Linux 6.12's `mtk-sd` runs the HS200
+tuning sequence and scans the HS400 data strobe using EXT_CSD reads.
+Do not replace the board value with the final delay from one device.
+
+Check `dmesg | grep -E 'PAD_DS_TUNE|mmc0:'` after boot. Two trial boots
+on one unit reported HS400 and a final delay of `0x14814`. Direct sequential
+reads of 128 MiB improved from about 40 MiB/s to 210–233 MiB/s. These are
+measurements on that unit, not a guarantee for other eMMC revisions.
+
+For validation, compare repeated direct reads of a known immutable image
+against its build checksum. Test writes only in a disposable file on the
+writable filesystem. Sync, reread without the page cache and compare against
+the original, then repeat after reboot. Check for CRC errors, timeouts,
+retuning and filesystem errors before committing a trial slot. If a board
+cannot tune reliably, restore the 52 MHz ceiling and remove both high-speed
+1.8 V properties and the DS delay when rebuilding its DT.

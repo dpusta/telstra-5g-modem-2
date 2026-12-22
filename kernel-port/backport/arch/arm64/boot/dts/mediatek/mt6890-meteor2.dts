@@ -474,12 +474,12 @@
 			pinctrl-1 = <&mmc0_pins_uhs>;
 			bus-width = <8>;
 			vmmc-supply = <&emmc_vcc>;
-			/* deliberately capped for bring-up: the vendor msdc
-			 * driver has extra DLL tuning (msdc_tune.c) that the
-			 * mainline driver does not; HS200/HS400 are disabled
-			 * until this is verified on hardware */
-			max-frequency = <52000000>;
+			max-frequency = <200000000>;
 			cap-mmc-highspeed;
+			mmc-hs200-1_8v;
+			mmc-hs400-1_8v;
+			/* Board seed. mtk-sd scans the data strobe on HS400 entry. */
+			hs400-ds-delay = <0x12814>;
 			cap-mmc-hw-reset;
 			no-sdio;
 			no-sd;
