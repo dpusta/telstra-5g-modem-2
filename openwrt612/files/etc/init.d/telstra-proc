@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# Only root sees other users' processes. netifd hands the whole interface configuration, including a mobile login, to
+# the protocol script as arguments, so this has to be in place before it starts (S20network).
+START=11
+boot() { start; }
+start() {
+	. /usr/libexec/telstra/session.sh
+	telstra_hide_args || logger -t telstra-proc "could not hide process details"
+}

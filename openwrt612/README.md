@@ -71,7 +71,8 @@ continue to work. The Telstra protocol accepts the following UCI options.
 
 The carrier must support the requested family and authentication. Credentials
 are stored in network configuration and passed as arguments to the vendor CLI.
-Keep backups and process listings private. IPv6 uses a dynamic wan_6 interface.
+`/etc/init.d/telstra-proc` mounts `/proc` with `hidepid=2` before the network
+starts, so only root can see them in process listings. Keep backups private. IPv6 uses a dynamic wan_6 interface.
 Check DNS separately on multi-WAN systems where another upstream may filter AAAA.
 
 A repeated setup can reuse an unauthenticated call when the saved profile,

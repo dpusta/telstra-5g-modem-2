@@ -25,6 +25,8 @@
 /* Ring buffer part, this type log is block read, used for temp debug purpose */
 /******************************************************************************/
 #define CCCI_LOG_BUF_SIZE 4096	/* must be power of 2 */
+/* Lines are cut at this size. Use the scnprintf family: snprintf returns the untruncated length, and the
+ * copies below would then read past the end of the 512-byte buffer. */
 #define CCCI_LOG_MAX_WRITE 512
 
 /*extern u64 local_clock(void); */
@@ -65,7 +67,7 @@ int ccci_log_write(const char *fmt, ...)
 	preempt_disable();
 	this_cpu = smp_processor_id();
 	preempt_enable();
-	write_len = snprintf(temp_log, CCCI_LOG_MAX_WRITE,
+	write_len = scnprintf(temp_log, CCCI_LOG_MAX_WRITE,
 						"[%5lu.%06lu]%c(%x)[%d:%s]",
 						(unsigned long)ts_nsec,
 						rem_nsec / 1000,
@@ -76,7 +78,7 @@ int ccci_log_write(const char *fmt, ...)
 
 	va_start(args, fmt);
 	write_len +=
-		vsnprintf(temp_log + write_len,
+		vscnprintf(temp_log + write_len,
 			CCCI_LOG_MAX_WRITE - write_len,
 			fmt, args);
 	va_end(args);
@@ -132,7 +134,7 @@ int ccci_log_write_raw(unsigned int set_flags, const char *fmt, ...)
 		preempt_disable();
 		this_cpu = smp_processor_id();
 		preempt_enable();
-		write_len = snprintf(temp_log, CCCI_LOG_MAX_WRITE,
+		write_len = scnprintf(temp_log, CCCI_LOG_MAX_WRITE,
 					"[%5lu.%06lu]%c(%x)",
 					(unsigned long)ts_nsec,
 					rem_nsec / 1000, state,
@@ -141,14 +143,14 @@ int ccci_log_write_raw(unsigned int set_flags, const char *fmt, ...)
 		write_len = 0;
 
 	if (set_flags & CCCI_DUMP_CURR_FLAG) {
-		write_len += snprintf(temp_log + write_len,
+		write_len += scnprintf(temp_log + write_len,
 						CCCI_LOG_MAX_WRITE - write_len,
 						"[%d:%s]",
 						current->pid, current->comm);
 	}
 
 	va_start(args, fmt);
-	write_len += vsnprintf(temp_log + write_len,
+	write_len += vscnprintf(temp_log + write_len,
 					CCCI_LOG_MAX_WRITE - write_len,
 					fmt, args);
 	va_end(args);
@@ -430,7 +432,7 @@ int ccci_dump_write(int md_id, int buf_type,
 		preempt_disable();
 		this_cpu = smp_processor_id();
 		preempt_enable();
-		write_len = snprintf(temp_log, CCCI_LOG_MAX_WRITE,
+		write_len = scnprintf(temp_log, CCCI_LOG_MAX_WRITE,
 						"[%5lu.%06lu]%c(%x)[%d:%s]",
 						(unsigned long)ts_nsec,
 						rem_nsec / 1000, state,
@@ -440,7 +442,7 @@ int ccci_dump_write(int md_id, int buf_type,
 	}
 
 	va_start(args, fmt);
-	write_len += vsnprintf(temp_log + write_len,
+	write_len += vscnprintf(temp_log + write_len,
 					CCCI_LOG_MAX_WRITE - write_len,
 					fmt, args);
 	va_end(args);
@@ -634,8 +636,18 @@ static ssize_t ccci_dump_read(struct file *file, char __user *buf,
 			/* insert region data */
 			/* One short read */
 			if ((ptr->attr & CCCI_DUMP_ATTR_RING) == 0) {
-				read_pos = user_info->read_idx[i][index];
-				available = ptr->write_pos - read_pos;
+				unsigned int end = min(READ_ONCE(ptr->write_pos),
+						       ptr->buf_size);
+				unsigned int idx =
+					READ_ONCE(user_info->read_idx[i][index]);
+
+				/* the buffer was cleared since the last read */
+				if (idx > end) {
+					idx = 0;
+					user_info->read_idx[i][index] = 0;
+				}
+				read_pos = idx;
+				available = end - idx;
 				if (available == 0)
 					continue;
 				read_len = left < available ? left : available;
@@ -655,16 +667,23 @@ static ssize_t ccci_dump_read(struct file *file, char __user *buf,
 					"[ccci0/util]dump copy to ser fail%d\n",
 						ret);
 			} else { /* ring buffer read */
-				if (ptr->data_size > ptr->buf_size) {
-					read_pos = ptr->write_pos
-						+ user_info->read_idx[i][index];
+				unsigned int data = READ_ONCE(ptr->data_size);
+				unsigned int kept = min(data, ptr->buf_size);
+				unsigned int idx =
+					READ_ONCE(user_info->read_idx[i][index]);
+
+				/* the buffer was cleared since the last read */
+				if (idx > kept) {
+					idx = 0;
+					user_info->read_idx[i][index] = 0;
+				}
+				if (data > ptr->buf_size) {
+					read_pos = ptr->write_pos + idx;
 					read_pos &= ptr->buf_size - 1;
 				} else {
-					read_pos =
-						user_info->read_idx[i][index];
+					read_pos = idx;
 				}
-				available = ptr->data_size
-					- user_info->read_idx[i][index];
+				available = kept - idx;
 				if (available == 0)
 					continue;
 				read_len = left < available ? left : available;
@@ -786,7 +805,7 @@ static void ccci_dump_buffer_init(void)
 	struct buffer_node *node_ptr;
 	struct ccci_dump_buffer *ptr;
 
-	ccci_dump_proc = proc_create("ccci_dump", 0444, NULL, &ccci_dump_fops);
+	ccci_dump_proc = proc_create("ccci_dump", 0400, NULL, &ccci_dump_fops);
 	if (ccci_dump_proc == NULL) {
 		pr_notice("[ccci0/util]fail to create proc entry for dump\n");
 		return;
@@ -849,22 +868,22 @@ int get_dump_buf_usage(char buf[], int size)
 	int i;
 
 	for (i = 0; i < 2; i++) {
-		ret += snprintf(&buf[ret], size - ret,
+		ret += scnprintf(&buf[ret], size - ret,
 					"For dump buf [%d]\n", i);
-		ret += snprintf(&buf[ret], size - ret, "  init:%d\n",
+		ret += scnprintf(&buf[ret], size - ret, "  init:%d\n",
 					init_setting_ctlb[i].max_num);
-		ret += snprintf(&buf[ret], size - ret, "  bootup:%d\n",
+		ret += scnprintf(&buf[ret], size - ret, "  bootup:%d\n",
 					boot_up_ctlb[i].max_num);
-		ret += snprintf(&buf[ret], size - ret, "  normal:%d\n",
+		ret += scnprintf(&buf[ret], size - ret, "  normal:%d\n",
 					normal_ctlb[i].max_num);
-		ret += snprintf(&buf[ret], size - ret, "  repeat:%d\n",
+		ret += scnprintf(&buf[ret], size - ret, "  repeat:%d\n",
 					repeat_ctlb[i].max_num);
-		ret += snprintf(&buf[ret], size - ret,
+		ret += scnprintf(&buf[ret], size - ret,
 					"  reg_dump:%d\n",
 					reg_dump_ctlb[i].max_num);
-		ret += snprintf(&buf[ret], size - ret, "  history:%d\n",
+		ret += scnprintf(&buf[ret], size - ret, "  history:%d\n",
 					history_ctlb[i].max_num);
-		ret += snprintf(&buf[ret], size - ret, "  register:%d\n",
+		ret += scnprintf(&buf[ret], size - ret, "  register:%d\n",
 					ke_dump_ctlb[i].max_num);
 	}
 
@@ -1039,7 +1058,7 @@ int ccci_event_log(const char *fmt, ...)
 	tv_android.tv_sec -= sys_tz.tz_minuteswest * 60;
 	rtc_time_to_tm(tv_android.tv_sec, &tm_android);
 
-	write_len = snprintf(temp_log, CCCI_LOG_MAX_WRITE,
+	write_len = scnprintf(temp_log, CCCI_LOG_MAX_WRITE,
 			"%d%02d%02d-%02d:%02d:%02d.%03d [%5lu.%06lu]%c(%x)[%d:%s]",
 			tm.tm_year + 1900,
 			tm.tm_mon + 1,
@@ -1056,7 +1075,7 @@ int ccci_event_log(const char *fmt, ...)
 			current->comm);
 
 	va_start(args, fmt);
-	write_len += vsnprintf(temp_log
+	write_len += vscnprintf(temp_log
 					+ write_len,
 					CCCI_LOG_MAX_WRITE - write_len,
 					fmt, args);
@@ -1108,10 +1127,11 @@ int ccci_event_log_cpy(char buf[], int size)
 		:
 		ccci_event_buffer.buf_size;
 		rd_pose = ccci_event_buffer.write_pos;
-		first_half = ccci_event_buffer.buf_size - rd_pose;
+		first_half = min_t(int, ccci_event_buffer.buf_size - rd_pose,
+				   cpy_size);
 		memcpy(buf, ccci_event_buffer.buffer + rd_pose, first_half);
 		memcpy(&buf[first_half], ccci_event_buffer.buffer,
-			ccci_event_buffer.buf_size - first_half);
+			cpy_size - first_half);
 	} else {
 		/* here using DATA size */
 		cpy_size =
@@ -1133,7 +1153,7 @@ void ccci_log_init(void)
 {
 	struct proc_dir_entry *ccci_log_proc;
 
-	ccci_log_proc = proc_create("ccci_log", 0444, NULL, &ccci_log_fops);
+	ccci_log_proc = proc_create("ccci_log", 0400, NULL, &ccci_log_fops);
 	if (ccci_log_proc == NULL) {
 		pr_notice("[ccci0/util]fail to create proc entry for log\n");
 		return;

@@ -15,6 +15,7 @@ mkdir "$stage/modules"
 cp arch/arm64/boot/Image "$stage/Image"
 cp "arch/arm64/boot/dts/mediatek/$dt" "$stage/$dt"
 cp .config "$stage/config"
+cp certs/signing_key.x509 "$stage/"	# the public certificate; the private key stays in the build tree
 # LK preserves /chosen. Boot via the slot A guard, never the bring-up initramfs.
 args='console=ttyS0,921600n1 loglevel=5 root=/dev/mmcblk0p28 rootfstype=squashfs rootwait ro init=/etc/preinit panic=10 ramoops.ftrace_size=4096 ramoops.record_size=4096 clk_ignore_unused pd_ignore_unused log_buf_len=1M'
 fdtput -t s "$stage/$dt" /chosen bootargs "$args"
@@ -27,8 +28,8 @@ for mod in mt76 mt76-connac-lib mt7915/mt7915e; do
     scripts/sign-file sha256 certs/signing_key.pem certs/signing_key.x509 "$file"
     tail -c 28 "$file" | grep -q 'Module signature appended'
 done
-(cd "$stage" && sha256sum Image "$dt" config kernel.notes modules/*.ko > SHA256SUMS)
+(cd "$stage" && sha256sum Image "$dt" config kernel.notes signing_key.x509 modules/*.ko > SHA256SUMS)
 rm -f "$out/SHA256SUMS"
 rm -rf "$out/modules"
-mv "$stage"/{Image,config,kernel.notes,modules,"$dt"} "$out/"
+mv "$stage"/{Image,config,kernel.notes,signing_key.x509,modules,"$dt"} "$out/"
 mv "$stage/SHA256SUMS" "$out/"

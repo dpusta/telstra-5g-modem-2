@@ -7,16 +7,14 @@ kv=6.12.122
 grep -q "^# Linux/arm64 6[.]12[.]122 Kernel Configuration" "$ko/config"
 test -s "$ko/kernel.notes"
 (cd "$ko" && shasum -a 256 -c SHA256SUMS)
+here=$(cd "$(dirname "$0")" && pwd)
 dest="$root/lib/modules/$kv"
 mkdir -p "$dest" "$root/etc"
-module() {
-    LC_ALL=C grep -aq 'vermagic=6[.]12[.]122 ' "$1"
-    tail -c 28 "$1" | grep -q 'Module signature appended'
-    install -m 644 "$1" "$2"
-}
 for name in mt76 mt76-connac-lib mt7915e; do
-    module "$ko/modules/$name.ko" "$dest/$name.ko"
+    install -m 644 "$ko/modules/$name.ko" "$dest/$name.ko"
 done
+python3 "$here/check-modules.py" "$ko" SHA256SUMS modules/mt76.ko="$dest/mt76.ko" \
+    modules/mt76-connac-lib.ko="$dest/mt76-connac-lib.ko" modules/mt7915e.ko="$dest/mt7915e.ko"
 shasum -a 256 "$ko/kernel.notes" | cut -c1-64 > "$root/etc/telstra-kernel.sha256"
 if [ -n "${GNSS_RUNTIME:-}" ]; then
     # Only accept a private runtime prepared separately from the factory image.
@@ -24,11 +22,13 @@ if [ -n "${GNSS_RUNTIME:-}" ]; then
     test -x "$GNSS_RUNTIME/receiver"
     test -s "$GNSS_RUNTIME/lib/libgnsshal.so"
     (cd "$ko" && shasum -a 256 -c GNSS-SHA256SUMS)
-    module "$ko/conninfra.ko" "$dest/conninfra.ko"
-    module "$ko/gps_drv.ko" "$dest/gps_drv.ko"
+    install -m 644 "$ko/conninfra.ko" "$dest/conninfra.ko"
+    install -m 644 "$ko/gps_drv.ko" "$dest/gps_drv.ko"
     cp -R kernel-port/gnss/files/. "$root/"
     dir="$root/opt/fg360-gnss"
-    module "$ko/power/vcn18.ko" "$dir/vcn18.ko"
+    install -m 644 "$ko/power/vcn18.ko" "$dir/vcn18.ko"
+    python3 "$here/check-modules.py" "$ko" GNSS-SHA256SUMS conninfra.ko="$dest/conninfra.ko" \
+        gps_drv.ko="$dest/gps_drv.ko" power/vcn18.ko="$dir/vcn18.ko"
     cp -R "$GNSS_RUNTIME/lib" "$dir/"
     install -m 755 "$GNSS_RUNTIME/mnld" "$dir/mnld"
     install -m 755 "$GNSS_RUNTIME/receiver" "$dir/receiver"

@@ -4,12 +4,12 @@
 telstra_reachable() {
 	local dev="$1" family="$2" ip
 	if [ "$family" != ipv6 ]; then
-		for ip in 1.1.1.1 8.8.8.8 77.88.8.8; do
+		for ip in 1.1.1.1 8.8.8.8; do
 			ping -c 1 -W 2 -I "$dev" "$ip" >/dev/null 2>&1 && { telstra_probe=$ip; return 0; }
 		done
 	fi
 	if [ "$family" != ipv4 ]; then
-		for ip in 2606:4700:4700::1111 2001:4860:4860::8888 2a02:6b8::feed:0ff; do
+		for ip in 2606:4700:4700::1111 2001:4860:4860::8888; do
 			ping6 -c 1 -W 2 -I "$dev" "$ip" >/dev/null 2>&1 && { telstra_probe=$ip; return 0; }
 		done
 	fi

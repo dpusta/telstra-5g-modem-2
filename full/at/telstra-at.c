@@ -11,7 +11,7 @@
 #include <string.h>
 
 static const char *allow[] = {
-	"AT", "ATI", "AT+CGMI", "AT+CGMM", "AT+CGMR", "AT+CSQ", "AT+CESQ", "AT+COPS?", "AT+CREG?", "AT+CEREG?", "AT+C5GREG?",
+	"AT", "AT+CGMI", "AT+CGMM", "AT+CGMR", "AT+CSQ", "AT+CESQ", "AT+COPS?", "AT+CREG?", "AT+CEREG?", "AT+C5GREG?",
 	"AT+CGREG?", "AT+CFUN?", "AT+CPIN?", "AT+ERAT?", "AT+ECELL", "AT+ECAINFO?", "AT+ECAINFO", "AT+EDMFAPP?", "AT+CGCONTRDP",
 	"AT+CGPADDR", "AT+CGDCONT?", "AT+GTCCINFO?", "AT+GTSENRDY?", "AT+EPBSE?", "AT+EPBSEH?", "AT+ECSQ", "AT+ENWINFO?",
 	"AT+EBAND?", "AT+ERFTX?", "AT+ESBP?", "AT+ECCINFO?", "AT+EOPS?",
@@ -19,9 +19,7 @@ static const char *allow[] = {
 	"AT+EDMFAPP=6,4", "AT+EDMFAPP=6,9", "AT+EDMFAPP=6,10", "AT+CIREG?",
 	"AT+CPMS?", "AT+CPMS=?", "AT+CNMI?", "AT+CMGF?", "AT+CUSD?",
 	"AT+EPBSEH=?", "AT+EMMCHLCK?", "AT+EMMCHLCK=?", "AT+E5GOPT?",
-	/* Sensitive identifiers, for explicit requests only. Keep out of public status and diagnostic logs. */
-	"AT+CCID", "AT+EDMFAPP=6,3", "AT+C5GQOSRDP=1", "AT+C5GQOSRDP=2",
-	"AT+CGSN", "AT+CIMI", "AT+ICCID", "AT+CNUM", NULL };
+	"AT+C5GQOSRDP=1", "AT+C5GQOSRDP=2", NULL };	/* no IMEI, IMSI, ICCID or phone number queries here */
 
 #include "mipc.h"
 

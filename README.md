@@ -54,6 +54,12 @@ Build from source using a fresh kernel volume. Previous release assets for
 6.12.118 cannot be combined with the 6.12.122 modules. Keep the module signing
 key private. Re-run setup when upgrading the SDK or changing MIPC sources.
 
+The last prebuilt kernel is Linux 6.12.118 for OpenWrt 25.12.6
+([`v25.12.6-6.12-owrt15`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.6-6.12-owrt15)).
+Use it, and any 25.12.6 image, with the scripts from that tag
+(`git checkout v25.12.6-6.12-owrt15`): the install scripts here wait for 25.12.7
+and would report a working 25.12.6 system as not started.
+
 Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules and the 2.5G PHY program `aqrd` with its 2 firmware files)
 from **your own router's firmware**, full rootfs `.img`/`.bin` files are **built locally** from your own `rootfs_b.img`
 dump and never redistributed here.

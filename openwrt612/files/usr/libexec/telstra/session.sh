@@ -76,3 +76,9 @@ telstra_payload() (
 	json_add_int mode 1
 	json_dump
 )
+
+# With hidepid=2 only root can see other users' processes, so not their arguments either.
+telstra_args_hidden() { grep -qE '^proc /proc proc [^ ]*hidepid=(2|invisible)' /proc/mounts; }
+telstra_hide_args() {
+	telstra_args_hidden || { mount -o remount,hidepid=2 /proc && telstra_args_hidden; }
+}

@@ -851,6 +851,11 @@ on one unit reported HS400 and a final delay of `0x14814`. Direct sequential
 reads of 128 MiB improved from about 40 MiB/s to 210–233 MiB/s. These are
 measurements on that unit, not a guarantee for other eMMC revisions.
 
+A second unit (eMMC `4X6KMB`) reached HS400 with the same final delay on
+2026-12-22: about 250 MiB/s, 46 partitions read three times with hashes equal
+to those taken at 52 MHz, and three 100 MB write and compare passes without
+errors. That was a test of minutes, not of heat, ageing or many restarts.
+
 For validation, compare repeated direct reads of a known immutable image
 against its build checksum. Test writes only in a disposable file on the
 writable filesystem. Sync, reread without the page cache and compare against

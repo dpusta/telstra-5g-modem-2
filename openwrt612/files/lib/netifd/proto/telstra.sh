@@ -44,9 +44,16 @@ proto_telstra_setup() {
 	fi
 	if [ "$authid" = 0 ]; then
 		telstra-cli --check_ia "$apn" "$rat_mode" "$iptype" "$iptype" > /dev/null
+		case $? in
+			0) ;;
+			75) tfail "$interface" ATTACH_FAILED; return 1 ;;	# modem channel busy: try again
+			*) echo "warn: could not set the attach profile" ;;	# the call below decides
+		esac
 	else
-		telstra-cli --check_ia "$apn" "$rat_mode" "$iptype" "$iptype" "$username" "$password" "$authid" > /dev/null
-	fi || { tfail "$interface" ATTACH_FAILED; return 1; }
+		# The vendor tool takes credentials only as arguments. /etc/init.d/telstra-proc hides them at boot; make sure.
+		telstra_hide_args || { tfail "$interface" ATTACH_FAILED block; return 1; }
+		telstra-cli --check_ia "$apn" "$rat_mode" "$iptype" "$iptype" "$username" "$password" "$authid" > /dev/null || { tfail "$interface" ATTACH_FAILED; return 1; }
+	fi
 	if [ -n "$band_mask" ] && [ -x /usr/sbin/telstra-bands ]; then
 		# shellcheck disable=SC2086
 		/usr/sbin/telstra-bands $band_mask > /dev/null || echo "warn: telstra-bands failed"

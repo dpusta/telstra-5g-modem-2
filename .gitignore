@@ -8,6 +8,8 @@
 *.tgz
 *.apk
 *PRIVATE*
+# *PRIVATE* also matches this source file where git ignores case (macOS)
+!ccci_private_log.c
 results-*/
 router_known_hosts
 .DS_Store

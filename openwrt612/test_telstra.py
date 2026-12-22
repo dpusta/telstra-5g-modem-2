@@ -20,6 +20,7 @@ class Telstra(unittest.TestCase):
         (d / 'ccmni1/statistics').mkdir(parents=True)
         (d / 'ccmni1/statistics/rx_packets').write_text('20')
         (d / 'OK').touch()
+        (d / 'mounts').write_text('proc /proc proc rw,relatime,hidepid=invisible 0 0\n')
         (d / 'cli').write_text("""#!/bin/sh
 echo "$1" >> calls
 case "$1" in
@@ -34,13 +35,14 @@ esac
         for name, src in [('proto', SCRIPT), ('health.sh', LIB/'health.sh'), ('session.sh', LIB/'session.sh')]:
             code = src.read_text().replace('/tmp/telstra', str(d)).replace('/usr/libexec/telstra', str(d))
             code = code.replace('/sys/class/net', str(d)).replace('/proc/sys/net/ipv6/conf', str(d))
+            code = code.replace('/proc/mounts', str(d / 'mounts'))
             code = code.replace('/usr/sbin/telstra-state', 'echo 4').replace('telstra-cli ', './cli ')
             (d / name).write_text(code)
         self.setup = """INCLUDE_ONLY=1
 . ./proto
 tprotected() { return 0; }
 tfail() { echo "$2"; }
-json_get_vars() { :; }
+json_get_vars() { pdptype=$T_pdptype auth=$T_auth username=$T_username password=$T_password; }
 jsonfilter() { python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1][2:],""))' "$2"; }
 ip() { echo '1: ccmni1 inet 192.0.2.1/32 inet6 2001:db8::1/64'; }
 ping() { [ "$SUCCESS" = "$7" ]; }
@@ -62,9 +64,12 @@ json_dump() { echo "{}"; }
 ubus() { echo dynamic; }
 """
         self.env = dict(REPLY=json.dumps(dict(result=0,cid=0,ifname='ccmni1',
-                        v4_addr='192.0.2.1', v6_addr='fe80::1')), SUCCESS='77.88.8.8')
+                        v4_addr='192.0.2.1', v6_addr='fe80::1')), SUCCESS='8.8.8.8')
 
     def shell(self, script='proto_telstra_setup wan', ok=True, **opts):
+        for key in ('pdptype', 'auth', 'username', 'password'):
+            if key in opts:
+                opts['T_' + key] = opts.pop(key)
         p = subprocess.run(['sh','-c',self.setup + script], cwd=self.d, text=True,
                     env={**os.environ, **self.env, **opts}, capture_output=True, timeout=15)
         self.assertEqual(p.returncode == 0, ok, p.stderr + p.stdout)
@@ -101,6 +106,32 @@ ubus() { echo dynamic; }
             self.assertIn('monitor',out)
         self.assertNotIn('reusing active call on ccmni1',self.shell(ACTIVE=json.dumps(call),SUCCESS=''))
 
+    def test_credentials_need_hidden_arguments(self):
+        login = dict(auth='chap', username='example', password='fixture')
+        (self.d/'mounts').write_text('proc /proc proc rw,relatime 0 0\n')
+        for mount in ['return 1', ':']:     # refused, or accepted without effect
+            (self.d/'calls').write_text('')
+            self.assertIn('ATTACH_FAILED', self.shell(f'mount() {{ {mount}; }}; proto_telstra_setup wan', ok=False, **login))
+            self.assertNotIn('--check_ia', (self.d/'calls').read_text())
+        self.shell('mount() { echo "proc /proc proc rw,$2 0 0" > mounts; }; proto_telstra_setup wan', **login)
+        self.assertIn('hidepid=2', (self.d/'mounts').read_text())
+        (self.d/'mounts').write_text('proc /proc proc rw,relatime 0 0\n')
+        self.shell('mount() { exit 9; }; proto_telstra_setup wan')      # no login: /proc stays as it is
+
+    def test_attach_profile_error(self):
+        cli = self.d/'cli'
+        cli.write_text(cli.read_text().replace('case "$1" in\n', 'case "$1" in\n--check_ia) exit 1;;\n'))
+        self.assertIn('monitor', self.shell())
+        cli.write_text(cli.read_text().replace('exit 1;;', 'exit 75;;'))
+        self.assertIn('ATTACH_FAILED', self.shell(ok=False))
+        cli.write_text(cli.read_text().replace('exit 75;;', 'exit 1;;'))
+        self.assertIn('ATTACH_FAILED', self.shell(ok=False, auth='chap', username='example', password='fixture'))
+
+    def test_probe_targets(self):
+        self.shell('. ./health.sh; ping() { echo "$7" >> probes; return 1; }; ping6() { ping "$@"; }; '
+                   'telstra_reachable ccmni1 ipv4v6 || true')
+        self.assertEqual((self.d/'probes').read_text().split(), ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111', '2001:4860:4860::8888'])
+
     def test_watchdog(self):
         self.shell("""set -e
 . ./health.sh
@@ -108,7 +139,7 @@ lost=2; telstra_registration ''; test "$lost" = 0
 telstra_registration MIPC_NW_REGISTER_STATE_SEARCHING; test "$lost" = 1
 telstra_registration MIPC_NW_REGISTER_STATE_HOME; test "$lost" = 0
 rx0=20; dead=1; telstra_data_check ccmni1 ipv4v6; test "$dead" = 0
-SUCCESS=2a02:6b8::feed:0ff; telstra_data_check ccmni1 ipv6; test "$dead" = 0
+SUCCESS=2001:4860:4860::8888; telstra_data_check ccmni1 ipv6; test "$dead" = 0
 SUCCESS=; telstra_data_check ccmni1 ipv4; test "$dead" = 1
 if telstra_data_check ccmni1 ipv4; then exit 1; fi
 echo 21 > ccmni1/statistics/rx_packets
@@ -196,7 +227,7 @@ void *mipc_msg_get_val_ptr(void *r, uint16_t t, uint16_t *n) {
         proc = subprocess.run(['./at', 'AT+CPMS=?', 'AT+CNMI?'], cwd=self.d, capture_output=True)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(proc.stdout.count(b'OK'), 2)
-        for command in ('AT+CPMS="ME"', 'AT+CNMI=2,1', 'AT+CPMS=?;AT+CMGD=1'):
+        for command in ('ATI', 'AT+CCID', 'AT+EDMFAPP=6,3', 'AT+CGSN', 'AT+CIMI', 'AT+ICCID', 'AT+CNUM', 'AT+CPMS="ME"', 'AT+CNMI=2,1', 'AT+CPMS=?;AT+CMGD=1'):
             proc = subprocess.run(['./at', command], cwd=self.d, capture_output=True)
             self.assertEqual(proc.returncode, 3)
             self.assertFalse(proc.stdout)
