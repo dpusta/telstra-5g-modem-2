@@ -41,6 +41,7 @@ walks through the Linux 6.12 port trial by trial.
 | **CPU scaling** | Linux CPUFreq with `schedutil`, 16 shared steps from 500 MHz to 2 GHz via MCUPM | Vendor MCUPM driver |
 | **CPU idle** | WFI and per-core PSCI suspend on all four cores. The cluster stays powered | Vendor low-power driver |
 | **eMMC** | 8-bit HS200/HS400 with data strobe tuning at boot | Vendor MSDC driver |
+| **Ethernet PPE** | [Optional IPv4 TCP/UDP hardware flow offload](KERNEL_PORT.md#ethernet-ppe) between the RTL8221B WAN and MT7531 LAN ports | Vendor hardware NAT |
 | **Thermals & Cooling** | CPU passive cooling at 95 °C, MT6330 sensors, kernel LVTS (12 zones) + board NTCs + 5G PA MUTT cooler (no `thermal_core` needed) | Vendor `thermal_core` + kernel thermal zones |
 | **LuCI `sysupgrade`** | Slot A (`rootfs_a`, `telstra-meteor2-612-p28-v2`), keeps settings, checks kernel build ID and Wi-Fi module | Slot B (`rootfs_b`, `telstra-meteor2-p41-v1`), keeps settings |
 | **Shared features** | Official signed OpenWrt 25.12.7 packages, Cellular LuCI page, working antenna switch, board MACs from `nvcfg`, status LEDs + LIGHT/WPS/RESET buttons, boot guard + RAM rescue, storage RO locks, zero vendor remote access | Same |

@@ -1,0 +1,163 @@
+MT6890 Ethernet PPE for the 6.12.122 OpenWrt profile
+
+Apply after the board overlay and apply.py. The input manifest guards
+the exact version of all six files, including the board-specific edits.
+The final hunk follows OpenWrt generic pending patch 701 for flowtables
+with both hardware-capable and software-only devices.
+
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
+@@ -135 +135 @@ static const struct mtk_reg_map mt6890_r
+-		[0]		= 0x4444,
++		[0]		= 0x3333,
+@@ -3567 +3567 @@ static int mtk_open(struct net_device *d
+-			if (!soc->offload_version) {
++			if (!soc->offload_version || (soc->mt6890_ppe && !eth->ppe_users)) {
+@@ -5588 +5588,2 @@ static const struct mtk_soc_data mt6890_
+-	 * SGMII paths this board uses; PPE offload is left off for bring-up.
++	 * SGMII paths this board uses. PPE0 uses PSE port 3 and a hybrid
++	 * format: four-way hashing, 96-byte stride, v1 fields, 14-bit time.
+@@ -5600 +5601 @@ static const struct mtk_soc_data mt6890_
+-	.hw_features = NETIF_F_RXCSUM,	/* plain pipe, see apply.py 14 */
++	.hw_features = NETIF_F_RXCSUM | NETIF_F_HW_TC,
+@@ -5604,0 +5606,5 @@ static const struct mtk_soc_data mt6890_
++	.mt6890_ppe = true,
++	.offload_version = 2,
++	.ppe_num = 1,
++	.hash_offset = 4,
++	.foe_entry_size = 96,
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.h
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.h
+@@ -1179,0 +1180 @@ struct mtk_soc_data {
++	bool		mt6890_ppe;
+@@ -1308,0 +1310,2 @@ struct mtk_eth {
++	unsigned int			ppe_users;
++	struct list_head		ppe_rules;
+@@ -1382,0 +1386,2 @@ static inline u32 mtk_get_ib1_ts_mask(st
++	if (eth->soc->mt6890_ppe)
++		return GENMASK(13, 0);
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.c
+@@ -630,3 +630,2 @@ __mtk_foe_entry_commit(struct mtk_ppe *p
+-		entry->ib1 &= ~MTK_FOE_IB1_BIND_TIMESTAMP;
+-		entry->ib1 |= FIELD_PREP(MTK_FOE_IB1_BIND_TIMESTAMP,
+-					 timestamp);
++		entry->ib1 &= ~mtk_get_ib1_ts_mask(eth);
++		entry->ib1 |= timestamp;
+@@ -1031 +1030,3 @@ void mtk_ppe_start(struct mtk_ppe *ppe)
+-	if (!mtk_is_netsys_v3_or_greater(ppe->eth))
++	/* MT6890 uses the larger entry format with bit 3 clear. */
++	if (!mtk_is_netsys_v3_or_greater(ppe->eth) &&
++	    !ppe->eth->soc->mt6890_ppe)
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.h
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
+@@ -287,0 +288 @@ struct mtk_flow_entry {
++	struct list_head rule_list;
+--- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+@@ -198 +198 @@ mtk_flow_set_output_device(struct mtk_et
+-	if (mtk_flow_get_wdma_info(dev, dest_mac, &info) == 0) {
++	if (!eth->soc->mt6890_ppe && mtk_flow_get_wdma_info(dev, dest_mac, &info) == 0) {
+@@ -239 +239,2 @@ mtk_flow_set_output_device(struct mtk_et
+-	mtk_foe_entry_set_queue(eth, foe, queue);
++	if (!eth->soc->mt6890_ppe)
++		mtk_foe_entry_set_queue(eth, foe, queue);
+@@ -289,0 +291,10 @@ mtk_flow_offload_replace(struct mtk_eth
++		if (eth->soc->mt6890_ppe) {
++			rcu_read_lock();
++			idev = dev_get_by_index_rcu(&init_net, match.key->ingress_ifindex);
++			if (idev && idev != eth->netdev[0] &&
++			    (mtk_flow_get_dsa_port(&idev) < 0 || idev != eth->netdev[1]))
++				idev = NULL;
++			rcu_read_unlock();
++			if (!idev)
++				return -EOPNOTSUPP;
++		}
+@@ -326,0 +338,10 @@ mtk_flow_offload_replace(struct mtk_eth
++	/* Only plain routed IPv4 between GMAC1 and the MT7531 user ports.
++	 * Never treat an unrelated flowtable member as Ethernet ingress.
++	 */
++	if (eth->soc->mt6890_ppe &&
++	    (addr_type != FLOW_DISSECTOR_KEY_IPV4_ADDRS ||
++	     (l4proto != IPPROTO_TCP && l4proto != IPPROTO_UDP) ||
++	     flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_VLAN) ||
++	     flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_CVLAN)))
++		return -EOPNOTSUPP;
++
+@@ -383,0 +405,2 @@ mtk_flow_offload_replace(struct mtk_eth
++			if (eth->soc->mt6890_ppe)
++				return -EOPNOTSUPP;
+@@ -482,0 +506,12 @@ mtk_flow_offload_replace(struct mtk_eth
++	if (eth->soc->mt6890_ppe && (data.vlan.num || data.pppoe.num))
++		return -EOPNOTSUPP;
++
++	if (eth->soc->mt6890_ppe) {
++		struct net_device *out = odev;
++
++		if (!out || (idev == eth->netdev[1] && out != eth->netdev[0]) ||
++		    (idev == eth->netdev[0] &&
++		     (mtk_flow_get_dsa_port(&out) < 0 || out != eth->netdev[1])))
++			return -EOPNOTSUPP;
++	}
++
+@@ -507,0 +543,2 @@ mtk_flow_offload_replace(struct mtk_eth
++	if (eth->soc->mt6890_ppe)
++		list_add(&entry->rule_list, &eth->ppe_rules);
+@@ -530,0 +568,2 @@ mtk_flow_offload_destroy(struct mtk_eth
++	if (eth->soc->mt6890_ppe)
++		list_del(&entry->rule_list);
+@@ -662,0 +702,46 @@ int mtk_eth_setup_tc(struct net_device *
++	struct mtk_mac *mac = netdev_priv(dev);
++	struct mtk_eth *eth = mac->hw;
++
++	if (eth->soc->mt6890_ppe) {
++		struct flow_block_offload *f = type_data;
++		int ret, i;
++		u32 dst;
++
++		if (type != TC_SETUP_FT || !net_eq(dev_net(dev), &init_net))
++			return -EOPNOTSUPP;
++		ret = mtk_eth_setup_tc_block(dev, f);
++		if (ret)
++			return ret;
++
++		mutex_lock(&mtk_flow_offload_mutex);
++		if (f->command == FLOW_BLOCK_UNBIND) {
++			struct mtk_flow_entry *entry, *next;
++
++			/* Destroy callbacks can be lost when a block detaches.
++			 * Flush the shared engine rather than reuse stale NAT rules.
++			 */
++			list_for_each_entry_safe(entry, next, &eth->ppe_rules, rule_list) {
++				struct flow_cls_offload cls = { .cookie = entry->cookie };
++
++				mtk_flow_offload_destroy(eth, &cls);
++			}
++		}
++
++		if (f->command == FLOW_BLOCK_BIND)
++			eth->ppe_users++;
++		else if (eth->ppe_users)
++			eth->ppe_users--;
++
++		/* Keep normal PDMA delivery unless a hardware flowtable
++		 * is attached. mtk_open restores the choice after DMA reset.
++		 */
++		if (refcount_read(&eth->dma_refcnt)) {
++			dst = eth->ppe_users ? eth->soc->reg_map->gdma_to_ppe[0] : MTK_GDMA_TO_PDMA;
++			for (i = 0; i < MTK_MAX_DEVS; i++)
++				if (eth->netdev[i])
++					mtk_m32(eth, 0xffff, dst, MTK_GDMA_FWD_CFG(i));
++		}
++		mutex_unlock(&mtk_flow_offload_mutex);
++		return 0;
++	}
++
+@@ -675,0 +761,2 @@ int mtk_eth_offload_init(struct mtk_eth
++	if (eth->soc->mt6890_ppe)
++		INIT_LIST_HEAD(&eth->ppe_rules);
+--- a/net/netfilter/nf_tables_api.c
++++ b/net/netfilter/nf_tables_api.c
+@@ -8660 +8660 @@ static int nft_register_flowtable_net_ho
+-		if (err < 0)
++		if (err < 0 && err != -EOPNOTSUPP)

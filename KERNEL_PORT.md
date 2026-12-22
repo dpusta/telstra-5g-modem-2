@@ -858,3 +858,38 @@ the original, then repeat after reboot. Check for CRC errors, timeouts,
 retuning and filesystem errors before committing a trial slot. If a board
 cannot tune reliably, restore the 52 MHz ceiling and remove both high-speed
 1.8 V properties and the DS delay when rebuilding its DT.
+
+### Ethernet PPE
+
+In LuCI, select hardware flow offloading under Network → Firewall → General
+Settings. This requires both `flow_offloading` and `flow_offloading_hw` in
+the firewall defaults. The build leaves existing firewall settings alone.
+Keep offloading disabled if traffic must traverse software queues, policy
+rules or additional packet inspection on every packet.
+
+The supported path is routed IPv4 TCP/UDP between the external RTL8221B
+and an MT7531 user port, including NAT. Wi-Fi, the cellular CCCI interface,
+IPv6, bridge switching and tagged or PPPoE paths are outside this hardware
+path. Software flow offload can still apply. The flowtable registration
+change corresponds to OpenWrt generic pending patch 701. Unsupported devices
+in a mixed table do not prevent Ethernet registration. Other errors still
+fail setup.
+
+The host uses PPE0 at FE + 0xc00, PSE port 3. Its table combines four-way
+hashing and 96-byte records with the earlier header layout and 14-bit
+timestamps. The board keeps its existing DMA and DSA tag settings.
+Attaching a hardware flowtable selects PPE delivery. Detaching a member
+flushes the shared rules to avoid stale NAT mappings. Detaching the last
+member restores direct PDMA delivery. The build checks the six input file
+hashes after the board overlay and before applying the zero-context patch.
+Review the offsets and refresh this manifest when updating the kernel.
+
+For a live check, run a bidirectional transfer between hosts on the two
+wired networks. Compare the number of packets reaching ingress counters
+placed before the flowtable hook against the number received by the hosts.
+A forward-chain counter alone cannot distinguish software from hardware
+offload. On the test board, Linux received 31 packets per direction during
+a 4300-request UDP echo test. All replies matched, both hardware entries
+bound, and both were removed when the table was deleted. TCP transfers
+also passed byte comparison. The test did not establish a higher peak
+throughput or validate operation at 2.5 Gbit/s.
