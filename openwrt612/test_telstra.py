@@ -42,7 +42,7 @@ esac
 . ./proto
 tprotected() { return 0; }
 tfail() { echo "$2"; }
-json_get_vars() { pdptype=$T_pdptype auth=$T_auth username=$T_username password=$T_password; }
+json_get_vars() { probe_target=$T_probe pdptype=$T_pdptype auth=$T_auth username=$T_username password=$T_password; }
 jsonfilter() { python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1][2:],""))' "$2"; }
 ip() { echo '1: ccmni1 inet 192.0.2.1/32 inet6 2001:db8::1/64'; }
 ping() { [ "$SUCCESS" = "$7" ]; }
@@ -104,7 +104,15 @@ ubus() { echo dynamic; }
             out = self.shell(ACTIVE=json.dumps({**call,**change}))
             self.assertEqual('--data_call_deact_apn' in (self.d/'calls').read_text(),bool(change))
             self.assertIn('monitor',out)
+        (self.d/'calls').write_text('')
         self.assertNotIn('reusing active call on ccmni1',self.shell(ACTIVE=json.dumps(call),SUCCESS=''))
+        self.assertIn('--data_call_deact_apn', (self.d/'calls').read_text())
+        monitor = 'proto_run_command() { echo "$5:$6"; }; proto_telstra_setup wan'
+        for success, seen in [('192.0.2.9', 1), ('', 0)]:
+            self.assertIn(f'{seen}:192.0.2.9', self.shell(monitor, ACTIVE=json.dumps(call),
+                          T_probe='192.0.2.9', SUCCESS=success))
+        (self.d/'ccmni1/carrier').write_text('0')
+        self.assertNotIn('reusing active call on ccmni1', self.shell(ACTIVE=json.dumps(call)))
 
     def test_credentials_need_hidden_arguments(self):
         login = dict(auth='chap', username='example', password='fixture')
@@ -132,6 +140,46 @@ ubus() { echo dynamic; }
                    'telstra_reachable ccmni1 ipv4v6 || true')
         self.assertEqual((self.d/'probes').read_text().split(), ['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111', '2001:4860:4860::8888'])
 
+    def test_optional_probe(self):
+        self.shell("""set -e
+. ./health.sh
+for a in 192.0.2.1 ::1 2001:db8::1 1:2:3:4:5:6:7:8 ::ffff:192.0.2.9; do
+    telstra_numeric "$a"
+done
+for a in '' -I bad.example 0x7f 01.2.3.4 256.0.0.1 1.2.3 1.2.3.4/32 '::1%lo' 1::2::3 1:::2 1:2:3:4:5:6:7::8 '::1 x'; do
+    if telstra_numeric "$a"; then exit 1; fi
+done
+ping() { echo "$5 $6 $7" >> probes; [ "$7" = 192.0.2.9 ]; }
+ping6() { echo "$5 $6 $7" >> probes; [ "$7" = 2001:db8::9 ]; }
+telstra_reachable ccmni1 ipv4v6 192.0.2.9
+test "$telstra_probe" = 192.0.2.9
+telstra_reachable ccmni1 ipv6 2001:db8::9
+test "$telstra_probe" = 2001:db8::9
+if telstra_reachable eth0 ipv4 192.0.2.9 ||
+    telstra_reachable ccmni1 ipv4 2001:db8::9 ||
+    telstra_reachable ccmni1 ipv6 192.0.2.9 ||
+    telstra_reachable ccmni1 ipv4 bad.example; then exit 1; fi
+""")
+        probes = (self.d/'probes').read_text().splitlines()
+        self.assertTrue(all(x.startswith('-I ccmni1 ') for x in probes))
+        self.assertEqual(len(probes), 14)
+
+    def test_first_success(self):
+        self.shell("""set -e
+. ./health.sh
+rx0=20; dead=0; SUCCESS=192.0.2.9
+telstra_data_check ccmni1 ipv4 192.0.2.9
+test "$probe_seen" = 1
+SUCCESS=
+telstra_data_check ccmni1 ipv4; test "$dead" = 1
+ping() { echo 21 > ccmni1/statistics/rx_packets; return 1; }
+telstra_data_check ccmni1 ipv4; test "$dead" = 0
+telstra_data_check ccmni1 ipv4; test "$dead" = 1
+if telstra_data_check ccmni1 ipv4; then exit 1; fi
+probe_seen=0; dead=0
+for n in 1 2 3 4; do telstra_data_check ccmni1 ipv4; test "$dead" = 0; done
+""")
+
     def test_watchdog(self):
         self.shell("""set -e
 . ./health.sh
@@ -140,6 +188,7 @@ telstra_registration MIPC_NW_REGISTER_STATE_SEARCHING; test "$lost" = 1
 telstra_registration MIPC_NW_REGISTER_STATE_HOME; test "$lost" = 0
 rx0=20; dead=1; telstra_data_check ccmni1 ipv4v6; test "$dead" = 0
 SUCCESS=2001:4860:4860::8888; telstra_data_check ccmni1 ipv6; test "$dead" = 0
+ip() { :; }
 SUCCESS=; telstra_data_check ccmni1 ipv4; test "$dead" = 1
 if telstra_data_check ccmni1 ipv4; then exit 1; fi
 echo 21 > ccmni1/statistics/rx_packets
@@ -147,6 +196,94 @@ telstra_data_check ccmni1 ipv4; test "$dead" = 0
 """)
 
 
+
+    def test_filtered_network(self):
+        self.shell("""set -e
+. ./health.sh
+rx0=20; dead=1; SUCCESS=
+ip() {
+    [ "$*" = "-o addr show dev ccmni1 scope global" ] || return 1
+    echo "$mock_addresses"
+}
+for mock_addresses in '3: ccmni1 inet 192.0.2.1/32' '3: ccmni1 inet6 2001:db8::1/64'; do
+    case "$mock_addresses" in *inet6*) family=ipv6; wrong=ipv4;; *) family=ipv4; wrong=ipv6;; esac
+    for target in "$family" ipv4v6; do
+        for n in 1 2 3 4; do telstra_data_check ccmni1 "$target"; test "$dead" = 0; done
+    done
+    telstra_link_lost ccmni1 "$wrong"
+done
+mock_addresses="3: ccmni1 inet6 2001:db8::1/64 scope global tentative "
+telstra_link_lost ccmni1 ipv6
+mock_addresses="3: ccmni1 inet 192.0.2.1/32"
+echo 0 >ccmni1/carrier
+telstra_data_check ccmni1 ipv4
+if telstra_data_check ccmni1 ipv4; then exit 1; fi
+echo 1 >ccmni1/carrier
+ip() { return 1; }
+telstra_data_check ccmni1 ipv4; test "$dead" = 0
+telstra_link_lost ccmni2 ipv4
+""")
+
+    def test_bandsteer_filtered(self):
+        src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
+        body = src[src.index("up() {"):src.index("# Measure only")]
+        loop = src[src.index("down=0; badrun=0; last_try="):]
+        setup = """
+. ./health.sh
+wanif() { echo ccmni1; }
+get() { echo ipv4; }
+sample() { :; }
+cur() { echo pref; }
+switch() { echo "$1"; }
+n=0
+sleep() { n=$((n+1)); [ "$n" -le 7 ]; }
+"""
+        self.assertEqual(self.shell(body + setup + loop, SUCCESS=''), [])
+        self.assertEqual(self.shell(body + setup + 'ip() { :; }\n' + loop, SUCCESS=''), ['all'])
+
+        once = setup + """
+badpct() { echo 0; }
+sleep() { n=$((n+1)); [ "$n" = 1 ] || SUCCESS=; [ "$n" -le 7 ]; }
+"""
+        self.assertEqual(self.shell(body + once + loop), ['all'])
+        extra = once + """
+get() { if [ "$1" = probe_target ]; then echo 192.0.2.9; else echo ipv4; fi; }
+ping() { [ "$7" = 192.0.2.9 ]; }
+"""
+        self.assertEqual(self.shell(body + extra + loop), [])
+        switch = src[src.index("switch() {"):src.index('log "running (prefers:')]
+        switch = switch.replace('/usr/sbin/telstra-bands', 'true')
+        self.shell(body + setup + switch + """
+uci() { :; }
+log() { :; }
+lte_bands() { :; }
+ifup() { :; }
+sleep() { :; }
+probe_seen=1; down=5; SUCCESS=
+switch all test
+test "$probe_seen:$down" = 0:0 || exit 1
+SUCCESS=8.8.8.8
+switch pref test
+test "$probe_seen" = 1
+""")
+        trial = setup + """
+cur() { echo all; }
+sleep() { n=$((n+1)); [ "$n" -le 1 ] || [ "$1" = 20 ]; }
+date() { echo 2000; }
+in_use() { return 1; }
+log() { :; }
+badpct() { [ "$n" = 1 ] && echo 10; }
+switch() { echo "$1"; SUCCESS=; }
+"""
+        trial_loop = loop.replace('1680', '1900')
+        self.assertEqual(self.shell(body + trial + trial_loop, SUCCESS=''), [])
+        self.assertEqual(self.shell(body + trial + trial_loop), ['pref', 'all'])
+        measured = trial + 'badpct() { if [ "$n" = 1 ]; then echo 10; else echo 1; fi; }\n'
+        self.assertEqual(self.shell(body + measured + trial_loop), ['pref', 'all'])
+        working = measured + 'switch() { echo "$1"; }\n'
+        self.assertEqual(self.shell(body + working + trial_loop), ['pref'])
+        worse = working.replace('else echo 1;', 'else echo 20;')
+        self.assertEqual(self.shell(body + worse + trial_loop), ['pref', 'all'])
 
     def test_bandsteer(self):
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
@@ -179,6 +316,7 @@ proto.renderFormOptions({taboption: (tab, type, key) => fields[key] = {
   depends(k, v) { this.conditions.push([k,v]); }
 }});
 assert.strictEqual(fields.pdptype.default, 'ipv4v6');
+assert.strictEqual(fields.probe_target.datatype, 'ipaddr("nomask")');
 assert.strictEqual(fields.auth.default, 'none');
 assert.deepStrictEqual(fields.pdptype.options.sort(), ['ipv4','ipv4v6','ipv6']);
 assert.deepStrictEqual(fields.auth.options.sort(), ['chap','none','pap']);

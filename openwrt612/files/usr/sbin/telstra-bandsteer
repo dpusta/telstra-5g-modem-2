@@ -5,7 +5,7 @@
 # prefers the other bands and falls back to all bands when they don't work:
 #   pref = network.wan.band_mask_pref, or the bands in "all" without the low ones
 #   all  = network.wan.band_mask_all, or what the modem had when band selection was switched on
-# On pref: back to all after 3 minutes without internet, or after 3 laggy checks in a row (5 minutes apart; never for
+# On pref: back to all after 3 minutes without a mobile link, or after 3 laggy checks in a row (5 minutes apart; never for
 # lag alone while the connection is in use). On all: every 30 minutes, when the connection has been quiet for 10
 # minutes, try pref and keep it only if it measures better. A switch restarts the mobile connection (about 30 s).
 #   telstra-bandsteer            run (the service)
@@ -72,16 +72,23 @@ wanif() { ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.l
 up() {
 	local dev
 	dev=$(wanif)
-	[ -n "$dev" ] && telstra_reachable "$dev" "$(get pdptype)"
+	[ -n "$dev" ] && telstra_reachable "$dev" "$(get pdptype)" "$(get probe_target)" || return 1
+	probe_seen=1
+}
+
+link_lost() {
+	local dev
+	dev=$(wanif)
+	[ -z "$dev" ] || telstra_link_lost "$dev" "$(get pdptype)"
 }
 
 # Measure only a responding destination on this uplink. Blocked ICMP
-# targets are not evidence of congestion. Skip an inconclusive trial.
+# targets are not evidence of congestion. Roll back an inconclusive trial.
 badpct() {
 	local dev family target
 	dev=$(wanif)
 	family=$(get pdptype)
-	[ -n "$dev" ] && telstra_reachable "$dev" "$family" || return 1
+	[ -n "$dev" ] && telstra_reachable "$dev" "$family" "$(get probe_target)" || return 1
 	target=${1:-$telstra_probe}
 	[ "$target" = "$telstra_probe" ] || return 1
 	fping -I "$dev" -C 40 -p 250 -t 1000 -q "$target" 2>&1 | awk '
@@ -104,17 +111,21 @@ switch() {
 	log "using $1 bands ($(lte_bands "$m")): $2"
 	uci set network.wan.band_mask="$m"; uci commit network
 	TELSTRA_WAIT=60 /usr/sbin/telstra-bands $m > /dev/null || log "telstra-bands failed"
+	probe_seen=0; down=0
 	ifup wan
 	n=0; until up || [ $n -ge 18 ]; do sleep 5; n=$((n + 1)); done
 }
 
 log "running (prefers: $(lte_bands "$PREF"); now on $(cur) bands)"
 # first try of the preferred bands 2 minutes after start (when on all bands)
-down=0; badrun=0; last_try=$(( $(date +%s) - 1680 )); last_check=0
+down=0; badrun=0; last_try=$(( $(date +%s) - 1680 )); last_check=0; probe_seen=0
 while sleep 25; do
 	sample
-	if ! up; then down=$((down + 1))
-		if [ $down -ge 6 ] && [ "$(cur)" = pref ]; then switch all "no internet for 3 minutes"; down=0; badrun=0; last_try=$(date +%s); fi
+	if ! up; then
+		badrun=0
+		[ "$probe_seen" = 1 ] || link_lost || { down=0; continue; }
+		down=$((down + 1))
+		if [ $down -ge 6 ] && [ "$(cur)" = pref ]; then switch all "no mobile link for 3 minutes"; down=0; badrun=0; last_try=$(date +%s); fi
 		continue
 	fi
 	down=0; now=$(date +%s)

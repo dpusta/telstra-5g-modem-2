@@ -32,7 +32,8 @@ telstra_reuse() {
 		[ "$(j v6_count)" -gt 0 ] 2>/dev/null &&
 			ip -6 -o addr show dev "$ifn" scope global | grep -q ' inet6 ' || return 1
 	fi
-	telstra_reachable "$ifn" "$pdptype" || return 1
+	telstra_link_lost "$ifn" "$pdptype" && return 1
+	telstra_reachable "$ifn" "$pdptype" "$probe_target" || return 1
 	cid="$previous"
 }
 
