@@ -57,6 +57,7 @@
 		#size-cells = <0>;
 
 		cpu0: cpu@0 {
+			#cooling-cells = <2>;
 			device_type = "cpu";
 			compatible = "arm,cortex-a55";
 			reg = <0x00>;
@@ -257,6 +258,15 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		cpufreq@11bc00 {
+			compatible = "mediatek,mt6890-mcupm-cpufreq";
+			reg = <0 0x0011bc00 0 0x1400>,
+			      <0 0x0c55fba0 0 0xa0>,
+			      <0 0x0c562000 0 0x1c>;
+			reg-names = "csram", "mbox1", "doorbell";
+			mediatek,apmixedsys = <&apmixedsys>;
+		};
 
 		topckgen: syscon@10000000 {
 			compatible = "mediatek,mt6890-topckgen", "mediatek,topckgen", "syscon";
@@ -1487,8 +1497,8 @@
 	};
 
 	/* Thermal zones as the stock tree. soc_max (sensor 0 = the hottest LVTS sensor) is polled every 100 ms;
-	 * stock's passive trips throttle CPU/GPU, which 6.12 cannot yet (no cpufreq / GPU driver), so only the
-	 * critical trip (orderly power-off at 115 C) is kept; above that the LVTS hardware reset fires at 117 C.
+	 * use the stock CPU passive target with step-wise cooling for the shared cluster. The critical trip
+	 * requests orderly power-off at 115 C; the LVTS hardware reset fires at 117 C.
 	 * The per-sensor zones are read on demand (no polling, no trips), as stock. */
 	thermal-zones {
 		soc_max {
@@ -1496,10 +1506,21 @@
 			polling-delay-passive = <50>;
 			thermal-sensors = <&lvts 0>;
 			trips {
+				soc_max_cpu: soc-max-cpu {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
 				soc_max_crit: soc-max-crit {
 					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&soc_max_cpu>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};

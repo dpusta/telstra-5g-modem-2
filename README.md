@@ -38,7 +38,8 @@ walks through the Linux 6.12 port trial by trial.
 | **Mobile data (5G/LTE)** | 5G NSA + LTE CA, **IPv4 + IPv6** (`/64` delegated to LAN), auto-reconnect, optional **automatic band selection** (Cellular page: avoids congested sub-1 GHz LTE bands, falls back to all bands by itself) | 5G NSA + LTE CA, IPv4 only |
 | **VPN & VLANs** | Built-in **WireGuard** + NEON ChaCha20/Poly1305, built-in **802.1Q VLANs** | Not included |
 | **Hardening** | `FORTIFY_SOURCE`, `INIT_ON_ALLOC_DEFAULT_ON`, `ZERO_CALL_USED_REGS`, `MODULE_SIG_FORCE`, `dmesg_restrict=1`, `vm.mmap_rnd_bits=24`, no `/dev/mem` or `debugfs`, **`procd-ujail` + `procd-seccomp`** | No namespaces/seccomp (4.19 kernel limits) |
-| **Thermals & Cooling** | Kernel LVTS (12 zones) + board NTCs + 5G PA MUTT cooler (no `thermal_core` needed) | Vendor `thermal_core` + kernel thermal zones |
+| **CPU scaling** | Linux CPUFreq with `schedutil`, 16 shared steps from 500 MHz to 2 GHz via MCUPM | Vendor MCUPM driver |
+| **Thermals & Cooling** | CPU passive cooling at 95 °C, MT6330 sensors, kernel LVTS (12 zones) + board NTCs + 5G PA MUTT cooler (no `thermal_core` needed) | Vendor `thermal_core` + kernel thermal zones |
 | **LuCI `sysupgrade`** | Slot A (`rootfs_a`, `telstra-meteor2-612-p28-v2`), keeps settings, checks kernel build ID and Wi-Fi module | Slot B (`rootfs_b`, `telstra-meteor2-p41-v1`), keeps settings |
 | **Shared features** | Official signed OpenWrt 25.12.7 packages, Cellular LuCI page, working antenna switch, board MACs from `nvcfg`, status LEDs + LIGHT/WPS/RESET buttons, boot guard + RAM rescue, storage RO locks, zero vendor remote access | Same |
 

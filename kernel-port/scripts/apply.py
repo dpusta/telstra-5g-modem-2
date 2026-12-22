@@ -1325,4 +1325,7 @@ sub_all(CC, "\t\tccmni->rx_gro_cnt++;\n\t\tnapi_gro_flush(ccmni->napi, false);\n
         "\t\tccmni->rx_gro_cnt++;\n\t\tnapi_gro_flush(ccmni->napi, false);\n"
         "\t\tgro_normal_list(ccmni->napi);\t/* apply.py 31 */\n")
 
+# MCUPM firmware owns the shared A55 clock and rails.
+append_line("drivers/cpufreq/Makefile", "obj-$(CONFIG_CPU_FREQ) += mt6890-mcupm.o", "mt6890-mcupm.o")
+
 print("apply: all edits present")

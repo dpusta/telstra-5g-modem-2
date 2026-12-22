@@ -655,7 +655,7 @@ Next: NAT so LAN clients use the 5G link (CONFIG_NETFILTER + nftables), Wi-Fi (P
   (also gives the PCIe PHYs their real segment cell = 2). golden_temp 60, counts ~35400. Board NTCs (vendor
   board_temp.c ported): 5 zones (soc_dram, nrpa, ltepa, rf, crystal; 1 s, critical 100 C), from the AP's TIA
   registers (sampled below Linux), pull-up calibration from 3 PMIC efuse bytes over SPMI. Idle: SoC 34-36 C, board 32-33 C.
-  Not yet: CPU/GPU passive cooling (no cpufreq/GPU driver), the PA NTCs' 82/90 C modem TX-duty coolers (vendor
+  At this stage the port still lacked CPU/GPU passive cooling, the PA NTCs' 82/90 C modem TX-duty coolers (vendor
   md_cooling), PMIC die temperatures (PMIC has its own over-temperature shutdown).
 - **5G reconnect** (modem.sh modem_keep/modem_watch/modem_down): watch as image 8's telstra-monitor + a data-path check
   (rx counter, else ping 1.1.1.1/8.8.8.8); 90 s without internet -> tear down, reconnect (10 s doubling to 5 min).
@@ -794,3 +794,23 @@ Slot A is still a one-try trial until committed (a restart before that returns t
   identical to Fibocom's official ones - and contain MediaTek's public SDK test key (all SDK keys are that one pair), so
   signatures prove nothing. No official copy of the 2024 build is public (Telstra updates over the air). Read-only
   check: one PDN defined (CID 0, IPv4v6, "internet"), only ccmni1 has ever carried traffic.
+
+### MT6890 CPU scaling in the 25.12.7 OpenWrt profile
+
+The four Cortex-A55 cores share one clock. LK boots at 1 GHz on the test
+unit. The port verifies the 16-entry firmware table and its terminator
+before sending DVFS_INIT on MCUPM mailbox 1. Only bit 1 is acknowledged.
+The table in CSRAM lists the highest rate first, but the firmware takes
+ascending indices at offset `0x37c`. Index 0 selects 500 MHz and 15 selects
+2 GHz. The initial 1 GHz rate has no exact entry, so the driver requests
+937 MHz before handing control to `schedutil`. The microcontroller chooses
+voltages and changes the PLL. Linux checks the resulting rate against
+ARMPLL_LL_CON2 and restores the previous request on timeout.
+
+Check `cpuinfo_cur_freq` (measured from the PLL), `scaling_available_frequencies`
+and `stats/time_in_state` under `/sys/devices/system/cpu/cpufreq/policy0/`.
+Rates are in kHz. A missing policy warrants checking the kernel log for
+`mt6890-mcupm` before assuming the CPU is running at any particular rate.
+The LVTS maximum zone uses step-wise CPU cooling at 95 °C with 2 °C hysteresis.
+The 115 °C critical trip remains unchanged. This does not enable CPU idle
+states or the vendor GPU governor. The netboot profile keeps CPUFreq disabled.
