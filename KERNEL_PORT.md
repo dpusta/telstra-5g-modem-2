@@ -929,8 +929,18 @@ Measured on one unit, 1 GbE port routed to a 2x2 5 GHz client:
 | --- | --- | --- |
 | UDP | 796 Mbit/s, 32% CPU | 927 Mbit/s, 5% CPU |
 | TCP, 4 streams | 775-783 Mbit/s, 30% CPU | 727-825 Mbit/s, 8% CPU |
-| Ping to another client meanwhile, average | 40-52 ms | 126-183 ms |
-| Same, worst | 256 ms | 942 ms |
+
+Average ping to other 5 GHz clients during a 4-stream TCP download, five runs:
+
+| | Software | WED |
+| --- | --- | --- |
+| Wi-Fi 6 client | 12-24 ms | 22-24 ms |
+| Wi-Fi 5, one-stream client | 97-143 ms | 331-515 ms |
+
+So the added delay depends on the client. The slow one is already slow without
+WED, and the cause is not known. The chip's own airtime fairness (VOW) gave
+227-412 ms there, which overlaps plain WED. Adding a 1536-packet limit gave
+309-344 ms. A 512-packet limit stopped all offloaded traffic.
 
 Three minutes of TCP (17 GB) arrived with matching checksums. Not tested:
 roaming, chip resets, both radios under load, long runs.
