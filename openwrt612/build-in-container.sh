@@ -66,6 +66,9 @@ cp -a $S/root/. $R/; (cd $S/root && find . -type f) | while read -r f; do chown 
 for s in 05telstra-data 06telstra-wifi 20telstra-antenna 21telstra-modem 96telstra-leds 97telstra-buttons 98telstra-tune 99telstra-bandsteer; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
 ln -sf ../init.d/telstra-modem "$R/etc/rc.d/K20telstra-modem"
 chmod 755 $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/etc/rc.button/lights $R/lib/netifd/proto/telstra.sh
+# The modem file service emits thousands of boot records. Change only the
+# first-boot default; keep saved system settings and log file limits intact.
+sed -i "/^[[:space:]]*set system[.]@system\\[-1\\][.]log_size='128'$/a\\		set system.@system[-1].log_buffer_size='512'" "$R/bin/config_generate"
 # no admin password at first start (the OpenWrt default; the owner sets one in LuCI); SSH only on the home network
 sed -i 's/^root:[^:]*:/root::/' "$R/etc/shadow"
 printf "config dropbear main\n\toption enable '1'\n\toption PasswordAuth 'on'\n\toption RootPasswordAuth 'on'\n\toption Port '22'\n\toption DirectInterface 'lan'\n" > "$R/etc/config/dropbear"

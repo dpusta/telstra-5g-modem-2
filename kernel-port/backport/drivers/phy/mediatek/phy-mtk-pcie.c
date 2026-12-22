@@ -51,6 +51,7 @@ struct mtk_pcie_phy {
 	void __iomem *sif_base;
 	void __iomem *ckm_base;
 	struct clk *pipe_clk;	/* pipe clock to mac */
+	int index;
 	enum phy_mode mode;
 };
 
@@ -80,6 +81,7 @@ static int pcie_fetch_efuse_scatter(struct mtk_pcie_phy *pcie_phy)
 		ret = nvmem_device_read(nvmem_dev, efuse_field_offset[i],
 					   EFUSE_FIELD_SIZE, &efuse_addr[i]);
 		if (ret != EFUSE_FIELD_SIZE) {
+			nvmem_device_put(nvmem_dev);
 			dev_warn(pcie_phy->dev, "pcie efuse val is error\n");
 			return -EINVAL;
 		}
@@ -137,7 +139,7 @@ static int pcie_fetch_efuse_unify(struct mtk_pcie_phy *pcie_phy)
 	unsigned int efuse_index_offset = 0;
 	int ret;
 
-	switch (pcie_phy->phy->id) {
+	switch (pcie_phy->index) {
 	case PCIE_PHY_1_NUM:
 		efuse_index_offset = PCIE_EFSUE_P1_INDEX;
 		break;
@@ -161,6 +163,7 @@ static int pcie_fetch_efuse_unify(struct mtk_pcie_phy *pcie_phy)
 	ret = nvmem_device_read(nvmem_dev, efuse_index_offset,
 				 EFUSE_FIELD_SIZE, &efuse_addr);
 	if (ret != EFUSE_FIELD_SIZE) {
+		nvmem_device_put(nvmem_dev);
 		dev_warn(pcie_phy->dev, "pcie efuse val is error\n");
 		return -EINVAL;
 	}
@@ -186,7 +189,7 @@ static int pcie_fetch_efuse_unify(struct mtk_pcie_phy *pcie_phy)
 	writel(val, pcie_phy->sif_base + PEXTP_GLB_00_RG);
 
 	/* portB is two lanes */
-	if (pcie_phy->phy->id == 1) {
+	if (pcie_phy->index == 1) {
 		/* PEXTP_13C_RG[3:0] LN1 RX impedance selection */
 		val = readl(pcie_phy->sif_base + PEXTP_13C_RG);
 		val = (val & ~GENMASK(3, 0)) |
@@ -211,7 +214,7 @@ static int pcie_fetch_efuse_unify(struct mtk_pcie_phy *pcie_phy)
 	return 0;
 }
 
-static int mtk_pcie_phy_init(struct phy *phy)
+static int mtk_pcie_phy_calibrate(struct phy *phy)
 {
 	struct mtk_pcie_phy *pcie_phy = phy_get_drvdata(phy);
 	struct device *dev = pcie_phy->dev;
@@ -227,13 +230,13 @@ static int mtk_pcie_phy_init(struct phy *phy)
 	}
 
 	if (pcie_phy->mode == PHY_MODE_PCIE_RC) {
-		if (pcie_phy->phy->id == PCIE_PHY_0_NUM) {
+		if (pcie_phy->index == PCIE_PHY_0_NUM) {
 			err = pcie_fetch_efuse_scatter(pcie_phy);
 			if (err)
 				return -EINVAL;
 		}
 
-		if (pcie_phy->phy->id > PCIE_PHY_0_NUM) {
+		if (pcie_phy->index > PCIE_PHY_0_NUM) {
 			err = pcie_fetch_efuse_unify(pcie_phy);
 			if (err)
 				return -EINVAL;
@@ -248,7 +251,9 @@ static int mtk_pcie_phy_power_on(struct phy *phy)
 	struct mtk_pcie_phy *pcie_phy = phy_get_drvdata(phy);
 	int val, ret;
 
-	pm_runtime_get_sync(pcie_phy->dev);
+	ret = pm_runtime_resume_and_get(pcie_phy->dev);
+	if (ret < 0)
+		return ret;
 
 	if (pcie_phy->mode == PHY_MODE_PCIE_RC) {
 		val = readl(pcie_phy->ckm_base + PCIE_PHY_CKM_REG04);
@@ -261,6 +266,7 @@ static int mtk_pcie_phy_power_on(struct phy *phy)
 	if (pcie_phy->pipe_clk) {
 		ret = clk_prepare_enable(pcie_phy->pipe_clk);
 		if (ret) {
+			pm_runtime_put_sync(pcie_phy->dev);
 			dev_err(pcie_phy->dev, "failed to enable pipe_clk\n");
 			return ret;
 		}
@@ -296,7 +302,7 @@ static int mtk_pcie_phy_set_mode(struct phy *phy, enum phy_mode mode)
 }
 
 static const struct phy_ops mtk_pcie_phy_ops = {
-	.init		= mtk_pcie_phy_init,
+	.calibrate	= mtk_pcie_phy_calibrate,
 	.exit		= mtk_pcie_phy_exit,
 	.power_on	= mtk_pcie_phy_power_on,
 	.power_off	= mtk_pcie_phy_power_off,
@@ -327,13 +333,14 @@ static int mtk_pcie_phy_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	pcie_phy->dev = dev;
-	pcie_phy->pipe_clk = devm_clk_get(pcie_phy->dev, "pipe_clk");
-	if (IS_ERR(pcie_phy->pipe_clk)) {
-		dev_warn(dev, "pcie pipe_clk not found\n");
-		pcie_phy->pipe_clk = NULL;
-	}
+	/* Generic PHY IDs also include USB and change with probe order. */
+	pcie_phy->index = of_alias_get_id(dev->of_node, "pciephy");
+	if (pcie_phy->index < 0 || pcie_phy->index > PCIE_PHY_3_NUM)
+		return -EINVAL;
 
-	pm_runtime_enable(pcie_phy->dev);
+	pcie_phy->pipe_clk = devm_clk_get_optional(dev, "pipe_clk");
+	if (IS_ERR(pcie_phy->pipe_clk))
+		return PTR_ERR(pcie_phy->pipe_clk);
 
 	reg_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "phy-sif");
 	pcie_phy->sif_base = devm_ioremap_resource(dev, reg_res);
@@ -349,6 +356,7 @@ static int mtk_pcie_phy_probe(struct platform_device *pdev)
 		return PTR_ERR(pcie_phy->ckm_base);
 	}
 
+	devm_pm_runtime_enable(dev);
 	platform_set_drvdata(pdev, pcie_phy);
 
 	pcie_phy->phy = devm_phy_create(dev, dev->of_node, &mtk_pcie_phy_ops);

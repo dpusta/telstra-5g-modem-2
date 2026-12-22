@@ -885,7 +885,7 @@ static int mtk_pcie_clk_init(struct mtk_pcie_port *port)
 		return 0;
 	}
 
-	port->clks = devm_kzalloc(dev, port->num_clks, GFP_KERNEL);
+	port->clks = devm_kcalloc(dev, port->num_clks, sizeof(*port->clks), GFP_KERNEL);
 	if (!port->clks)
 		return -ENOMEM;
 
@@ -895,8 +895,10 @@ static int mtk_pcie_clk_init(struct mtk_pcie_port *port)
 
 		clk = of_clk_get(np, i);
 		if (IS_ERR(clk)) {
-			while (--i >= 0)
+			while (--i >= 0) {
+				clk_disable_unprepare(port->clks[i]);
 				clk_put(port->clks[i]);
+			}
 			return PTR_ERR(clk);
 		}
 
@@ -951,8 +953,9 @@ static int mtk_pcie_power_up(struct mtk_pcie_port *port)
 	reset_control_deassert(port->phy_reset);
 
 	if (port->phy != NULL) {
-		if (port->port_num >= 0)
-			port->phy->id = port->port_num;
+		err = phy_init(port->phy);
+		if (err)
+			goto err_phy_init;
 
 		err = phy_set_mode(port->phy, PHY_MODE_PCIE_RC);
 		if (err) {
@@ -966,9 +969,10 @@ static int mtk_pcie_power_up(struct mtk_pcie_port *port)
 			goto err_phy_on;
 		}
 
-		err = phy_init(port->phy);
+		/* Read and apply trim only after the PHY registers are powered. */
+		err = phy_calibrate(port->phy);
 		if (err)
-			dev_notice(dev, "failed to initialize phy impedance select, follow the default\n");
+			goto err_mac_rst;
 	}
 
 	port->mac_reset = devm_reset_control_get_optional_exclusive(dev,
@@ -982,7 +986,9 @@ static int mtk_pcie_power_up(struct mtk_pcie_port *port)
 
 	/* mac power on and enable transaction layer clocks */
 	pm_runtime_enable(dev);
-	pm_runtime_get_sync(dev);
+	err = pm_runtime_resume_and_get(dev);
+	if (err < 0)
+		goto err_pm;
 
 	err = mtk_pcie_clk_init(port);
 	if (err) {
@@ -994,6 +1000,7 @@ static int mtk_pcie_power_up(struct mtk_pcie_port *port)
 
 err_clk_init:
 	pm_runtime_put_sync(dev);
+err_pm:
 	pm_runtime_disable(dev);
 	reset_control_assert(port->mac_reset);
 err_mac_rst:
@@ -1001,6 +1008,7 @@ err_mac_rst:
 err_phy_mode:
 err_phy_on:
 	phy_exit(port->phy);
+err_phy_init:
 	reset_control_assert(port->phy_reset);
 
 	return err;

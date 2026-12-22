@@ -82,6 +82,8 @@ static const struct {
 	{ 0x169b, 0x7f, "BUCK_VRFDIG_OP_MODE_1" },
 };
 
+#include "m2-mt6330-cal.h"
+
 static int m2_mt6330_probe(struct spmi_device *sdev)
 {
 	bool apply = of_property_read_bool(sdev->dev.of_node, "telstra,apply-stock");
@@ -112,6 +114,11 @@ static int m2_mt6330_probe(struct spmi_device *sdev)
 	}
 	dev_info(&sdev->dev, "%u of %zu RF/modem power-control registers differed from stock%s\n", diff,
 		 ARRAY_SIZE(m2_mt6330_stock), apply ? (set == diff ? ", all set to stock" : ", NOT all set") : "");
+	if (of_property_read_bool(sdev->dev.of_node, "telstra,die-sensors")) {
+		ret = m2_die_register(sdev);
+		if (ret)
+			dev_warn(&sdev->dev, "PMIC temperature sensors unavailable: %d\n", ret);
+	}
 	return 0;
 }
 

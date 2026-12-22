@@ -17,7 +17,7 @@ static const char *allow[] = {
 	"AT+EBAND?", "AT+ERFTX?", "AT+ESBP?", "AT+ECCINFO?", "AT+EOPS?",
 	/* Explicit FG360 status queries. Never accept arbitrary EDMFAPP subcommands. */
 	"AT+EDMFAPP=6,4", "AT+EDMFAPP=6,9", "AT+EDMFAPP=6,10", "AT+CIREG?",
-	"AT+CPMS?", "AT+CMGF?", "AT+CUSD?",
+	"AT+CPMS?", "AT+CPMS=?", "AT+CNMI?", "AT+CMGF?", "AT+CUSD?",
 	"AT+EPBSEH=?", "AT+EMMCHLCK?", "AT+EMMCHLCK=?", "AT+E5GOPT?",
 	/* Sensitive identifiers, for explicit requests only. Keep out of public status and diagnostic logs. */
 	"AT+CCID", "AT+EDMFAPP=6,3", "AT+C5GQOSRDP=1", "AT+C5GQOSRDP=2",

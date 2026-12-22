@@ -37,6 +37,27 @@ def image(args=ARGS, board='telstra,meteor2', gps=True):
 
 
 class Pair(unittest.TestCase):
+    def test_band_permissions_in_squashfs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'root'
+            tools = [root / folder / 'telstra-bands' for folder in ('usr/sbin', 'usr/libexec/telstra')]
+            for tool in tools:
+                tool.parent.mkdir(parents=True)
+                tool.write_text('test')
+                tool.chmod(0o755)
+            for i, bad in enumerate([None, *tools]):
+                if bad:
+                    bad.chmod(0o644)
+                image_file = Path(tmp) / str(i)
+                subprocess.run(['mksquashfs', root, image_file, '-quiet', '-no-progress'], check=True)
+                if bad:
+                    with self.assertRaisesRegex(SystemExit, 'non-executable'):
+                        PAIR['check_band_tools'](image_file)
+                    bad.chmod(0o755)
+                else:
+                    PAIR['check_band_tools'](image_file)
+        self.assertTrue((HERE / 'files/usr/sbin/telstra-bands').stat().st_mode & 0o100)
+
     def test_alignment(self):
         image = struct.pack('<IIQQQ24x4sI', 0xd503201f, 0x1400000f, 0,
                             0x200000, 10, b'ARMd', 0) + b'kernel'

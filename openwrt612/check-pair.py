@@ -15,6 +15,13 @@ def require(ok, message):
         raise SystemExit(message)
 
 
+def check_band_tools(rootfs):
+    for name in ('usr/sbin/telstra-bands', 'usr/libexec/telstra/telstra-bands'):
+        entries = subprocess.check_output(['unsquashfs', '-ll', str(rootfs), name], text=True)
+        require(any(line.startswith('-rwx') and line.endswith('/' + name)
+                    for line in entries.splitlines()), f'Missing or non-executable {name}')
+
+
 def checked(path, mib):
     require(path.stat().st_size == mib * 1024**2, f'Wrong size: {path}')
     with path.open('rb') as stream:
@@ -88,6 +95,7 @@ def main():
     def read(name):
         return subprocess.check_output(['unsquashfs', '-cat', str(args.rootfs), name])
 
+    check_band_tools(args.rootfs)
     require(read('etc/telstra-kernel.sha256').strip() == hashlib.sha256(notes).hexdigest().encode(),
             'Rootfs was built for a different kernel')
     require(b'OpenWrt 25.12.7, Linux 6.12.122' in read('etc/telstra-build')

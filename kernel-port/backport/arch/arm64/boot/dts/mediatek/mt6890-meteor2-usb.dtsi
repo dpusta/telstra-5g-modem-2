@@ -27,7 +27,7 @@
 			compatible = "mediatek,generic-tphy-v2";
 			#address-cells = <2>;
 			#size-cells = <2>;
-			ranges;
+			ranges = <0 0x11e30000 0 0x11e30000 0 0x1000>;
 
 			u2port0: usb-phy@11e30000 {
 				reg = <0 0x11e30000 0 0x700>;

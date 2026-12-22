@@ -33,6 +33,9 @@
 
 	aliases {
 		serial0 = &uart0;
+		pciephy0 = &pciephy0;
+		pciephy1 = &pciephy1;
+		pciephy2 = &pciephy2;
 		mmc0 = &mmc0;	/* the eMMC is always mmcblk0 (root=/dev/mmcblk0p28 for the OpenWrt system) */
 	};
 
@@ -231,6 +234,22 @@
 		};
 	};
 
+	/* the stock tree's "mediatek,clk-bring-up" node: infra bus and
+	 * modem clocks the vendor kernel switches on and keeps on
+	 * (driver: drivers/clk/mediatek/clk-bringup-mt6890.c) */
+	clk-bring-up {
+		compatible = "mediatek,clk-bring-up";
+		clocks = <&infracfg_ao CLK_IFRAO_RG_133M_CLDMA_TOP>,
+			 <&infracfg_ao CLK_IFRAO_CLDMA_BCLK>,
+			 <&infracfg_ao CLK_IFRAO_133M_MCLK_CK>,
+			 <&infracfg_ao CLK_IFRAO_66M_MCLK_CK>,
+			 <&infracfg_ao CLK_IFRAO_66M_PERI_BUS_MCLK_CK>,
+			 <&infracfg_ao CLK_IFRAO_RG_MMW_DPMAIF_TOP_CK>,
+			 <&infracfg_ao CLK_IFRAO_DPMAIF_MAIN>,
+			 <&infracfg_ao CLK_IFRAO_DEBUGSYS>,
+			 <&infracfg_ao CLK_IFRAO_AES>;
+	};
+
 	soc {
 		/* simple-bus: without it Linux never creates the devices below (first boot, 2026-12-03:
 		 * the kernel ran, but no driver bound and only lo existed) */
@@ -338,7 +357,7 @@
 				};
 			};
 
-			mmc0_pins_uhs: mmc0@0 {
+			mmc0_pins_uhs: mmc0-uhs-pins {
 				pins_cmd_dat {
 					pinmux = <0x3501 0x3401 0x3301 0x3201 0x2e01 0x2d01 0x2c01 0x2b01 0x3001>;
 					input-enable;
@@ -447,22 +466,6 @@
 			compatible = "mediatek,mt6890-dvfsrc";
 			reg = <0 0x10012000 0 0x1000>;
 			mediatek,vcore-level = <3>;
-		};
-
-		/* the stock tree's "mediatek,clk-bring-up" node: infra bus and
-		 * modem clocks the vendor kernel switches on and keeps on
-		 * (driver: drivers/clk/mediatek/clk-bringup-mt6890.c) */
-		clk-bring-up {
-			compatible = "mediatek,clk-bring-up";
-			clocks = <&infracfg_ao CLK_IFRAO_RG_133M_CLDMA_TOP>,
-				 <&infracfg_ao CLK_IFRAO_CLDMA_BCLK>,
-				 <&infracfg_ao CLK_IFRAO_133M_MCLK_CK>,
-				 <&infracfg_ao CLK_IFRAO_66M_MCLK_CK>,
-				 <&infracfg_ao CLK_IFRAO_66M_PERI_BUS_MCLK_CK>,
-				 <&infracfg_ao CLK_IFRAO_RG_MMW_DPMAIF_TOP_CK>,
-				 <&infracfg_ao CLK_IFRAO_DPMAIF_MAIN>,
-				 <&infracfg_ao CLK_IFRAO_DEBUGSYS>,
-				 <&infracfg_ao CLK_IFRAO_AES>;
 		};
 
 		/* SPM power controller. Only the four SGMII domains are
@@ -983,7 +986,7 @@
 		dqopen = <0x870 0x100000 0x14 0x870 0x100000 0x14>;
 	};
 
-	mddriver {
+	mddriver@10209000 {
 		compatible = "mediatek,mddriver";
 		mediatek,mdhif_type = <0x02>;
 		mediatek,md_id = <0x00>;
@@ -1077,6 +1080,7 @@
 			compatible = "telstra,meteor2-mt6330-lp";
 			reg = <0x4 SPMI_USID>;
 			telstra,apply-stock;
+			telstra,die-sensors;
 		};
 
 	};
@@ -1227,7 +1231,7 @@
 
 	/* Board NTCs (stock): PMIC AUXADC results mirrored in the AP's TIA registers; temperature table as stock
 	 * (pairs of m-degC, ohm). Calibrated from the PMIC efuse over SPMI (pmic_auxadc = the MT6330). */
-	tboard_thermistor1: thermal-ntc1 {	/* SoC/DRAM */
+	tboard_thermistor1: thermal-ntc1@1001c0d4 {	/* SoC/DRAM */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0d4 0x00 0x04>;
@@ -1278,7 +1282,7 @@
 		>;
 	};
 
-	tboard_thermistor2: thermal-ntc2 {	/* NR PA */
+	tboard_thermistor2: thermal-ntc2@1001c0d8 {	/* NR PA */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0d8 0x00 0x04>;
@@ -1329,7 +1333,7 @@
 		>;
 	};
 
-	tboard_thermistor3: thermal-ntc3 {	/* LTE PA */
+	tboard_thermistor3: thermal-ntc3@1001c0dc {	/* LTE PA */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0dc 0x00 0x04>;
@@ -1380,7 +1384,7 @@
 		>;
 	};
 
-	tboard_thermistor4: thermal-ntc4 {	/* RF */
+	tboard_thermistor4: thermal-ntc4@1001c0e0 {	/* RF */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0e0 0x00 0x04>;
@@ -1431,7 +1435,7 @@
 		>;
 	};
 
-	tboard_thermistor5: thermal-ntc5 {	/* crystal */
+	tboard_thermistor5: thermal-ntc5@1001c0cc {	/* crystal */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0cc 0x00 0x04>;

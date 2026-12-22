@@ -902,6 +902,7 @@ append_line("drivers/soc/mediatek/Makefile", "obj-y += meteor2-ramlog.o", "meteo
 append_line("drivers/soc/mediatek/Makefile", "obj-y += mtk-dvfsrc-mt6890.o", "mtk-dvfsrc-mt6890.o")
 # MT6330 RF/modem rails under hardware control as on stock (backport/drivers/soc/mediatek/m2-mt6330-lp.c)
 append_line("drivers/soc/mediatek/Makefile", "obj-$(CONFIG_SPMI) += m2-mt6330-lp.o", "m2-mt6330-lp.o")
+append_line("drivers/soc/mediatek/Makefile", "obj-$(CONFIG_SPMI) += m2-mt6330-die.o", "m2-mt6330-die.o")
 
 # ---------------------------------------------------------------------------
 # 20. TEMPORARY bring-up stage markers through the hardware watchdog (TOPRGU 0x10007000; WDT_LENGTH +0x04 =

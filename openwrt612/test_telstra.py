@@ -193,6 +193,13 @@ void *mipc_msg_get_val_ptr(void *r, uint16_t t, uint16_t *n) {
             self.assertEqual(proc.returncode,code,proc.stderr)
             if not code:
                 self.assertEqual(proc.stdout.count(b'OK'),2)
+        proc = subprocess.run(['./at', 'AT+CPMS=?', 'AT+CNMI?'], cwd=self.d, capture_output=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout.count(b'OK'), 2)
+        for command in ('AT+CPMS="ME"', 'AT+CNMI=2,1', 'AT+CPMS=?;AT+CMGD=1'):
+            proc = subprocess.run(['./at', command], cwd=self.d, capture_output=True)
+            self.assertEqual(proc.returncode, 3)
+            self.assertFalse(proc.stdout)
         proc = subprocess.run(['./at','AT+ERAT?','AT+CFUN=0'],cwd=self.d,capture_output=True)
         self.assertEqual(proc.returncode,3)
         self.assertFalse(proc.stdout)
