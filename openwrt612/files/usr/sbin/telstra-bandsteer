@@ -7,7 +7,7 @@
 #   all  = network.wan.band_mask_all, or what the modem had when band selection was switched on
 # On pref: back to all after 3 minutes without a mobile link, or after 3 laggy checks in a row (5 minutes apart; never for
 # lag alone while the connection is in use). On all: every 30 minutes, when the connection has been quiet for 10
-# minutes, try pref and compare if measurements remain available. A switch restarts the mobile connection (about 30 s).
+# minutes, try pref and keep it only if it measures better. A switch restarts the mobile connection (about 30 s).
 #   telstra-bandsteer            run (the service)
 #   telstra-bandsteer --status   JSON for the Cellular page
 #   telstra-bandsteer --enable / --disable
@@ -82,7 +82,7 @@ link_lost() {
 }
 
 # Measure only a responding destination on this uplink. Blocked ICMP
-# targets are not evidence of congestion. Skip an inconclusive trial.
+# targets are not evidence of congestion. Roll back an inconclusive trial.
 badpct() {
 	local dev family target
 	dev=$(wanif)
@@ -141,12 +141,8 @@ while sleep 25; do
 		probe=$telstra_probe
 		before=$(badpct "$probe") || continue
 		switch pref "trying them (all bands: ${before}% of pings lost or over 100 ms)"
-		sleep 20
-		after=$(badpct "$probe") || {
-			if link_lost; then switch all "mobile link lost"; else log "measurement unavailable; keeping current bands"; fi
-			continue
-		}
-		if ! link_lost && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"
+		sleep 20; after=$(badpct "$probe") || { switch all "measurement unavailable"; continue; }
+		if up && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"
 		else switch all "preferred bands were not better (${after}% vs ${before}%)"; fi
 		last_check=$(date +%s)
 	fi

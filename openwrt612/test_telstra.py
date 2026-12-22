@@ -159,18 +159,18 @@ telstra_data_check ccmni1 ipv4; test "$dead" = 0
 rx0=20; dead=1; SUCCESS=
 ip() {
     [ "$*" = "-o addr show dev ccmni1 scope global" ] || return 1
-    echo "$addresses"
+    echo "$mock_addresses"
 }
-for addresses in '3: ccmni1 inet 192.0.2.1/32' '3: ccmni1 inet6 2001:db8::1/64'; do
-    case "$addresses" in *inet6*) family=ipv6; wrong=ipv4;; *) family=ipv4; wrong=ipv6;; esac
+for mock_addresses in '3: ccmni1 inet 192.0.2.1/32' '3: ccmni1 inet6 2001:db8::1/64'; do
+    case "$mock_addresses" in *inet6*) family=ipv6; wrong=ipv4;; *) family=ipv4; wrong=ipv6;; esac
     for target in "$family" ipv4v6; do
         for n in 1 2 3 4; do telstra_data_check ccmni1 "$target"; test "$dead" = 0; done
     done
     telstra_link_lost ccmni1 "$wrong"
 done
-addresses="3: ccmni1 inet6 2001:db8::1/64 scope global tentative "
+mock_addresses="3: ccmni1 inet6 2001:db8::1/64 scope global tentative "
 telstra_link_lost ccmni1 ipv6
-addresses="3: ccmni1 inet 192.0.2.1/32"
+mock_addresses="3: ccmni1 inet 192.0.2.1/32"
 echo 0 >ccmni1/carrier
 telstra_data_check ccmni1 ipv4
 if telstra_data_check ccmni1 ipv4; then exit 1; fi
@@ -207,8 +207,14 @@ badpct() { [ "$n" = 1 ] && echo 10; }
 switch() { echo "$1"; SUCCESS=; }
 """
         trial_loop = loop.replace('1680', '1900')
-        self.assertEqual(self.shell(body + trial + trial_loop), ['pref'])
-        self.assertEqual(self.shell(body + trial + 'ip() { :; }\n' + trial_loop), ['pref', 'all'])
+        self.assertEqual(self.shell(body + trial + trial_loop, SUCCESS=''), [])
+        self.assertEqual(self.shell(body + trial + trial_loop), ['pref', 'all'])
+        measured = trial + 'badpct() { if [ "$n" = 1 ]; then echo 10; else echo 1; fi; }\n'
+        self.assertEqual(self.shell(body + measured + trial_loop), ['pref', 'all'])
+        working = measured + 'switch() { echo "$1"; }\n'
+        self.assertEqual(self.shell(body + working + trial_loop), ['pref'])
+        worse = working.replace('else echo 1;', 'else echo 20;')
+        self.assertEqual(self.shell(body + worse + trial_loop), ['pref', 'all'])
 
     def test_bandsteer(self):
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
