@@ -21,7 +21,9 @@ for d in /sys/class/net/ccmni*; do
 	[ -d "$d" ] || continue
 	dev=${d##*/}
 	set_rps "$dev" 4
-	tc qdisc replace dev "$dev" root fq_codel 2>/dev/null
+	# Wi-Fi reloads run this too: keep a shaper the owner has set
+	tc qdisc show dev "$dev" root 2>/dev/null | grep -qE "^qdisc (cake|htb|hfsc|tbf) " ||
+		tc qdisc replace dev "$dev" root fq_codel 2>/dev/null
 done
 set_rps phy0-ap0 4
 set_rps phy1-ap0 8
