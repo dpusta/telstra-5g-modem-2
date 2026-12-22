@@ -50,14 +50,21 @@ walks through the Linux 6.12 port trial by trial.
 
 ## Matching build artifacts
 
-Build from source using a fresh kernel volume. Previous release assets for
-6.12.118 cannot be combined with the 6.12.122 modules. Keep the module signing
+The prebuilt kernel is Linux 6.12.122 for OpenWrt 25.12.7
+([`v25.12.7-6.12-owrt16`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.7-6.12-owrt16)).
+To use it instead of compiling the kernel, check out that tag, unpack its
+`build-kit` archive in the root of this repo and skip step 1 of the 6.12 build
+below. It only holds the kernel, DTB, Wi-Fi modules, config, build ID and public
+module certificate: the root filesystem is still built from your own router.
+
+Kernel, modules and root filesystem must come from the same build. A new kernel
+does not load older modules, so do not mix releases or update only the kernel.
+If you build from source, use a fresh kernel volume and keep the module signing
 key private. Re-run setup when upgrading the SDK or changing MIPC sources.
 
-The last prebuilt kernel is Linux 6.12.118 for OpenWrt 25.12.6
-([`v25.12.6-6.12-owrt15`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.6-6.12-owrt15)).
-Use it, and any 25.12.6 image, with the scripts from that tag
-(`git checkout v25.12.6-6.12-owrt15`): the install scripts here wait for 25.12.7
+For OpenWrt 25.12.6, use
+[`v25.12.6-6.12-owrt15`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.6-6.12-owrt15)
+with the scripts from that tag: the install scripts here wait for 25.12.7
 and would report a working 25.12.6 system as not started.
 
 Because the OpenWrt rootfs images copy 6 vendor modem daemons and 10 libraries (and, for 4.19, vendor kernel modules and the 2.5G PHY program `aqrd` with its 2 firmware files)
