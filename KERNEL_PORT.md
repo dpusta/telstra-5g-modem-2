@@ -812,5 +812,28 @@ and `stats/time_in_state` under `/sys/devices/system/cpu/cpufreq/policy0/`.
 Rates are in kHz. A missing policy warrants checking the kernel log for
 `mt6890-mcupm` before assuming the CPU is running at any particular rate.
 The LVTS maximum zone uses step-wise CPU cooling at 95 °C with 2 °C hysteresis.
-The 115 °C critical trip remains unchanged. This does not enable CPU idle
-states or the vendor GPU governor. The netboot profile keeps CPUFreq disabled.
+The 115 °C critical trip remains unchanged. The vendor GPU governor is
+not enabled. Netboot keeps CPUFreq and CPUIdle disabled.
+
+### Per-core idle in the 25.12.7 OpenWrt profile
+
+The Linux PSCI idle driver and the menu governor choose between WFI and
+`cpu-sleep` independently on each Cortex-A55. The latter uses the MT6890
+CPU-level suspend request (`0x00010001`). The stock device tree specifies
+50 µs entry, 100 µs exit and 1600 µs minimum residency. The local timer
+stops, so Linux must arrange a broadcast wakeup. Cluster and system suspend
+are omitted because those paths require additional platform coordination.
+
+After boot, run this twice with a quiet interval in between. Check that
+`usage` and `time` (microseconds) increase on each core and inspect
+`rejected` for failed transitions. The counters describe Linux idle
+transitions, not measured power consumption.
+
+```sh
+cd /sys/devices/system/cpu
+cat cpuidle/current_driver cpuidle/current_governor_ro
+for s in cpu?/cpuidle/state1; do
+    echo "$s"
+    cat "$s/name" "$s/usage" "$s/time" "$s/rejected"
+done
+```

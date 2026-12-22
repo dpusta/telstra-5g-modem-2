@@ -56,12 +56,27 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
+		/* MT6890 CPU-only suspend. Keep the shared cluster powered. */
+		idle-states {
+			entry-method = "arm,psci";
+
+			cpu_sleep: cpu-sleep {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				entry-latency-us = <50>;
+				exit-latency-us = <100>;
+				min-residency-us = <1600>;
+			};
+		};
+
 		cpu0: cpu@0 {
 			#cooling-cells = <2>;
 			device_type = "cpu";
 			compatible = "arm,cortex-a55";
 			reg = <0x00>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>; /* as in the stock DT */
 		};
 
@@ -70,6 +85,7 @@
 			compatible = "arm,cortex-a55";
 			reg = <0x100>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>;
 		};
 
@@ -78,6 +94,7 @@
 			compatible = "arm,cortex-a55";
 			reg = <0x200>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>;
 		};
 
@@ -86,6 +103,7 @@
 			compatible = "arm,cortex-a55";
 			reg = <0x300>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>;
 		};
 	};
