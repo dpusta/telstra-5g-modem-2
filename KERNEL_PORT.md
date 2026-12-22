@@ -898,3 +898,39 @@ a 4300-request UDP echo test. All replies matched, both hardware entries
 bound, and both were removed when the table was deleted. TCP transfers
 also passed byte comparison. The test did not establish a higher peak
 throughput or validate operation at 2.5 Gbit/s.
+
+### Wi-Fi offload (WED), experimental and off by default
+
+`mt6890-wed.patch` lets the PPE send routed IPv4 TCP/UDP from a wired port
+straight to an MT7915 client. The two WED units have the MT7986 register
+layout, so mainline's version 2 code drives them. PPE entries are a mix: port
+bit 3 is bit 14, the ring index bits 16:15, and the station goes into the
+separate `winfo` word. Wi-Fi to wired stays on the CPU, so no WO firmware is
+needed.
+
+It does not help 5G traffic, or wired and Wi-Fi devices in the same bridge:
+only traffic routed from a wired port uses it. Offloaded traffic also skips
+CAKE and mac80211's airtime fairness.
+
+To try it, reload the driver over a wired connection. Wi-Fi drops meanwhile,
+and a restart undoes it:
+
+```sh
+wifi down; rmmod mt7915e
+insmod /lib/modules/$(uname -r)/mt7915e.ko wed_enable=1; sleep 5; wifi up
+```
+
+Then a flowtable with `flags offload` has to include the wired port and the AP
+interface (hardware flow offloading in LuCI should add both).
+
+Measured on one unit, 1 GbE port routed to a 2x2 5 GHz client:
+
+| | Software | WED |
+| --- | --- | --- |
+| UDP | 796 Mbit/s, 32% CPU | 927 Mbit/s, 5% CPU |
+| TCP, 4 streams | 775-783 Mbit/s, 30% CPU | 727-825 Mbit/s, 8% CPU |
+| Ping to another client meanwhile, average | 40-52 ms | 126-183 ms |
+| Same, worst | 256 ms | 942 ms |
+
+Three minutes of TCP (17 GB) arrived with matching checksums. Not tested:
+roaming, chip resets, both radios under load, long runs.
