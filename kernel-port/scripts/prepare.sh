@@ -13,7 +13,8 @@ python3 /p/scripts/apply.py
 if [ "${PROFILE:-}" = openwrt ]; then
     python3 /p/scripts/meteor2_kaslr.py
     (cd /k/linux && sha256sum -c /p/scripts/mt6890-ppe.inputs &&
-        patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-ppe.patch)
+        patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-ppe.patch &&
+        patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wed.patch)
     echo '#include "mt6890-meteor2-usb.dtsi"' >> /k/linux/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
 fi
 cd /k/linux
