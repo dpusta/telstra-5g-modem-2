@@ -14,8 +14,8 @@
  * MTK_SCPD_ALWAYS_ON: the vendor kernel keeps these on for its whole lifetime
  * ("mediatek,sgmii-bring-up"), and mainline's Ethernet driver can only be
  * attached to one domain, so all four are switched on when the driver probes
- * and never switched off. Other domains (modem, PCIe, USB...) are not listed,
- * so this driver never touches them.
+ * and never switched off. Only domains present in the device tree are registered.
+ * SSUSB and its parent PHY use the MT6890 vendor scpsys sequence.
  */
 #ifndef __SOC_MEDIATEK_MT6890_PM_DOMAINS_H
 #define __SOC_MEDIATEK_MT6890_PM_DOMAINS_H
@@ -115,6 +115,26 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6890[] = {
 	 * "eth" domain at 0x33c names them; with the stock kernel they are
 	 * clear), released without waiting for the ack, as the vendor does. The
 	 * NETSYS clock muxes are named in the DT node and enabled first */
+	[MT6890_POWER_DOMAIN_SSUSB_PHY] = {
+		.name = "ssusb_phy",
+		.sta_mask = BIT(7),
+		.ctl_offs = 0x31c,
+		.pwr_sta_offs = MT6890_PWR_STATUS,
+		.pwr_sta2nd_offs = MT6890_PWR_STATUS_2ND,
+	},
+	[MT6890_POWER_DOMAIN_SSUSB] = {
+		.name = "ssusb",
+		.sta_mask = BIT(16),
+		.ctl_offs = 0x340,
+		.pwr_sta_offs = MT6890_PWR_STATUS,
+		.pwr_sta2nd_offs = MT6890_PWR_STATUS_2ND,
+		.sram_pdn_bits = BIT(8),
+		.sram_pdn_ack_bits = BIT(12),
+		.bp_cfg = {
+			BUS_PROT_WR_IGN(INFRA, BIT(1) | BIT(2), 0x0ba4, 0x0ba8, 0x0bb0),
+			BUS_PROT_WR_IGN(INFRA, BIT(11), 0x0ba4, 0x0ba8, 0x0bb0),
+		},
+	},
 	[MT6890_POWER_DOMAIN_NETSYS] = {
 		.name = "netsys",
 		.sta_mask = BIT(19),

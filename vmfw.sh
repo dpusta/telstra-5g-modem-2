@@ -14,7 +14,7 @@ X 'for t in iptables ip6tables; do $t -N oldmark; $t -A oldmark -p tcp --dport 8
 echo "marker lines in the old system (IPv4/IPv6): $(X 'echo $(iptables-save | grep -c oldmark) $(ip6tables-save | grep -c oldmark)')"
 timeout 60 ssh $O root@127.0.0.1 'cat > /tmp/s.tgz' < fw.tgz; timeout 60 ssh $O root@127.0.0.1 'cat > /tmp/s.sh' < /exp/ram/ram-switch.sh
 X "sh /tmp/s.sh /tmp/s.tgz $S 300 >/dev/null 2>&1 &"; sleep 12
-if w 25.12.6; then sleep 8
+if w 25.12.7; then sleep 8
  m=$(X 'r=0; for t in filter nat mangle; do r=$((r+$(iptables -t $t -S | grep -c oldmark))); done; for t in filter mangle; do r=$((r+$(ip6tables -t $t -S | grep -c oldmark))); done; echo $r'); echo "marker lines left in the new system: ${m:-unknown}"
  echo "new firewall active: $(X 'iptables -S | grep -c zone_lan') rules mention the home zone; policy $(X "iptables -S INPUT | sed -n '1s/.* //p'")"
  echo "storage scripts: $(X 'ls /etc/hotplug.d/block 2>/dev/null | wc -l'), fstab startup links: $(X 'ls /etc/rc.d | grep -c fstab'), block programs running: $(X 'pgrep -f /sbin/[b]lock | wc -l')"

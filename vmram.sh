@@ -45,7 +45,7 @@ S 'rm -f /tmp/bad.tgz; rmdir /tmp/ramsys /tmp/ramguard 2>/dev/null'
 ck "still running normally after refusals" "$B1" "$(S 'cat /proc/sys/kernel/random/boot_id')"
 echo "##### switch to our system in memory (restart timer: 150s)"; T0=$(date +%s)
 S "sh /tmp/ram-switch.sh /tmp/sys.tgz $SUM 150 > /tmp/switch.log 2>&1 &"; sleep 12
-waitrel 25.12.6 25 || { echo "OUR SYSTEM DID NOT START FROM MEMORY"; bye 60; }; echo "our system answered over SSH after $(( $(date +%s)-T0 ))s"; sleep 12
+waitrel 25.12.7 25 || { echo "OUR SYSTEM DID NOT START FROM MEMORY"; bye 60; }; echo "our system answered over SSH after $(( $(date +%s)-T0 ))s"; sleep 12
 ck "same running kernel, no restart" "$B1" "$(S 'cat /proc/sys/kernel/random/boot_id')"
 ck "runs from memory" "tmpfs" "$(S "awk '\$2==\"/\"{t=\$3} END{print t}' /proc/mounts")"
 ck "nothing from storage is mounted" "0" "$(S "grep -cE '^/dev/(vd|mmc|loop)| (squashfs|ext4|overlay) ' /proc/mounts")"
@@ -67,7 +67,7 @@ ck "original settings kept" "keep" "$(S 'cat /etc/old-setting')"; ck "calibratio
 ck "nothing of ours left behind" "0" "$(S 'find /overlay -name "*ramsys*" -o -name "telstra-build" -o -name "ram-switch*" | wc -l')"
 echo "##### second switch, then sudden power cut"
 put sys.tgz /tmp/sys.tgz; put /exp/ram/ram-switch.sh /tmp/ram-switch.sh; S "sh /tmp/ram-switch.sh /tmp/sys.tgz $SUM 600 > /dev/null 2>&1 &"; sleep 12
-waitrel 25.12.6 25 || { echo "SECOND SWITCH FAILED"; bye 50; }; sleep 5; H1=$(sha256sum disk.img | cut -d' ' -f1); sleep 25; S 'dd if=/dev/zero of=/dev/vda2 bs=4096 count=8 2>/dev/null; sync'; kill -9 $QP; wait $QP 2>/dev/null
+waitrel 25.12.7 25 || { echo "SECOND SWITCH FAILED"; bye 50; }; sleep 5; H1=$(sha256sum disk.img | cut -d' ' -f1); sleep 25; S 'dd if=/dev/zero of=/dev/vda2 bs=4096 count=8 2>/dev/null; sync'; kill -9 $QP; wait $QP 2>/dev/null
 H2=$(sha256sum disk.img | cut -d' ' -f1); ck "whole disk byte-for-byte identical while our system ran" "$H1" "$H2"
 ck "boot-like partition unchanged" "$RAW" "$(dd if=disk.img bs=512 skip=559104 count=8192 status=none | sha256sum | cut -d' ' -f1)"
 dd if=disk.img of=c.ext4 bs=512 skip=526336 count=32768 status=none; e2fsck -fn c.ext4 > fsck.txt 2>&1; ck "calibration-like partition has no damage" "0" "$?"

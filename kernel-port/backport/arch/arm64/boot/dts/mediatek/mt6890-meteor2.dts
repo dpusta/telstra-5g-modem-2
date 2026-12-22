@@ -33,6 +33,9 @@
 
 	aliases {
 		serial0 = &uart0;
+		pciephy0 = &pciephy0;
+		pciephy1 = &pciephy1;
+		pciephy2 = &pciephy2;
 		mmc0 = &mmc0;	/* the eMMC is always mmcblk0 (root=/dev/mmcblk0p28 for the OpenWrt system) */
 	};
 
@@ -53,11 +56,27 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
+		/* MT6890 CPU-only suspend. Keep the shared cluster powered. */
+		idle-states {
+			entry-method = "arm,psci";
+
+			cpu_sleep: cpu-sleep {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				entry-latency-us = <50>;
+				exit-latency-us = <100>;
+				min-residency-us = <1600>;
+			};
+		};
+
 		cpu0: cpu@0 {
+			#cooling-cells = <2>;
 			device_type = "cpu";
 			compatible = "arm,cortex-a55";
 			reg = <0x00>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>; /* as in the stock DT */
 		};
 
@@ -66,6 +85,7 @@
 			compatible = "arm,cortex-a55";
 			reg = <0x100>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>;
 		};
 
@@ -74,6 +94,7 @@
 			compatible = "arm,cortex-a55";
 			reg = <0x200>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>;
 		};
 
@@ -82,6 +103,7 @@
 			compatible = "arm,cortex-a55";
 			reg = <0x300>;
 			enable-method = "psci";
+			cpu-idle-states = <&cpu_sleep>;
 			clock-frequency = <2600000000>;
 		};
 	};
@@ -231,6 +253,22 @@
 		};
 	};
 
+	/* the stock tree's "mediatek,clk-bring-up" node: infra bus and
+	 * modem clocks the vendor kernel switches on and keeps on
+	 * (driver: drivers/clk/mediatek/clk-bringup-mt6890.c) */
+	clk-bring-up {
+		compatible = "mediatek,clk-bring-up";
+		clocks = <&infracfg_ao CLK_IFRAO_RG_133M_CLDMA_TOP>,
+			 <&infracfg_ao CLK_IFRAO_CLDMA_BCLK>,
+			 <&infracfg_ao CLK_IFRAO_133M_MCLK_CK>,
+			 <&infracfg_ao CLK_IFRAO_66M_MCLK_CK>,
+			 <&infracfg_ao CLK_IFRAO_66M_PERI_BUS_MCLK_CK>,
+			 <&infracfg_ao CLK_IFRAO_RG_MMW_DPMAIF_TOP_CK>,
+			 <&infracfg_ao CLK_IFRAO_DPMAIF_MAIN>,
+			 <&infracfg_ao CLK_IFRAO_DEBUGSYS>,
+			 <&infracfg_ao CLK_IFRAO_AES>;
+	};
+
 	soc {
 		/* simple-bus: without it Linux never creates the devices below (first boot, 2026-12-03:
 		 * the kernel ran, but no driver bound and only lo existed) */
@@ -238,6 +276,15 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		cpufreq@11bc00 {
+			compatible = "mediatek,mt6890-mcupm-cpufreq";
+			reg = <0 0x0011bc00 0 0x1400>,
+			      <0 0x0c55fba0 0 0xa0>,
+			      <0 0x0c562000 0 0x1c>;
+			reg-names = "csram", "mbox1", "doorbell";
+			mediatek,apmixedsys = <&apmixedsys>;
+		};
 
 		topckgen: syscon@10000000 {
 			compatible = "mediatek,mt6890-topckgen", "mediatek,topckgen", "syscon";
@@ -338,7 +385,7 @@
 				};
 			};
 
-			mmc0_pins_uhs: mmc0@0 {
+			mmc0_pins_uhs: mmc0-uhs-pins {
 				pins_cmd_dat {
 					pinmux = <0x3501 0x3401 0x3301 0x3201 0x2e01 0x2d01 0x2c01 0x2b01 0x3001>;
 					input-enable;
@@ -427,12 +474,12 @@
 			pinctrl-1 = <&mmc0_pins_uhs>;
 			bus-width = <8>;
 			vmmc-supply = <&emmc_vcc>;
-			/* deliberately capped for bring-up: the vendor msdc
-			 * driver has extra DLL tuning (msdc_tune.c) that the
-			 * mainline driver does not; HS200/HS400 are disabled
-			 * until this is verified on hardware */
-			max-frequency = <52000000>;
+			max-frequency = <200000000>;
 			cap-mmc-highspeed;
+			mmc-hs200-1_8v;
+			mmc-hs400-1_8v;
+			/* Board seed. mtk-sd scans the data strobe on HS400 entry. */
+			hs400-ds-delay = <0x12814>;
 			cap-mmc-hw-reset;
 			no-sdio;
 			no-sd;
@@ -447,22 +494,6 @@
 			compatible = "mediatek,mt6890-dvfsrc";
 			reg = <0 0x10012000 0 0x1000>;
 			mediatek,vcore-level = <3>;
-		};
-
-		/* the stock tree's "mediatek,clk-bring-up" node: infra bus and
-		 * modem clocks the vendor kernel switches on and keeps on
-		 * (driver: drivers/clk/mediatek/clk-bringup-mt6890.c) */
-		clk-bring-up {
-			compatible = "mediatek,clk-bring-up";
-			clocks = <&infracfg_ao CLK_IFRAO_RG_133M_CLDMA_TOP>,
-				 <&infracfg_ao CLK_IFRAO_CLDMA_BCLK>,
-				 <&infracfg_ao CLK_IFRAO_133M_MCLK_CK>,
-				 <&infracfg_ao CLK_IFRAO_66M_MCLK_CK>,
-				 <&infracfg_ao CLK_IFRAO_66M_PERI_BUS_MCLK_CK>,
-				 <&infracfg_ao CLK_IFRAO_RG_MMW_DPMAIF_TOP_CK>,
-				 <&infracfg_ao CLK_IFRAO_DPMAIF_MAIN>,
-				 <&infracfg_ao CLK_IFRAO_DEBUGSYS>,
-				 <&infracfg_ao CLK_IFRAO_AES>;
 		};
 
 		/* SPM power controller. Only the four SGMII domains are
@@ -609,6 +640,7 @@
 			 * which is mainline's legacy order; the stock node lists
 			 * five more (RX1-3, two misc, the PHY EINT) that mainline
 			 * does not use */
+			interrupt-names = "fe0", "fe1", "fe2";
 			interrupts = <GIC_SPI 393 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 394 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 402 IRQ_TYPE_LEVEL_HIGH>;
@@ -982,7 +1014,7 @@
 		dqopen = <0x870 0x100000 0x14 0x870 0x100000 0x14>;
 	};
 
-	mddriver {
+	mddriver@10209000 {
 		compatible = "mediatek,mddriver";
 		mediatek,mdhif_type = <0x02>;
 		mediatek,md_id = <0x00>;
@@ -1076,6 +1108,7 @@
 			compatible = "telstra,meteor2-mt6330-lp";
 			reg = <0x4 SPMI_USID>;
 			telstra,apply-stock;
+			telstra,die-sensors;
 		};
 
 	};
@@ -1226,7 +1259,7 @@
 
 	/* Board NTCs (stock): PMIC AUXADC results mirrored in the AP's TIA registers; temperature table as stock
 	 * (pairs of m-degC, ohm). Calibrated from the PMIC efuse over SPMI (pmic_auxadc = the MT6330). */
-	tboard_thermistor1: thermal-ntc1 {	/* SoC/DRAM */
+	tboard_thermistor1: thermal-ntc1@1001c0d4 {	/* SoC/DRAM */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0d4 0x00 0x04>;
@@ -1277,7 +1310,7 @@
 		>;
 	};
 
-	tboard_thermistor2: thermal-ntc2 {	/* NR PA */
+	tboard_thermistor2: thermal-ntc2@1001c0d8 {	/* NR PA */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0d8 0x00 0x04>;
@@ -1328,7 +1361,7 @@
 		>;
 	};
 
-	tboard_thermistor3: thermal-ntc3 {	/* LTE PA */
+	tboard_thermistor3: thermal-ntc3@1001c0dc {	/* LTE PA */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0dc 0x00 0x04>;
@@ -1379,7 +1412,7 @@
 		>;
 	};
 
-	tboard_thermistor4: thermal-ntc4 {	/* RF */
+	tboard_thermistor4: thermal-ntc4@1001c0e0 {	/* RF */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0e0 0x00 0x04>;
@@ -1430,7 +1463,7 @@
 		>;
 	};
 
-	tboard_thermistor5: thermal-ntc5 {	/* crystal */
+	tboard_thermistor5: thermal-ntc5@1001c0cc {	/* crystal */
 		compatible = "mediatek,mt6880-board-ntc";
 		#thermal-sensor-cells = <0>;
 		reg = <0x00 0x1001c0cc 0x00 0x04>;
@@ -1482,8 +1515,8 @@
 	};
 
 	/* Thermal zones as the stock tree. soc_max (sensor 0 = the hottest LVTS sensor) is polled every 100 ms;
-	 * stock's passive trips throttle CPU/GPU, which 6.12 cannot yet (no cpufreq / GPU driver), so only the
-	 * critical trip (orderly power-off at 115 C) is kept; above that the LVTS hardware reset fires at 117 C.
+	 * use the stock CPU passive target with step-wise cooling for the shared cluster. The critical trip
+	 * requests orderly power-off at 115 C; the LVTS hardware reset fires at 117 C.
 	 * The per-sensor zones are read on demand (no polling, no trips), as stock. */
 	thermal-zones {
 		soc_max {
@@ -1491,10 +1524,21 @@
 			polling-delay-passive = <50>;
 			thermal-sensors = <&lvts 0>;
 			trips {
+				soc_max_cpu: soc-max-cpu {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
 				soc_max_crit: soc-max-crit {
 					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&soc_max_cpu>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};

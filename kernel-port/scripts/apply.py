@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply our small, idempotent edits to the 6.12.118 tree at /k/linux.
+"""Apply our small, idempotent edits to the 6.12.122 tree at /k/linux.
 The big code comes from the backport/ overlay; this only registers it."""
 import sys, pathlib
 
@@ -902,6 +902,7 @@ append_line("drivers/soc/mediatek/Makefile", "obj-y += meteor2-ramlog.o", "meteo
 append_line("drivers/soc/mediatek/Makefile", "obj-y += mtk-dvfsrc-mt6890.o", "mtk-dvfsrc-mt6890.o")
 # MT6330 RF/modem rails under hardware control as on stock (backport/drivers/soc/mediatek/m2-mt6330-lp.c)
 append_line("drivers/soc/mediatek/Makefile", "obj-$(CONFIG_SPMI) += m2-mt6330-lp.o", "m2-mt6330-lp.o")
+append_line("drivers/soc/mediatek/Makefile", "obj-$(CONFIG_SPMI) += m2-mt6330-die.o", "m2-mt6330-die.o")
 
 # ---------------------------------------------------------------------------
 # 20. TEMPORARY bring-up stage markers through the hardware watchdog (TOPRGU 0x10007000; WDT_LENGTH +0x04 =
@@ -1323,5 +1324,8 @@ sub_all(CC, "\t\t\tnapi_gro_receive(ccmni->napi, skb);\n\t\t\tccmni_gro_flush(cc
 sub_all(CC, "\t\tccmni->rx_gro_cnt++;\n\t\tnapi_gro_flush(ccmni->napi, false);\n",
         "\t\tccmni->rx_gro_cnt++;\n\t\tnapi_gro_flush(ccmni->napi, false);\n"
         "\t\tgro_normal_list(ccmni->napi);\t/* apply.py 31 */\n")
+
+# MCUPM firmware owns the shared A55 clock and rails.
+append_line("drivers/cpufreq/Makefile", "obj-$(CONFIG_CPU_FREQ) += mt6890-mcupm.o", "mt6890-mcupm.o")
 
 print("apply: all edits present")

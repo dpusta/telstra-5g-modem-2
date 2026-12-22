@@ -27,6 +27,13 @@ while IFS= read -r l; do
 done < "$F"
 if [ -n "${1:-}" ]; then args+=(--set-str INITRAMFS_SOURCE "$1"); else args+=(--set-str INITRAMFS_SOURCE ""); fi
 ./scripts/config "${args[@]}"
+if [ "${PROFILE:-}" = openwrt ]; then
+    # Forget defconfig gadget and storage controllers before enabling the
+    # Meteor2 host. Otherwise unrelated drivers select devfreq and dual role.
+    ./scripts/config --disable USB_SUPPORT --disable SCSI
+    make ARCH=arm64 olddefconfig >/dev/null
+    ./scripts/config "${args[@]}"
+fi
 make ARCH=arm64 olddefconfig >/dev/null
 bad=0
 while IFS= read -r l; do

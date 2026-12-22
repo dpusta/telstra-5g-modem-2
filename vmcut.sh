@@ -29,7 +29,7 @@ PY
 	ck "nothing outside the target changed" "$o0" "$(others d.img)"
 	truncate -s 0 serial.log; bootc
 	for i in $(seq 1 45); do [ "$(E 'awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts')" = overlay ] && break; sleep 3; done
-	ck "our system starts from storage, settings area mounted read-write" "25.12.6 overlay ext4 rw" "$(E 'echo $(sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release) $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)')"
+	ck "our system starts from storage, settings area mounted read-write" "25.12.7 overlay ext4 rw" "$(E 'echo $(sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release) $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)')"
 	ck "the kernel's start check passed, no restart loop" "1 0 1" "$(grep -ac 'VMCHECK: /bin/modem_status exists' serial.log) $(grep -ac 'is missing' serial.log) $(grep -ac 'Booting Linux' serial.log)"
 	ck "settings can be saved" ok "$(E 'echo t > /etc/cut-test && sync && cat /etc/cut-test >/dev/null && echo ok')"
 	for i in $(seq 1 40); do [ "$(E '[ -e /tmp/bootguard.ok ] && echo ok')" = ok ] && break; sleep 5; done; ck "start marked as successful" ok "$(E '[ -e /tmp/bootguard.ok ] && echo ok')"

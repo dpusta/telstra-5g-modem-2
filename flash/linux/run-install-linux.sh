@@ -88,7 +88,7 @@ while [ "$(el)" -lt 420 ]; do
 		[ $pf -ge 3 ] && { lost=$(el); say "the router went down for the restart after ${lost}s"; }
 		[ -n "$lost" ] || { [ "$(el)" -ge 120 ] && { never=1; oldback=$(el); break; }; sleep 1; continue; }
 	fi
-	[ "$(N "$REL")" = 25.12.6 ] && { up=1; break; }
+	[ "$(N "$REL")" = 25.12.7 ] && { up=1; break; }
 	isold && { oldback=$(el); break; }
 	if [ "$(el)" -ge 240 ] && [ $(( $(el)-cycled )) -ge 70 ]; then forget; wifi_cycle; cycled=$(el); sleep 15; elif [ "$(el)" -ge 45 ] && [ $(( $(el)-cycled )) -ge 45 ]; then join; fi; sleep 3
 done
@@ -184,7 +184,7 @@ if [ -n "$up" ]; then
 		ROOTS='echo "$(sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release) $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(cat /proc/sys/kernel/random/boot_id)"'
 		waitflash(){ # $1 = boot id that must NOT be the current one, $2 = seconds
 			t1=$(el); cyc=$(el); F=""; while [ $(( $(el)-t1 )) -lt $2 ]; do
-				F=$(E "$ROOTS"); set -- "$1" "$2" $F; [ "${3:-}" = 25.12.6 ] && [ "${4:-}" = overlay ] && [ -n "${5:-}" ] && [ "$5" != "$1" ] && { B2=$5; return 0; }
+				F=$(E "$ROOTS"); set -- "$1" "$2" $F; [ "${3:-}" = 25.12.7 ] && [ "${4:-}" = overlay ] && [ -n "${5:-}" ] && [ "$5" != "$1" ] && { B2=$5; return 0; }
 				[ $(( $(el)-t1 )) -ge 150 ] && isold && { say "the ORIGINAL system is answering"; return 2; }
 				if [ $(( $(el)-cyc )) -ge 100 ]; then wifi_cycle; cyc=$(el); sleep 8; fi; [ $(( $(el)-t1 )) -ge 25 ] && join; sleep 4
 			done; return 1; }

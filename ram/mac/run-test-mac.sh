@@ -56,7 +56,7 @@ if grep -q STOPPED "$OUT/switch.log"; then say "The router refused to switch: $(
 ssh -F /dev/null -S "$CTL" -O exit x >/dev/null 2>&1
 N(){ timeout 25 ssh -q -F /dev/null -p $PORT -i "$W/key" -o IdentitiesOnly=yes -o BatchMode=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/new_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=4 root@$R "$@" </dev/null 2>/dev/null; }
 REL='sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release'
-up=""; while [ "$(el)" -lt $((SEC-20)) ]; do [ "$(N "$REL")" = 25.12.6 ] && { up=1; break; }; [ "$(el)" -ge 30 ] && join; sleep 3; done
+up=""; while [ "$(el)" -lt $((SEC-20)) ]; do [ "$(N "$REL")" = 25.12.7 ] && { up=1; break; }; [ "$(el)" -ge 30 ] && join; sleep 3; done
 bad=0; ck(){ if [ "$2" = "$3" ]; then say "PASS $1"; else say "FAIL $1 (wanted '$2', got '$(tr '\n' ' ' <<<"$3" | head -c 150)')"; bad=1; fi; }
 if [ -n "$up" ]; then
 	say "the new system answered after $(el)s"

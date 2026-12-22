@@ -1,0 +1,165 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
+@@ -112,7 +112,7 @@
+ 			alloc-ranges = <0x00 0x60000000 0x00 0x10000000>;
+ 		};
+ 
+-		gps-reserve-memory {
++		gps_mem: gps-reserve-memory {
+ 			compatible = "mediatek,gps-reserve-memory";
+ 			no-map;
+ 			size = <0x00 0x60000>;
+@@ -480,6 +480,12 @@
+ 				#size-cells = <0>;
+ 				#power-domain-cells = <1>;
+ 
++				power-domain@MT6890_POWER_DOMAIN_CONN {
++					reg = <MT6890_POWER_DOMAIN_CONN>;
++					mediatek,infracfg = <&infracfg_ao>;
++					#power-domain-cells = <0>;
++				};
++
+ 				/* NETSYS: the frame engine, PDMA/QDMA, GMACs
+ 				 * and MDIO; off when the kernel starts (the
+ 				 * stock kernel finds it on), every register reads
+@@ -1086,18 +1092,26 @@
+ 	};
+ 
+ 	/* set_fdt_emi_info: "/soc/emicen" or "/emicen", "/emimpu", "/emiisu" */
+-	emicen@10219000 {
++	emi_cen: emicen@10219000 {
+ 		compatible = "mediatek,mt6880-emicen", "mediatek,common-emicen";
+ 		reg = <0x00 0x10219000 0x00 0x1000>;
+ 	};
+ 
+ 	emimpu@10226000 {
++		dram_end = <0x00 0xbfffffff>;
++		dram_start = <0x00 0x40000000>;
+ 		compatible = "mediatek,mt6880-emimpu", "mediatek,common-emimpu";
+ 		reg = <0x00 0x10226000 0x00 0x1000>;
++		mediatek,emi-reg = <&emi_cen>;
++		interrupts = <0x00 0xbd 0x04>;
+ 		region_cnt = <0x20>;
+ 		domain_cnt = <0x10>;
+ 		addr_align = <0x10>;
+ 		ap_region = <0x1f>;
++		ap_apc = <0x00 0x05 0x05 0x05 0x00 0x00 0x06 0x05 0x00 0x00 0x05 0x05 0x05 0x05 0x05 0x05>;
++		dump = <0x1f0 0x1f8 0x1fc>;
++		clear = <0x160 0xffffffff 0x10 0x200 0x03 0x10 0x1f0 0x80000000 0x01>;
++		clear_md = <0x1fc 0x80000000 0x01>;
+ 		ctrl_intf = <0x01>;
+ 		slverr = <0x00>;
+ 	};
+@@ -1657,4 +1671,83 @@
+ 		};
+ 	};
+ };
+ #include "mt6890-meteor2-usb.dtsi"
++
++&pio {
++		gps_pin0: gps_default {
++		};
++
++		gps_pin1: gps_l1_lna_0 {
++
++			pins_cmd_dat {
++				pinmux = <0x7d00>;
++				output-low;
++			};
++		};
++
++		gps_pin2: gps_l1_lna_1 {
++
++			pins_cmd_dat {
++				pinmux = <0x7d01>;
++			};
++		};
++
++		gps_pin3: gps_l1_lna_2 {
++
++			pins_cmd_dat {
++				pinmux = <0x7d00>;
++				output-high;
++			};
++		};
++
++		gps_pin4: gps_l5_lna_0 {
++
++			pins_cmd_dat {
++				pinmux = <0x7e00>;
++				output-low;
++			};
++		};
++
++		gps_pin5: gps_l5_lna_1 {
++
++			pins_cmd_dat {
++				pinmux = <0x7e01>;
++			};
++		};
++
++		gps_pin6: gps_l5_lna_2 {
++
++			pins_cmd_dat {
++				pinmux = <0x7e00>;
++				output-high;
++			};
++		};
++};
++/ {
++
++	consys@18000000 {
++		compatible = "mediatek,mt6880-consys";
++		#thermal-sensor-cells = <0x00>;
++		reg = <0x00 0x18000000 0x00 0x1000 0x00 0x18001000 0x00 0x1000 0x00 0x18060000 0x00 0x10000 0x00 0x10001000 0x00 0x1000 0x00 0x10007000 0x00 0x1000 0x00 0x10006000 0x00 0x1000 0x00 0x1020e000 0x00 0x1000 0x00 0x18005000 0x00 0x1000 0x00 0x18003000 0x00 0x1000 0x00 0x10005000 0x00 0x1000 0x00 0x18004000 0x00 0x1000 0x00 0x18070000 0x00 0x10000 0x00 0x18002000 0x00 0x1000 0x00 0x11d10000 0x00 0x1000 0x00 0x1800f000 0x00 0x1000 0x00 0x18009000 0x00 0x1000 0x00 0x1800e000 0x00 0x400 0x00 0x1802f000 0x00 0x430>;
++		power-domains = <&spm MT6890_POWER_DOMAIN_CONN>;
++	};
++
++	gps@18c00000 {
++		compatible = "mediatek,connac2-gps";
++		reg = <0x00 0x18000000 0x00 0x100000 0x00 0x18c00000 0x00 0x100000 0x00 0x10003304 0x00 0x04 0x00 0x1001c000 0x00 0x04 0x00 0x1001c030 0x00 0x04>;
++		reg-names = "conn_infra_base", "conn_gps_base", "status_dummy_cr", "tia2_gps_on", "tia2_gps_rc_sel";
++		interrupts = <0x00 0x179 0x04 0x00 0x17a 0x04 0x00 0x17b 0x04 0x00 0x17c 0x04 0x00 0x17d 0x04 0x00 0x17e 0x04 0x00 0x17f 0x04>;
++		memory-region = <&gps_mem>;
++		pmic = <&mt6330>;
++		mtk-vcore-supply = <0x43>;
++		pinctrl-names = "default", "gps_l1_lna_disable", "gps_l1_lna_dsp_ctrl", "gps_l1_lna_enable", "gps_l5_lna_disable", "gps_l5_lna_dsp_ctrl", "gps_l5_lna_enable";
++		pinctrl-0 = <&gps_pin0>;
++		pinctrl-1 = <&gps_pin1>;
++		pinctrl-2 = <&gps_pin2>;
++		pinctrl-3 = <&gps_pin3>;
++		pinctrl-4 = <&gps_pin4>;
++		pinctrl-5 = <&gps_pin5>;
++		pinctrl-6 = <&gps_pin6>;
++		status = "okay";
++	};
++};
+--- a/drivers/pmdomain/mediatek/mt6890-pm-domains.h
++++ b/drivers/pmdomain/mediatek/mt6890-pm-domains.h
+@@ -96,6 +96,19 @@
+ 	 * resets it when ccci_mdinit starts the modem (pm_runtime put, then get), so it needs a real domain:
+ 	 * with none, "md_cd_check_md_power_off() return -1" and the modem boot handshake times out. Power on/off
+ 	 * use the vendor's MD order (RST_B before PWR_ON; isolation before RST_B on the way down): apply.py 24 */
++	[MT6890_POWER_DOMAIN_CONN] = {
++		.name = "conn",
++		.sta_mask = BIT(1),
++		.ctl_offs = 0x304,
++		.pwr_sta_offs = MT6890_PWR_STATUS,
++		.pwr_sta2nd_offs = MT6890_PWR_STATUS_2ND,
++		.bp_cfg = {
++			BUS_PROT_WR(INFRA, BIT(27), 0x2a0, 0x2a4, 0x228),
++			BUS_PROT_WR(INFRA, BIT(14), 0x2a0, 0x2a4, 0x228),
++			BUS_PROT_WR(INFRA, BIT(13), 0x2a0, 0x2a4, 0x228),
++			BUS_PROT_WR(INFRA, BIT(28), 0x2a0, 0x2a4, 0x228),
++		},
++	},
+ 	[MT6890_POWER_DOMAIN_MD1] = {
+ 		.name = "md1",
+ 		.sta_mask = BIT(0),
+--- a/drivers/misc/mediatek/Makefile
++++ b/drivers/misc/mediatek/Makefile
+@@ -14,3 +14,4 @@
+ obj-$(CONFIG_MTK_CCCI_DEVICES)	+= ccci_util/
+ obj-$(CONFIG_MTK_NET_CCMNI)	+= ccmni/
+ obj-$(CONFIG_MTK_ECCCI_DRIVER)	+= eccci/
++obj-y += fg360-gnss/

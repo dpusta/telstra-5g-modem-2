@@ -1,3 +1,5 @@
+> Historical port notes. For OpenWrt 25.12.7 and Linux 6.12.122 follow the [current build instructions](../README.md#building-from-source).
+
 # Linux 6.12 on the Telstra 5G Modem 2 (MT6890): status
 
 Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on Linux 6.12 permanently** (`owrt14` + `612-19`). The full history is in `../KERNEL_PORT.md`; this file is the summary.
@@ -38,7 +40,7 @@ Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on 
 | 1 | ~~Ethernet MAC is random each boot~~ | **fixed (full105)**: `net_macs` sets nvcfg `lan_mac` (eth1, lan0–4, br-lan) and `wan_mac` (eth0), down/set/up (the driver refuses live changes); `/chosen` mac0/mac1 are "NULL". The driver's probe-time "random MAC" message remains |
 | 2 | ~~pcie2 link-down at boot~~ | **fixed (full104)**: pcie2 + its PHY disabled (empty slot) |
 | 3 | ~~`md1_sim1_hot_plug_eint` inside the SPMI node~~ | **fixed (full104)**: moved to the root (the CCCI RPC port finds it by name and gives it to the modem: GPIO_SIM1_HOT_PLUG answered) |
-| 4 | "Kernel image misaligned", "KASLR disabled" | cosmetic (LK loads at 0x40080000; no seed) |
+| 4 | "Kernel image misaligned", "KASLR disabled" | Resolved in the 25.12.7 build with an aligned entry stub and early KASLR seed. LK is unchanged. |
 | 5 | ~~Stability run~~ | **done** (2026-12-04/05) |
 | 6 | ~~CPU frequency scaling / CPU idle / `mtk_ppe`~~ | **dropped (won't do)**: SoC stays cool (36–42 °C), hard LVTS/PA limits active; vendor SPM/MCUPM idle/cpufreq adds jitter/hang risk for ~1–2 W; `mtk_ppe` doesn't accelerate 5G (`ccmni1`) |
 | 7 | PMIC die temperatures | not read (PMIC has its own over-temperature shutdown) |

@@ -1,16 +1,15 @@
-# Clean OpenWrt 25.12.6 on Linux 6.12 (slot A)
+# Clean OpenWrt 25.12.7 on Linux 6.12 (slot A)
 
-The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellular page etc.), no settings carried over
-(configured from scratch), flashed to slot A; image 8 stays in slot B.
+Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
 
 * Kernel: `kernel-port`, `PROFILE=openwrt` (netboot hardware set + squashfs/overlay + `nftables` / Software Flow Offload,
   `fq_codel`/CAKE/HTB/IFB/BBR, built-in 802.1Q, WireGuard + NEON ChaCha20/Poly1305, hardening + `MODULE_SIG_FORCE=y`; no
   built-in bring-up system; `root=/dev/mmcblk0p28` via the DT bootargs). Signed like the test images.
 * System: `openwrt612/build-mac.sh <image 8 root OR raw telstra-image8-PRIVATE.img> <n>` → `out/telstra-owrt612-<n>-PRIVATE.img` (256 MiB raw for
-  rootfs_a) + `out/telstra-owrt612-<n>-upgrade-PRIVATE.bin` (LuCI/sysupgrade archive). Official signed OpenWrt 25.12.6
-  packages (`firewall4`, `nftables-json`, `miniupnpd-nftables`, `procd-seccomp`, `procd-ujail`, `wireguard-tools`,
+  rootfs_a) + `out/telstra-owrt612-<n>-upgrade-PRIVATE.bin` (LuCI/sysupgrade archive). Official signed OpenWrt 25.12.7
+  packages (`luci` with `luci-app-package-manager`, `urandom-seed`, `firewall4`, `nftables-json`, `miniupnpd-nftables`, `procd-seccomp`, `procd-ujail`, `wireguard-tools`,
   `luci-proto-wireguard`, `tc-tiny`, `wpad`, `wifi-scripts`, `iw`, `iwinfo`, `wireless-regdb`), image 8's finalize/boot
-  guard/rescue, image 8's tools as shipped (modem programs, Cellular page, telstra-at/-gpio, telstra-data/-modem/-antenna),
+  guard/rescue, image 8's tools with updated SDK helpers (modem programs, Cellular page, telstra-at/-gpio, telstra-data/-modem/-antenna),
   and the 6.12 parts in `openwrt612/files/`:
   * `02_network`: model name (`Telstra 5G Modem 2 (Arcadyan AW1000 Ultra)`), LAN = lan0-lan4, `wanb` = eth0 (WAN socket, DHCP, metric 20); `wan` = 5G (proto telstra, metric 10)
   * `91-telstra-mac`: the router's own MACs (nvcfg lan_mac → br-lan, wan_mac → eth0)
@@ -25,16 +24,77 @@ The user's request (2026-12-04): a clean OpenWrt with only our own tools (Cellul
     30 minutes when the connection is quiet; needs `fping`; decisions in `logread -e bandsteer`
   * `telstra-monitor`: + data-path check; `telstra-leds`: mac80211 + LIGHT toggle (45 s AT signal poll); `telstra-buttons`: gpio-keys →
     /etc/rc.button (reset: short = restart, 5 s = factory reset; lights; wps)
-  * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q kmods (verified against kernel config)
-  * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v1`), writes only `rootfs_a`, verifies exact `mt7915e.ko` match with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
+  * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q/PPP kmods (verified against kernel config)
+  * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v2`), writes only `rootfs_a`, verifies kernel ELF notes and exact mt76, mt76-connac-lib and mt7915e module matches with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
 * Flash (kernel + rootfs): `upgrade/slotA-trial-mac.sh` from slot B (`kernel`, `prepare`, `TRIES=1 trial`, `commit`), or `owrt` from the 6.12 test system.
+
+## Package management and hardware limits
+
+Use System → Software in LuCI to manage APK packages. The image includes
+the standard LuCI collection and generates its own random seed on the device.
+The MT6890 kernel is built separately from the official Filogic kernel.
+Do not force-install external kernel modules. The built-in FG360 connects
+over CCMNI and does not require USB.
+
+## USB host and PPPoE
+
+The OpenWrt profile uses the MT6890 MTU3 controller in host mode, the
+MediaTek xHCI driver, two T-PHY ports and a fixed regulator on GPIO 41.
+The USB-A socket supplies 5 V. Never connect it to another host using an
+A-to-A cable. The kernel includes USB storage, SCSI disks, VFAT, ext4,
+ACM, Option serial, CDC Ethernet, NCM, RNDIS, QMI and MBIM drivers. Modem
+management and dialer packages for external USB devices are separate.
+
+Check a USB drive without writing to it using `ls /sys/block` and
+`cat /sys/bus/usb/devices/1-1/speed` (adjust the USB path for hubs or
+SuperSpeed). A high-speed drive was tested at 480 Mbit/s. A registered
+SuperSpeed root hub alone does not establish the speed of a device.
+
+For Ethernet PPPoE, open Network → Interfaces → wanb → Edit in LuCI.
+Choose PPPoE on the WAN socket, enter the ISP settings and apply over a
+wired LAN management connection. Leave the built-in mobile interface
+`wan` on Telstra. The default `wanb` configuration remains DHCP.
+The package includes pppd and its PPPoE plugin. The test concentrator is
+not shipped. A local client/server session over a virtual Ethernet pair
+verified negotiation, IPv4 addressing and traffic in both directions.
+
+## Mobile interface
+
+In LuCI open Network → Interfaces → wan → Edit. Existing APN and roaming settings
+continue to work. The Telstra protocol accepts the following UCI options.
+
+| Option | Default | Values |
+| --- | --- | --- |
+| pdptype | ipv4v6 | ipv4, ipv6, ipv4v6 |
+| auth | none | none, pap, chap |
+| username, password | empty | Both required for PAP and CHAP, 1–63 printable ASCII characters each |
+
+The carrier must support the requested family and authentication. Credentials
+are stored in network configuration and passed as arguments to the vendor CLI.
+Keep backups and process listings private. IPv6 uses a dynamic wan_6 interface.
+Check DNS separately on multi-WAN systems where another upstream may filter AAAA.
+
+A repeated setup can reuse an unauthenticated call when the saved profile,
+context, device, addresses and live connectivity match. Explicit disconnects
+still end the call. The monitor checks incoming packets and numeric destinations
+on the mobile device. Two consecutive idle checks with no response trigger
+recovery. Three explicit registration failures trigger recovery independently.
+A busy MIPC channel does not count as lost registration.
+
+Run the offline tests with Python 3, a POSIX shell, a C compiler and Node.js.
+
+```sh
+python3 openwrt612/test_telstra.py
+python3 integrations/5gmodem/test_radio.py
+```
 
 ## Third-party add-ons
 
 **luci-app-5gmodem** ([fildunsky/luci-app-5gmodem](https://github.com/fildunsky/luci-app-5gmodem)) has experimental
 support for this port since 4.2.14 (Lite version). It is not part of this project and its code is not reviewed here.
-Tested with 4.2.14 on a 6.12 router: detection, the dashboard and reconnect work. SMS, USSD and GPS do not (the port
-does not expose them), and the LTE band list is read-only while band steering is on. Before installing, know that it:
+The standard image does not include 5gmodem or the optional GNSS stack.
+See the [integration notes](../integrations/5gmodem/README.md) for additional
+controls. Turn off automatic band steering before manual edits. The add-on:
 
 * adds its own package feed and signing key, so its future updates install from there and run their install scripts
   as root;
@@ -48,3 +108,63 @@ does not expose them), and the LTE band list is read-only while band steering is
 `apk del` does not remove all of it: also delete `/etc/apk/keys/5gmodem.pem`, its line in
 `/etc/apk/repositories.d/customfeeds.list`, `/etc/config/5gmodem` and `/etc/5gmodem`, and undo the firewall and
 dnsmasq changes.
+
+### Upgrading from a different kernel
+
+The v2 archive requires the running kernel's ELF notes (including its build ID)
+to match both the manifest and the new root filesystem. Keep `kernel.notes`
+beside the Image and configuration from the same kernel build. An identical
+Wi-Fi module alone cannot establish that built-in PPPoE and USB support match.
+Older v1 systems reject v2 archives. Use the paired slot A trial for the first
+migration or any kernel change. Do not force a rootfs-only upgrade.
+
+### Check a raw image pair before a slot A trial
+
+Run from the repository root with Python 3 and `unsquashfs`. Use the original
+single-digest `.sha256` files from the build. For a manually packed boot image,
+save the SHA-256 printed by `make-boot.py` in the adjacent `.sha256` file.
+Keep the kernel output directory with its matching `Image` and `modules/`.
+
+```sh
+python3 openwrt612/check-pair.py "$BOOT" "$ROOTFS" kernel-port/out/openwrt/kernel.notes
+```
+
+Use the raw 256 MiB image for `ROOTFS`. The upgrade archive has a separate
+validation path. This offline check detects mixed builds even when both kernels
+have the same version. It cannot authenticate the images or identify a connected
+router. Verify the running slot from boot arguments, partition layout and recovery
+image on the actual unit before writing. Slot priorities alone only describe
+what the bootloader should try next.
+
+## Boot messages with the stock LK loader
+
+* Check `dmesg | grep KASLR` for `KASLR enabled`. The OpenWrt profile
+  keeps the standard arm64 seed sources and honors `nokaslr`. On Meteor2,
+  if neither the loader nor the CPU supplies a seed, the kernel calls the
+  same secure firmware RNG as the MediaTek driver during early boot.
+  It discards the first sample and rejects errors and repeated values.
+  If this fails, Linux reports `KASLR disabled due to lack of seed`.
+  OpenWrt's saved seed is loaded too late for this step.
+* For the 6.12 OpenWrt build, use `make-boot.py --raw-aligned`.
+  LK still decompresses to `0x40080000`. A single AArch64 branch skips
+  1.5 MiB of padding to run the unchanged Image at `0x40200000`.
+  The padding compresses with the kernel. This leaves 38.5 MiB for
+  the kernel including BSS before pstore at `0x42880000`.
+  The older `--raw` layout can still produce the arm64 warning
+  `Kernel image misaligned at boot`. Switching layouts requires updating
+  boot_a. A rootfs-only upgrade cannot change the entry point.
+
+### Manual FG360 power control
+
+After bootguard reports a successful boot, use `telstra-power status` (raw
+CCCI state 4 means ready, 1 means gated). From a local LAN connection run
+`telstra-power restart`, or use `telstra-power off` and later `telstra-power on`.
+These commands interrupt mobile data. They ask the stock CCCI monitor to
+transition the modem and leave the cooling service running. They do not
+force voltages, change the boot configuration or guarantee electrical isolation.
+The setting lasts until the next boot. Readiness is separate from network
+registration. Check `ifstatus wan` after reconnection.
+
+Use only with the matching kernel containing the DPMAIF MMIO dump fix.
+Do not copy the commands to older firmware. Stopping the modem on an older
+kernel can reboot the router.

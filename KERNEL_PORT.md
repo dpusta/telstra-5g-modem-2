@@ -1,3 +1,5 @@
+> Historical port notes. For OpenWrt 25.12.7 and Linux 6.12.122 follow the [current build instructions](README.md#building-from-source).
+
 # Porting the whole stack to kernel 6.12 — scope assessment (December 2026)
 
 > Current summary: [kernel-port/STATUS.md](kernel-port/STATUS.md) (what works, open items, how to build and flash).
@@ -139,7 +141,7 @@ Deliberate approximations, all flagged in the sources:
 | Item | What we do instead | Why it's safe for bring-up |
 |---|---|---|
 | APMIXEDSYS PLL iso/power-on sequence | mainline `clk-pll` (reset-bar only) | all PLLs are `PLL_AO`, locked at boot; don't `clk_set_rate` them yet |
-| eMMC DLL tuning (`msdc_tune.c`) | DT capped at HS52/52MHz | boot-critical eMMC at ~52MB/s is plenty; vendor tuning is a perf item |
+| eMMC DLL tuning (`msdc_tune.c`) | Initial HS52 limit lifted in 25.12.7 | See [eMMC timing](#emmc-timing) for Linux tuning and validation |
 | MT6330 PMIC stack (`vmd1_pmic_setting_on/off`) | the vendor's own `__weak` no-op stubs (`eccci/mt6890/ccci_pmic_glue.c`) | the modem rail is already powered by LK/SCP at boot |
 | efuse/devinfo driver (PCIe PHY impedance trim) | PHY init warns and keeps boot defaults | impedance trims are signal-quality tuning, not enablement |
 | genpd/power-domains | omitted from DT everywhere | bootloader leaves the subsys powered; add the SPM stack if runtime power-off is ever needed |
@@ -653,7 +655,7 @@ Next: NAT so LAN clients use the 5G link (CONFIG_NETFILTER + nftables), Wi-Fi (P
   (also gives the PCIe PHYs their real segment cell = 2). golden_temp 60, counts ~35400. Board NTCs (vendor
   board_temp.c ported): 5 zones (soc_dram, nrpa, ltepa, rf, crystal; 1 s, critical 100 C), from the AP's TIA
   registers (sampled below Linux), pull-up calibration from 3 PMIC efuse bytes over SPMI. Idle: SoC 34-36 C, board 32-33 C.
-  Not yet: CPU/GPU passive cooling (no cpufreq/GPU driver), the PA NTCs' 82/90 C modem TX-duty coolers (vendor
+  At this stage the port still lacked CPU/GPU passive cooling, the PA NTCs' 82/90 C modem TX-duty coolers (vendor
   md_cooling), PMIC die temperatures (PMIC has its own over-temperature shutdown).
 - **5G reconnect** (modem.sh modem_keep/modem_watch/modem_down): watch as image 8's telstra-monitor + a data-path check
   (rx counter, else ping 1.1.1.1/8.8.8.8); 90 s without internet -> tear down, reconnect (10 s doubling to 5 min).
@@ -792,3 +794,102 @@ Slot A is still a one-try trial until committed (a restart before that returns t
   identical to Fibocom's official ones - and contain MediaTek's public SDK test key (all SDK keys are that one pair), so
   signatures prove nothing. No official copy of the 2024 build is public (Telstra updates over the air). Read-only
   check: one PDN defined (CID 0, IPv4v6, "internet"), only ccmni1 has ever carried traffic.
+
+### MT6890 CPU scaling in the 25.12.7 OpenWrt profile
+
+The four Cortex-A55 cores share one clock. LK boots at 1 GHz on the test
+unit. The port verifies the 16-entry firmware table and its terminator
+before sending DVFS_INIT on MCUPM mailbox 1. Only bit 1 is acknowledged.
+The table in CSRAM lists the highest rate first, but the firmware takes
+ascending indices at offset `0x37c`. Index 0 selects 500 MHz and 15 selects
+2 GHz. The initial 1 GHz rate has no exact entry, so the driver requests
+937 MHz before handing control to `schedutil`. The microcontroller chooses
+voltages and changes the PLL. Linux checks the resulting rate against
+ARMPLL_LL_CON2 and restores the previous request on timeout.
+
+Check `cpuinfo_cur_freq` (measured from the PLL), `scaling_available_frequencies`
+and `stats/time_in_state` under `/sys/devices/system/cpu/cpufreq/policy0/`.
+Rates are in kHz. A missing policy warrants checking the kernel log for
+`mt6890-mcupm` before assuming the CPU is running at any particular rate.
+The LVTS maximum zone uses step-wise CPU cooling at 95 °C with 2 °C hysteresis.
+The 115 °C critical trip remains unchanged. The vendor GPU governor is
+not enabled. Netboot keeps CPUFreq and CPUIdle disabled.
+
+### Per-core idle in the 25.12.7 OpenWrt profile
+
+The Linux PSCI idle driver and the menu governor choose between WFI and
+`cpu-sleep` independently on each Cortex-A55. The latter uses the MT6890
+CPU-level suspend request (`0x00010001`). The stock device tree specifies
+50 µs entry, 100 µs exit and 1600 µs minimum residency. The local timer
+stops, so Linux must arrange a broadcast wakeup. Cluster and system suspend
+are omitted because those paths require additional platform coordination.
+
+After boot, run this twice with a quiet interval in between. Check that
+`usage` and `time` (microseconds) increase on each core and inspect
+`rejected` for failed transitions. The counters describe Linux idle
+transitions, not measured power consumption.
+
+```sh
+cd /sys/devices/system/cpu
+cat cpuidle/current_driver cpuidle/current_governor_ro
+for s in cpu?/cpuidle/state1; do
+    echo "$s"
+    cat "$s/name" "$s/usage" "$s/time" "$s/rejected"
+done
+```
+
+### eMMC timing
+
+The non-removable 8-bit eMMC advertises HS200 and HS400 at 1.8 V in the
+board DT, with a 200 MHz clock ceiling. The board supplies an initial
+`hs400-ds-delay` of `0x12814`. Linux 6.12's `mtk-sd` runs the HS200
+tuning sequence and scans the HS400 data strobe using EXT_CSD reads.
+Do not replace the board value with the final delay from one device.
+
+Check `dmesg | grep -E 'PAD_DS_TUNE|mmc0:'` after boot. Two trial boots
+on one unit reported HS400 and a final delay of `0x14814`. Direct sequential
+reads of 128 MiB improved from about 40 MiB/s to 210–233 MiB/s. These are
+measurements on that unit, not a guarantee for other eMMC revisions.
+
+For validation, compare repeated direct reads of a known immutable image
+against its build checksum. Test writes only in a disposable file on the
+writable filesystem. Sync, reread without the page cache and compare against
+the original, then repeat after reboot. Check for CRC errors, timeouts,
+retuning and filesystem errors before committing a trial slot. If a board
+cannot tune reliably, restore the 52 MHz ceiling and remove both high-speed
+1.8 V properties and the DS delay when rebuilding its DT.
+
+### Ethernet PPE
+
+In LuCI, select hardware flow offloading under Network → Firewall → General
+Settings. This requires both `flow_offloading` and `flow_offloading_hw` in
+the firewall defaults. The build leaves existing firewall settings alone.
+Keep offloading disabled if traffic must traverse software queues, policy
+rules or additional packet inspection on every packet.
+
+The supported path is routed IPv4 TCP/UDP between the external RTL8221B
+and an MT7531 user port, including NAT. Wi-Fi, the cellular CCCI interface,
+IPv6, bridge switching and tagged or PPPoE paths are outside this hardware
+path. Software flow offload can still apply. The flowtable registration
+change corresponds to OpenWrt generic pending patch 701. Unsupported devices
+in a mixed table do not prevent Ethernet registration. Other errors still
+fail setup.
+
+The host uses PPE0 at FE + 0xc00, PSE port 3. Its table combines four-way
+hashing and 96-byte records with the earlier header layout and 14-bit
+timestamps. The board keeps its existing DMA and DSA tag settings.
+Attaching a hardware flowtable selects PPE delivery. Detaching a member
+flushes the shared rules to avoid stale NAT mappings. Detaching the last
+member restores direct PDMA delivery. The build checks the six input file
+hashes after the board overlay and before applying the zero-context patch.
+Review the offsets and refresh this manifest when updating the kernel.
+
+For a live check, run a bidirectional transfer between hosts on the two
+wired networks. Compare the number of packets reaching ingress counters
+placed before the flowtable hook against the number received by the hosts.
+A forward-chain counter alone cannot distinguish software from hardware
+offload. On the test board, Linux received 31 packets per direction during
+a 4300-request UDP echo test. All replies matched, both hardware entries
+bound, and both were removed when the table was deleted. TCP transfers
+also passed byte comparison. The test did not establish a higher peak
+throughput or validate operation at 2.5 Gbit/s.

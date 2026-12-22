@@ -1,0 +1,25 @@
+--- a/gps/data_link/hw/gps_dl_hw_power_ctrl.c
++++ b/gps/data_link/hw/gps_dl_hw_power_ctrl.c
+@@ -181,9 +181,6 @@
+ 	unsigned int poll_ver;
+ 	int i;
+ 
+-	/* Enable Conninfra BGF */
+-	GDL_HW_SET_CONN_INFRA_BGF_EN(1);
+-
+ 	/* Poll conninfra hw version */
+ 	GDL_HW_CHECK_CONN_INFRA_VER(&poll_okay, &poll_ver);
+ 	if (!poll_okay) {
+@@ -198,6 +195,12 @@
+ 	gps_dl_hw_gps_set_conn_infra_ver(poll_ver);
+ 	GDL_LOGW("%s: poll_ver = 0x%08x is ok", GDL_HW_SUPPORT_LIST, poll_ver);
+ 
++	/* On Meteor2 the first reads after resume can still be 0xdeadfeed.
++	 * Only issue the keyed BGF write after CONN reports a valid version.
++	 * Keep both hardware power acknowledgements mandatory.
++	 */
++	GDL_HW_SET_CONN_INFRA_BGF_EN(1);
++
+ 	/* GPS SW EMI request
+ 	 * gps_dl_hw_gps_sw_request_emi_usage(true);
+ 	 */

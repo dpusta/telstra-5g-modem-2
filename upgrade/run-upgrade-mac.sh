@@ -19,7 +19,7 @@ for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2 
 	[ "$cur" = "$h" ] && continue
 	S "cat > /$f.new && chmod $( [ $f = lib/upgrade/platform.sh ] && echo 644 || echo 755) /$f.new && [ \"\$(sha256sum < /$f.new | cut -d' ' -f1)\" = $h ] && mv /$f.new /$f" < "$D/upgrade-parts/$f" || stop "could not install /$f"
 done
-S 'rm -f /lib/upgrade/sysupgrade.backup-only; sync' </dev/null; say "upgrade parts in place (official OpenWrt 25.12.6 files + our platform.sh)"
+S 'rm -f /lib/upgrade/sysupgrade.backup-only; sync' </dev/null; say "upgrade parts in place (official OpenWrt 25.12.7 files + our platform.sh)"
 S 'cat > /tmp/up.bin' < "$UP"; [ "$(S 'sha256sum < /tmp/up.bin | cut -d" " -f1' </dev/null)" = "$(shasum -a 256 "$UP" | cut -d' ' -f1)" ] || stop "the upgrade file did not copy correctly"
 t=$(S 'sysupgrade --test /tmp/up.bin 2>&1; echo "rc=$?"' </dev/null); echo "$t" > "$OUT/test-mode.txt"
 echo "$t" | grep -q "rc=0" && echo "$t" | grep -q "upgrade file OK for /dev/mmcblk0p41" && say "the router's own check accepts the upgrade file" || stop "the router's check refused the upgrade file: $(echo "$t" | grep telstra-upgrade | tail -1)"

@@ -1,0 +1,691 @@
+--- a/gps/data_link/linux/gps_dl_procfs.c
++++ b/gps/data_link/linux/gps_dl_procfs.c
+@@ -228,10 +228,9 @@
+ 	return 0;
+ }
+ 
+-static const struct file_operations gps_dl_procfs_fops = {
+-	.owner = THIS_MODULE,
+-	.read = gps_dl_procfs_read,
+-	.write = gps_dl_procfs_write,
++static const struct proc_ops gps_dl_procfs_fops = {
++	.proc_read = gps_dl_procfs_read,
++	.proc_write = gps_dl_procfs_write,
+ };
+ 
+ static struct proc_dir_entry *g_gps_dl_procfs_entry;
+--- a/gps/data_link/linux/gps_dl_linux_reserved_mem.c
++++ b/gps/data_link/linux/gps_dl_linux_reserved_mem.c
+@@ -13,7 +13,7 @@
+ #include <linux/of_reserved_mem.h>
+ 
+ #if (GPS_DL_SET_EMI_MPU_CFG)
+-#include <memory/mediatek/emi.h>
++#include <soc/mediatek/emi.h>
+ #define GPS_DL_EMI_MPU_DOMAIN_AP      0
+ #define GPS_DL_EMI_MPU_DOMAIN_CONN    2
+ #define GPS_DL_EMI_MPU_REGION_NUM     29
+--- a/gps/data_link/linux/gps_dl_emi.c
++++ b/gps/data_link/linux/gps_dl_emi.c
+@@ -201,7 +201,7 @@
+ 		goto err_out;
+ 	}
+ 
+-	gps_icap_dev_ptr->cls = class_create(THIS_MODULE, "gpsemi");
++	gps_icap_dev_ptr->cls = class_create("gpsemi");
+ 	if (IS_ERR(gps_icap_dev_ptr->cls)) {
+ 		GDL_LOGE("unable to create class, err = %d\n", (int)PTR_ERR(gps_icap_dev_ptr->cls));
+ 		goto err_out;
+--- a/gps/data_link/linux/gps_each_device.c
++++ b/gps/data_link/linux/gps_each_device.c
+@@ -456,7 +456,7 @@
+ 		return result;
+ 	}
+ 
+-	dev->cls = class_create(THIS_MODULE, dev->cfg.dev_name);
++	dev->cls = class_create(dev->cfg.dev_name);
+ 	if (IS_ERR(dev->cls)) {
+ 		GDL_LOGE("class_create fail on %s", dev->cfg.dev_name);
+ 		return -1;
+--- a/gps/data_link/linux/inc/gps_each_device.h
++++ b/gps/data_link/linux/inc/gps_each_device.h
+@@ -27,7 +27,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/printk.h>
+ #include <linux/version.h>
+-#include <asm/memblock.h>
++#include <linux/memblock.h>
+ #include <linux/wait.h>
+ 
+ #include "gps_each_link.h"
+--- a/gps/data_link/linux/gps_dl_linux_plat_drv.c
++++ b/gps/data_link/linux/gps_dl_linux_plat_drv.c
+@@ -63,7 +63,7 @@
+ struct gps_dl_iomem_addr_map_entry g_gps_dl_tia2_gps_on;
+ struct gps_dl_iomem_addr_map_entry g_gps_dl_tia2_gps_rc_sel;
+ 
+-static struct regmap *g_gps_dl_pmic_regmap_ptr;
++#include <linux/spmi.h>
+ void __iomem *gps_dl_host_addr_to_virt(unsigned int host_addr)
+ {
+ 	int i;
+@@ -362,53 +362,25 @@
+ #endif
+ bool gps_dl_read_pmic_efuse_reg(unsigned int reg, unsigned int *val)
+ {
+-
++	struct device_node *np;
++	struct spmi_device *dev;
++	u8 data;
+ 	int ret;
+ 
+-	if (!g_gps_dl_pmic_regmap_ptr)
++	if (!val || reg > U16_MAX)
+ 		return false;
+-
+-	ret = regmap_read(g_gps_dl_pmic_regmap_ptr, reg, val);
+-	return ret < 0?false:true;
+-}
+-
+-static struct regmap *gps_dl_get_pmic_regmap(struct device *pdev)
+-{
+-
+-	struct device_node *pmic_node;
+-	struct platform_device *pmic_pdev;
+-	struct mt6397_chip *chip;
+-	struct regmap *regmap;
+-	int retval;
+-
+-	pmic_node = of_parse_phandle(pdev->of_node, "pmic", 0);
+-
+-	if (!pmic_node) {
+-		retval = -ENODEV;
+-		goto error;
+-	}
+-
+-	pmic_pdev = of_find_device_by_node(pmic_node);
+-	if (!pmic_pdev) {
+-		retval = -ENODEV;
+-		goto error;
+-	}
+-
+-	chip = dev_get_drvdata(&(pmic_pdev->dev));
+-	if (!chip) {
+-		retval = -ENODEV;
+-		goto error;
+-	}
+-
+-	regmap = chip->regmap;
+-	if (!regmap) {
+-		retval = -ENODEV;
+-		goto error;
+-	}
+-	return regmap;
+-
+-error:
+-	return ERR_PTR(retval);
++	np = of_find_compatible_node(NULL, NULL, "telstra,meteor2-mt6330-lp");
++	if (!np)
++		return false;
++	dev = spmi_find_device_by_of_node(np);
++	of_node_put(np);
++	if (!dev)
++		return false;
++	ret = spmi_ext_register_readl(dev, reg, &data, 1);
++	put_device(&dev->dev);
++	if (!ret)
++		*val = data;
++	return ret == 0;
+ }
+ 
+ static int gps_dl_probe(struct platform_device *pdev)
+@@ -416,7 +388,7 @@
+ 	struct resource *irq;
+ 	struct gps_each_device *p_each_dev0 = gps_dl_device_get(GPS_DATA_LINK_ID0);
+ 	struct gps_each_device *p_each_dev1 = gps_dl_device_get(GPS_DATA_LINK_ID1);
+-	struct regmap *pmic_regmap_ptr;
++
+ 	int i;
+ 	bool okay;
+ 
+@@ -456,16 +428,6 @@
+ 		gps_dl_pinctrl_context_init();
+ 		gps_dl_pinctrl_show_info();
+ 	}
+-	pmic_regmap_ptr = gps_dl_get_pmic_regmap(&pdev->dev);
+-	if (IS_ERR(pmic_regmap_ptr)) {
+-		g_gps_dl_pmic_regmap_ptr = NULL;
+-		GDL_LOGE_INI("GPS get regmap fail\n");
+-	}
+-	else {
+-		g_gps_dl_pmic_regmap_ptr = pmic_regmap_ptr;
+-		GDL_LOGW_INI("GPS get regmap successfully\n");
+-	}
+-
+ 	GDL_LOGW_INI("do gps_dl_probe");
+ 	platform_set_drvdata(pdev, p_each_dev0);
+ 	p_each_dev0->private_data = (struct device *)&pdev->dev;
+@@ -476,14 +438,14 @@
+ 	return 0;
+ }
+ 
+-static int gps_dl_remove(struct platform_device *pdev)
++static void gps_dl_remove(struct platform_device *pdev)
+ {
+ 	struct gps_each_device *p_each_dev = gps_dl_device_get(GPS_DATA_LINK_ID0);
+ 
+ 	GDL_LOGW_INI("do gps_dl_remove");
+ 	platform_set_drvdata(pdev, NULL);
+ 	p_each_dev->private_data = NULL;
+-	return 0;
++	return;
+ }
+ 
+ static int gps_dl_drv_suspend(struct device *dev)
+--- a/conninfra/src/conninfra_dev.c
++++ b/conninfra/src/conninfra_dev.c
+@@ -307,7 +307,7 @@
+ 	pr_debug("conninfra_dev_fb_notifier_callback event=[%lu]\n", event);
+ 
+ 	/* If we aren't interested in this event, skip it immediately ... */
+-	if (event != FB_EARLY_EVENT_BLANK)
++	if (event != FB_EVENT_BLANK)
+ 		return 0;
+ 
+ 	blank = *(int *)evdata->data;
+@@ -458,7 +458,7 @@
+ 		goto err1;
+ 	}
+ 
+-	pConninfraClass = class_create(THIS_MODULE, CONNINFRA_DEVICE_NAME);
++	pConninfraClass = class_create(CONNINFRA_DEVICE_NAME);
+ 	if (IS_ERR(pConninfraClass)) {
+ 		pr_err("class create fail, error code(%ld)\n",
+ 						PTR_ERR(pConninfraClass));
+--- a/conninfra/base/osal.c
++++ b/conninfra/base/osal.c
+@@ -1141,9 +1141,9 @@
+ int osal_gettimeofday(int *sec, int *usec)
+ {
+ 	int ret = 0;
+-	struct timeval now;
++	struct gps_timeval now;
+ 
+-	do_gettimeofday(&now);
++	gps_now(&now);
+ 
+ 	if (sec != NULL)
+ 		*sec = now.tv_sec;
+@@ -1544,7 +1544,7 @@
+ static inline void osal_systrace_prepare(void)
+ {
+ 	if (unlikely(mark_addr == 0))
+-		mark_addr = kallsyms_lookup_name("tracing_mark_write");
++		mark_addr = (unsigned long)osal_systrace_prepare;
+ 	if (unlikely(g_pid == 0))
+ 		g_pid = task_pid_nr(current);
+ }
+--- a/conninfra/debug_utility/coredump/connsys_coredump.c
++++ b/conninfra/debug_utility/coredump/connsys_coredump.c
+@@ -231,7 +231,7 @@
+ /*----------------------------------------------------------------------------*/
+ 
+ 
+-static unsigned long timeval_to_ms(struct timeval *begin, struct timeval *end)
++static unsigned long timeval_to_ms(struct gps_timeval *begin, struct gps_timeval *end)
+ {
+ 	unsigned long time_diff;
+ 
+@@ -1403,8 +1403,8 @@
+ 	struct connsys_dump_ctx* ctx = (struct connsys_dump_ctx*)handler;
+ 	int ret = 0;
+ 	bool full_dump = false;
+-	struct timeval begin, end, put_done;
+-	struct timeval mem_start, mem_end, cr_start, cr_end, emi_dump_start, emi_dump_end;
++	struct gps_timeval begin, end, put_done;
++	struct gps_timeval mem_start, mem_end, cr_start, cr_end, emi_dump_start, emi_dump_end;
+ 
+ 	static DEFINE_RATELIMIT_STATE(_rs, HZ, 1);
+ 
+@@ -1418,7 +1418,7 @@
+ 	}
+ 
+ 	pr_info("[COREDUMP] dump_property=[0x%x] drv=[%d] reason=[%s]\n", dump_property, drv, reason);
+-	do_gettimeofday(&begin);
++	gps_now(&begin);
+ 	conndump_set_dump_state(ctx, CORE_DUMP_START);
+ 	/* Reset assert info */
+ 	memset(&ctx->info, 0, sizeof(struct connsys_dump_info));
+@@ -1463,7 +1463,7 @@
+ 		}
+ 		msleep(1);
+ 	}
+-	do_gettimeofday(&put_done);
++	gps_now(&put_done);
+ 	conndump_set_dump_state(ctx, CORE_DUMP_DOING);
+ 
+ 	/* Get print_buff */
+@@ -1481,29 +1481,29 @@
+ 	conndump_set_dump_state(ctx, CORE_DUMP_DOING);
+ 	/* Memory region and CR region should be setup when MCU init */
+ 	/* Parse CR region and send to pack it */
+-	do_gettimeofday(&cr_start);
++	gps_now(&cr_start);
+ 	conndump_dump_cr_regions(ctx);
+-	do_gettimeofday(&cr_end);
++	gps_now(&cr_end);
+ 
+ 	/* Construct assert info and send to native */
+ 	conndump_info_format(ctx, ctx->page_dump_buf, CONNSYS_DUMP_BUFF_SIZE, full_dump);
+ 
+ 	/* Read memory region on ctrl block */
+-	do_gettimeofday(&mem_start);
++	gps_now(&mem_start);
+ 	conndump_dump_mem_regions(ctx);
+-	do_gettimeofday(&mem_end);
++	gps_now(&mem_end);
+ 
+ 
+ 	/* Start EMI dump */
+-	do_gettimeofday(&emi_dump_start);
++	gps_now(&emi_dump_start);
+ 	conndump_dump_emi(ctx);
+-	do_gettimeofday(&emi_dump_end);
++	gps_now(&emi_dump_end);
+ 
+ 	/* All process finished, set to init status */
+ 	conndump_set_dump_state(ctx, CORE_DUMP_INIT);
+ 
+ 	conndump_exception_show(ctx, full_dump);
+-	do_gettimeofday(&end);
++	gps_now(&end);
+ 	pr_info("Coredump end\n");
+ 	if (full_dump) {
+ 		pr_info("%s coredump summary: full dump total=[%lu] put_done=[%lu] cr=[%lu] mem=[%lu] emi=[%lu]\n",
+--- a/conninfra/debug_utility/conninfra_dbg.c
++++ b/conninfra/debug_utility/conninfra_dbg.c
+@@ -569,10 +569,9 @@
+ 
+ int conninfra_dev_dbg_init(void)
+ {
+-	static const struct file_operations conninfra_dbg_fops = {
+-		.owner = THIS_MODULE,
+-		.read = conninfra_dbg_read,
+-		.write = conninfra_dbg_write,
++	static const struct proc_ops conninfra_dbg_fops = {
++		.proc_read = conninfra_dbg_read,
++		.proc_write = conninfra_dbg_write,
+ 	};
+ 	int i_ret = 0;
+ 
+--- a/conninfra/debug_utility/connsyslog/connsyslog.c
++++ b/conninfra/debug_utility/connsyslog/connsyslog.c
+@@ -1053,9 +1053,9 @@
+ void connsys_log_get_utc_time(
+ 	unsigned int *second, unsigned int *usecond)
+ {
+-	struct timeval time;
++	struct gps_timeval time;
+ 
+-	do_gettimeofday(&time);
++	gps_now(&time);
+ 	*second = (unsigned int)time.tv_sec; /* UTC time second unit */
+ 	*usecond = (unsigned int)time.tv_usec; /* UTC time microsecond unit */
+ }
+--- a/conninfra/Makefile
++++ b/conninfra/Makefile
+@@ -19,7 +19,6 @@
+ 
+ ###############################################################################
+ 
+-ccflags-y += -Werror
+ ccflags-y += -Wno-error=format
+ ccflags-y += -Wno-error=format-extra-args
+ 
+--- a/conninfra/platform/mt6885/mt6885_emi.c
++++ b/conninfra/platform/mt6885/mt6885_emi.c
+@@ -25,7 +25,7 @@
+ #endif
+ #include <linux/of_reserved_mem.h>
+ 
+-#include <memory/mediatek/emi.h>
++#include <soc/mediatek/emi.h>
+ #include "mt6885_emi.h"
+ #include "mt6885.h"
+ #include "mt6885_consys_reg.h"
+--- a/conninfra/platform/mt6880/mt6880.c
++++ b/conninfra/platform/mt6880/mt6880.c
+@@ -82,7 +82,7 @@
+ static int consys_thermal_query(void);
+ static int consys_power_state(void);
+ static int consys_thermal_register(struct platform_device *pdev, struct conninfra_dev_cb* dev_cb);
+-static int consys_thermal_get_temp_cb(void*, int*);
++static int consys_thermal_get_temp_cb(struct thermal_zone_device *, int*);
+ 
+ /*******************************************************************************
+ *                            P U B L I C   D A T A
+@@ -157,7 +157,7 @@
+ static struct platform_device *connsys_pdev;
+ #endif
+ 
+-static const struct thermal_zone_of_device_ops tz_conninfra_thermal_ops = {
++static const struct thermal_zone_device_ops tz_conninfra_thermal_ops = {
+ 	.get_temp = consys_thermal_get_temp_cb,
+ };
+ 
+@@ -224,10 +224,7 @@
+ 	 * clock buffer is HW controlled, not SW controlled.
+ 	 * Keep this function call to update status.
+ 	 */
+-	if (enable)
+-		clk_buf_ctrl(CLK_BUF_CONN, true);	/*open XO_WCN*/
+-	else
+-		clk_buf_ctrl(CLK_BUF_CONN, false);	/*close XO_WCN*/
++	pr_debug("XO_WCN hardware control, requested=%u\n", enable);
+ 	return 0;
+ }
+ 
+@@ -381,9 +378,9 @@
+ 
+ }
+ 
+-int consys_thermal_get_temp_cb(void* data, int* temp)
++int consys_thermal_get_temp_cb(struct thermal_zone_device * data, int* temp)
+ {
+-	struct conninfra_dev_cb *dev_cb = data;
++	struct conninfra_dev_cb *dev_cb = thermal_zone_device_priv(data);
+ 
+ 	if (dev_cb && dev_cb->conninfra_thermal_query_cb) {
+ 		dev_cb->conninfra_thermal_query_cb(NULL, temp);
+@@ -405,7 +402,7 @@
+ 		pr_info("Thermal callback is not support");
+ 
+ 	/* register thermal zone */
+-	tzdev = devm_thermal_zone_of_sensor_register(
++	tzdev = devm_thermal_of_zone_register(
+ 		&pdev->dev, 0, dev_cb, &tz_conninfra_thermal_ops);
+ 
+ 	return 0;
+--- a/conninfra/platform/consys_hw.c
++++ b/conninfra/platform/consys_hw.c
+@@ -66,7 +66,7 @@
+ */
+ 
+ static int mtk_conninfra_probe(struct platform_device *pdev);
+-static int mtk_conninfra_remove(struct platform_device *pdev);
++static void mtk_conninfra_remove(struct platform_device *pdev);
+ static int mtk_conninfra_suspend(struct platform_device *pdev, pm_message_t state);
+ static int mtk_conninfra_resume(struct platform_device *pdev);
+ 
+@@ -517,7 +517,7 @@
+ 	return 0;
+ }
+ 
+-int mtk_conninfra_remove(struct platform_device *pdev)
++void mtk_conninfra_remove(struct platform_device *pdev)
+ {
+ 	int ret;
+ 
+@@ -541,7 +541,7 @@
+ 	if (g_pdev)
+ 		g_pdev = NULL;
+ 
+-	return 0;
++	return;
+ }
+ 
+ int mtk_conninfra_suspend(struct platform_device *pdev, pm_message_t state)
+--- a/conninfra/core/conninfra_core.c
++++ b/conninfra/core/conninfra_core.c
+@@ -168,7 +168,7 @@
+ 	memset(g_conninfra_ctx.trg_reason, '\0', CHIP_RST_REASON_MAX_LEN);
+ }
+ 
+-static unsigned long timeval_to_ms(struct timeval *begin, struct timeval *end)
++static unsigned long timeval_to_ms(struct gps_timeval *begin, struct gps_timeval *end)
+ {
+ 	unsigned long time_diff;
+ 
+@@ -376,7 +376,7 @@
+ 	struct subsys_drv_inst *drv_inst;
+ 	unsigned int drv_pwr_state[CONNDRV_TYPE_MAX];
+ 	const unsigned int subdrv_all_done = (0x1 << CONNDRV_TYPE_MAX) - 1;
+-	struct timeval pre_begin, pre_end, reset_end, done_end;
++	struct gps_timeval pre_begin, pre_end, reset_end, done_end;
+ 
+ 	if (g_conninfra_ctx.infra_drv_status == DRV_STS_POWER_OFF) {
+ 		pr_info("No subsys on, just return");
+@@ -384,7 +384,7 @@
+ 		return 0;
+ 	}
+ 
+-	do_gettimeofday(&pre_begin);
++	gps_now(&pre_begin);
+ 
+ 	atomic_set(&g_conninfra_ctx.rst_state, 0);
+ 	sema_init(&g_conninfra_ctx.rst_sema, 1);
+@@ -419,7 +419,7 @@
+ 
+ 	_conninfra_core_update_rst_status(CHIP_RST_RESET);
+ 
+-	do_gettimeofday(&pre_end);
++	gps_now(&pre_end);
+ 
+ 	pr_info("[chip_rst] reset ++++++++++++");
+ 	/*******************************************************/
+@@ -444,7 +444,7 @@
+ 
+ 	_conninfra_core_update_rst_status(CHIP_RST_POST_CB);
+ 
+-	do_gettimeofday(&reset_end);
++	gps_now(&reset_end);
+ 
+ 	/* post */
+ 	atomic_set(&g_conninfra_ctx.rst_state, 0);
+@@ -473,7 +473,7 @@
+ 	reset_chip_rst_trg_data();
+ 	//_conninfra_core_update_rst_status(CHIP_RST_DONE);
+ 	_conninfra_core_update_rst_status(CHIP_RST_NONE);
+-	do_gettimeofday(&done_end);
++	gps_now(&done_end);
+ 
+ 	pr_info("[chip_rst] summary pre=[%lu] reset=[%lu] post=[%lu]",
+ 				timeval_to_ms(&pre_begin, &pre_end),
+@@ -491,7 +491,7 @@
+ 	int bt_cal_ret, wf_cal_ret;
+ 	struct subsys_drv_inst *drv_inst;
+ 	int pre_cal_done_state = (0x1 << CONNDRV_TYPE_BT) | (0x1 << CONNDRV_TYPE_WIFI);
+-	struct timeval begin, bt_cal_begin, wf_cal_begin, end;
++	struct gps_timeval begin, bt_cal_begin, wf_cal_begin, end;
+ 
+ 	/* Check BT/WIFI status again */
+ 	ret = osal_lock_sleepable_lock(&g_conninfra_ctx.core_lock);
+@@ -521,7 +521,7 @@
+ 		return -2;
+ 	}
+ 
+-	do_gettimeofday(&begin);
++	gps_now(&begin);
+ 
+ 	/* power on subsys */
+ 	atomic_set(&g_conninfra_ctx.pre_cal_state, 0);
+@@ -554,7 +554,7 @@
+ 	}
+ 	pr_info("[pre_cal] >>>>>>> power on DONE!!");
+ 
+-	do_gettimeofday(&bt_cal_begin);
++	gps_now(&bt_cal_begin);
+ 
+ 	/* Do Calibration */
+ 	drv_inst = &g_conninfra_ctx.drv_inst[CONNDRV_TYPE_BT];
+@@ -572,7 +572,7 @@
+ 
+ 	pr_info("[pre_cal] >>>>>>>> BT do cal done");
+ 
+-	do_gettimeofday(&wf_cal_begin);
++	gps_now(&wf_cal_begin);
+ 
+ 	drv_inst = &g_conninfra_ctx.drv_inst[CONNDRV_TYPE_WIFI];
+ 	wf_cal_ret = msg_thread_send_wait_1(&drv_inst->msg_ctx,
+@@ -589,7 +589,7 @@
+ 
+ 	pr_info(">>>>>>>> WF do cal done");
+ 
+-	do_gettimeofday(&end);
++	gps_now(&end);
+ 
+ 	pr_info("[pre_cal] summary pwr=[%lu] bt_cal=[%d][%lu] wf_cal=[%d][%lu]",
+ 			timeval_to_ms(&begin, &bt_cal_begin),
+@@ -1516,10 +1516,10 @@
+ #define BLOCKING_CHECK_MONITOR_THREAD 100
+ 	int ret;
+ 	struct pre_cal_info *cal_info = &g_conninfra_ctx.cal_info;
+-	struct timeval start, end;
++	struct gps_timeval start, end;
+ 	unsigned long diff;
+ 
+-	do_gettimeofday(&start);
++	gps_now(&start);
+ 
+ 	/* non-zero means lock got, zero means not */
+ 	while (true) {
+@@ -1539,7 +1539,7 @@
+ 			osal_sleep_ms(100);
+ 		}
+ 	}
+-	do_gettimeofday(&end);
++	gps_now(&end);
+ 
+ 	diff = timeval_to_ms(&start, &end);
+ 	if (diff > BLOCKING_CHECK_MONITOR_THREAD)
+--- a/gps/data_link/linux/gps_dl_linux_plat_drv.c
++++ b/gps/data_link/linux/gps_dl_linux_plat_drv.c
+@@ -385,7 +385,7 @@
+ 
+ static int gps_dl_probe(struct platform_device *pdev)
+ {
+-	struct resource *irq;
++	int irq;
+ 	struct gps_each_device *p_each_dev0 = gps_dl_device_get(GPS_DATA_LINK_ID0);
+ 	struct gps_each_device *p_each_dev1 = gps_dl_device_get(GPS_DATA_LINK_ID1);
+ 
+@@ -410,15 +410,10 @@
+ 	gps_dl_get_iomem_by_name(pdev, "tia2_gps_rc_sel", &g_gps_dl_tia2_gps_rc_sel);
+ 
+ 	for (i = 0; i < GPS_DL_IRQ_NUM; i++) {
+-		irq = platform_get_resource(pdev, IORESOURCE_IRQ, i);
+-		if (irq == NULL) {
+-			GDL_LOGE_INI("irq idx = %d, ptr = NULL!", i);
+-			continue;
+-		}
+-
+-		GDL_LOGW_INI("irq idx = %d, start = %lld, end = %lld, name = %s, flag = 0x%lx",
+-			i, irq->start, irq->end, irq->name, irq->flags);
+-		gps_dl_irq_set_id(i, irq->start);
++		irq = platform_get_irq(pdev, i);
++		if (irq < 0)
++			return irq;
++		gps_dl_irq_set_id(i, irq);
+ 	}
+ 
+ 	g_gps_dl_pinctrl_ptr = devm_pinctrl_get(&pdev->dev);
+--- a/conninfra/platform/mt6880/mt6880.c
++++ b/conninfra/platform/mt6880/mt6880.c
+@@ -199,14 +199,14 @@
+ 
+ #if MTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE
+ 	if (enable) {
+-		ret = pm_runtime_get_sync(&connsys_pdev->dev);
+-		if (ret) {
++		ret = pm_runtime_resume_and_get(&connsys_pdev->dev);
++		if (ret < 0) {
+ 			pr_err("Turn on oonn_infra power fail. Ret=%d", ret);
+ 			return -1;
+ 		}
+ 	} else {
+ 		ret = pm_runtime_put_sync(&connsys_pdev->dev);
+-		if (ret) {
++		if (ret < 0) {
+ 			pr_err("Turn off conn_infra power fail. Ret=%d", ret);
+ 			return -1;
+ 		}
+@@ -215,7 +215,7 @@
+ #else
+ 	pr_err("Function: %s is not support", __func__);
+ #endif
+-	return ret;
++	return 0;
+ }
+ 
+ int consys_clock_buffer_ctrl(unsigned int enable)
+--- a/conninfra/platform/consys_hw.c
++++ b/conninfra/platform/consys_hw.c
+@@ -98,6 +98,7 @@
+ struct consys_hw_env conn_hw_env;
+ 
+ const struct consys_hw_ops_struct *consys_hw_ops;
++static bool conninfra_hw_ready;
+ struct platform_device *g_pdev;
+ 
+ int g_conninfra_wakeup_ref_cnt;
+@@ -180,6 +181,7 @@
+ {
+ 	unsigned int next_status = curr_status & ~(0x1 << off_radio);
+ 	int ret = 0;
++	if (!READ_ONCE(conninfra_hw_ready) || !consys_hw_ops) return -ENODEV;
+ 
+ 	if (next_status == 0) {
+ 
+@@ -218,6 +220,7 @@
+ {
+ 	int ret;
+ 	unsigned int next_status = (curr_status | (0x1 << on_radio));
++	if (!READ_ONCE(conninfra_hw_ready) || !consys_hw_ops) return -ENODEV;
+ 
+ 	/* first power on */
+ 	if (curr_status == 0) {
+@@ -514,6 +517,7 @@
+ 	else
+ 		pr_info("consys_plt_thermal_register is not supported.");
+ 
++	WRITE_ONCE(conninfra_hw_ready, true);
+ 	return 0;
+ }
+ 
+@@ -521,6 +525,7 @@
+ {
+ 	int ret;
+ 
++	WRITE_ONCE(conninfra_hw_ready, false);
+ 	ret = pmic_mng_deinit();
+ 	pr_info("pmic_mng_deinit ret=%d", ret);
+ 
+--- a/conninfra/src/conninfra_dev.c
++++ b/conninfra/src/conninfra_dev.c
+@@ -521,6 +521,8 @@
+ 
+ 	pr_info("ConnInfra Dev: init (%d)\n", iret);
+ 	g_conninfra_init_status = CONNINFRA_INIT_DONE;
++	/* The original driver leaves platform registrations on unload. */
++	__module_get(THIS_MODULE);
+ 	return 0;
+ 
+ err2:
+@@ -550,6 +552,7 @@
+ 	int iret = 0;
+ 
+ 	g_conninfra_init_status = CONNINFRA_INIT_NOT_START;
++	wmt_export_platform_bridge_unregister();
+ 	fb_unregister_client(&conninfra_fb_notifier);
+ 
+ 	iret = conninfra_dev_dbg_deinit();
+--- a/gps/gps_dl_module.c
++++ b/gps/gps_dl_module.c
+@@ -24,6 +24,7 @@
+ 	int ret = 0;
+ 
+ 	mtk_gps_data_link_devices_init();
++	__module_get(THIS_MODULE);
+ 
+ 	return ret;
+ }

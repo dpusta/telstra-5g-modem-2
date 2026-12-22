@@ -20,15 +20,16 @@
 `setup` does, in order:
 
 1. `setup/Dockerfile` → container `telstra-build` (repo mounted at `/exp`, work folder volume at `/b`).
-2. `setup/fetch-tools.sh`: the official `openwrt-25.12.6-armsr-armv8-generic-targz-rootfs.tar.gz` (sha256-checked) as a
-   chroot that provides `apk` and the 25.12 signing key; repositories = official 25.12.6 mediatek/filogic + aarch64_cortex-a53.
+2. `setup/fetch-tools.sh`: the official `openwrt-25.12.7-armsr-armv8-generic-targz-rootfs.tar.gz` (sha256-checked) as a
+   chroot that provides `apk` and the 25.12 signing key; repositories = official 25.12.7 mediatek/filogic + aarch64_cortex-a53.
 3. `setup/prepare-vendor.sh`: unpacks your `rootfs_b` to `/b/root` and checks the expected drivers and programs
    (`data/modules.order`, `ram/modem.list`, the `modem_status` hash).
 4. `setup/make-stub-apk.sh`: an empty `telstra-vendor-kernel` package that tells apk the router's kernel already has
    the iptables drivers (they are loaded from the router's own modules).
-5. `sdk-build.sh` in the official OpenWrt 25.12.6 SDK (checksum-checked): `ubusd` with
-   `patches/ubus/900-urandom-fallback-old-kernels.patch` (4.19 has no `GRND_INSECURE`), and our two small programs
-   `full/at/telstra-at.c` (AT over MIPC) and `full/gpio/telstra-gpio.c` (antenna switch).
+5. `sdk-build.sh` in the official OpenWrt 25.12.7 SDK (checksum-checked): `ubusd` with
+   `patches/ubus/900-urandom-fallback-old-kernels.patch` (4.19 has no `GRND_INSECURE`), and three helper programs.
+   `telstra-at` and `telstra-bands` share `full/at/mipc.h`. Rebuild both if the header changes.
+   `telstra-gpio` controls the antenna switch.
 6. `build-base.sh`: installs the official packages (signature-checked) into `/b/new`.
 7. `finalize.sh`: makes it a safe generic system in `/b/fin` (removes parts for other MediaTek boards, locks root,
    SSH only on LAN, firewall defaults, runs the package setup scripts offline).

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the plain OpenWrt 25.12.6 system (no router drivers or vendor programs yet). Runs inside telstra-exp-c.
+# Build the plain OpenWrt 25.12.7 system (no router drivers or vendor programs yet). Runs inside telstra-exp-c.
 set -euo pipefail
 T=/b/tools; N=/b/new; rm -rf $T/tmp/new $T/tmp/stub $N; mkdir -p $T/tmp/new $T/tmp/stub
 APK="chroot $T /usr/bin/apk --root /tmp/new --arch aarch64_cortex-a53 --keys-dir /etc/apk/keys --repositories-file /tmp/repos"

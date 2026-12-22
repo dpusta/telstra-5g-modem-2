@@ -20,7 +20,7 @@ boot(){ qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a55 -smp 4 -
 off(){ kill -9 $Q 2>/dev/null; wait $Q 2>/dev/null; }
 rel(){ { X 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release' || true; } | head -1; }; nrel(){ N 'sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release'; }
 toram(){ for i in $(seq 1 30); do [ "$(rel)" = 19.07.7 ] && break; sleep 2; done; sleep 6; for f in sys.tgz:/tmp/s.tgz /exp/ram/ram-switch.sh:/tmp/s.sh key.pub:/tmp/ramtest.pub; do timeout 90 ssh $O -i $OK root@127.0.0.1 "cat > ${f#*:}" < ${f%%:*}; done
- X "sh /tmp/s.sh /tmp/s.tgz $SS ${TS:-900} >/dev/null 2>&1 &"; sleep 12; for i in $(seq 1 25); do [ "$(nrel)" = 25.12.6 ] && break; sleep 3; done; [ "$(nrel)" = 25.12.6 ] || { echo "memory system did not start"; return 1; }
+ X "sh /tmp/s.sh /tmp/s.tgz $SS ${TS:-900} >/dev/null 2>&1 &"; sleep 12; for i in $(seq 1 25); do [ "$(nrel)" = 25.12.7 ] && break; sleep 3; done; [ "$(nrel)" = 25.12.7 ] || { echo "memory system did not start"; return 1; }
  timeout 120 ssh $O -i key root@127.0.0.1 'cat > /tmp/new.gz' < ${1:-new.img.gz}; }
 fl(){ N "mv /tmp/flash/log /tmp/flash/log.prev; setsid telstra-flash $1 /tmp/new.gz $2 >/dev/null 2>&1 </dev/null &"; for i in $(seq 1 100); do N 'tail -n 1 /tmp/flash/log' | grep -q 'RESULT:' && break; sleep 2; done; N 'tail -n 1 /tmp/flash/log' | sed 's/^[0-9.]* //'; }
 others(){ python3 -I - $1 <<'PY'
@@ -43,7 +43,7 @@ ck "still not touched" "$h0" "$(p1 d.img)"; N 'for p in /proc/[0-9]*; do ls -l $
 N 'setsid sh -c "exec 9>/tmp/flash/lock; flock 9; sleep 8" >/dev/null 2>&1 </dev/null &'; sleep 2; ck "a second copy cannot run" 4 "$(N "telstra-flash write /tmp/new.gz $NS; echo \$?")"; ck "and it changed nothing" "$h0" "$(p1 d.img)"; sleep 10
 echo "##### B. the real thing"; o0=$(others d.img); r=$(fl write $NS); ck "written and verified" "RESULT: WRITTEN AND VERIFIED. The new system will start at the next restart" "$r"; N 'cat /tmp/flash/log' | sed -E 's/copy in memory [0-9a-f]+/copy in memory .../' | sed 's/^/   /'
 ck "the partition is exactly the new image" "$NS" "$(p1 d.img)"; ck "nothing else on the disk changed" "$o0" "$(others d.img)"; ck "target locked again" 1 "$(N 'cat /sys/class/block/vda1/ro')"
-off; boot; for i in $(seq 1 40); do [ "$(nrel)" = 25.12.6 ] && break; sleep 2; done; ck "the NEW system starts by itself from storage" "25.12.6 overlay ext4" "$(nrel) $(N 'echo $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3}" /proc/mounts)')"; off
+off; boot; for i in $(seq 1 40); do [ "$(nrel)" = 25.12.7 ] && break; sleep 2; done; ck "the NEW system starts by itself from storage" "25.12.7 overlay ext4" "$(nrel) $(N 'echo $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3}" /proc/mounts)')"; off
 fi
 rule(){ printf '[inject-error]\nevent = "none"\niotype = "write"\nerrno = "5"\nsector = "%s"\nonce = "%s"\n' $((2048+190000)) $1 > bd.conf; }   # about 93 MiB into rootfs_b, inside the original system; only WRITES fail
 lg(){ N "grep -c '$1' /tmp/flash/log"; }

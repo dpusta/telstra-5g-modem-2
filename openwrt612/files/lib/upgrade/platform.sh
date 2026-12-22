@@ -1,10 +1,9 @@
 # Firmware upgrades for the Telstra 5G Modem 2 (meteor2) running OpenWrt 25.12 on Linux 6.12 (slot A, rootfs_a).
 # Uses OpenWrt's normal sysupgrade/LuCI flow with our own checks and safe write order.
 # ONLY ever writes /dev/mmcblk0p28 (rootfs_a) when running from root=/dev/mmcblk0p28 on Linux 6.12, and ONLY accepts
-# a "telstra-meteor2-612-p28-v1" upgrade file (a tar with "manifest" and "image.gz"). Never touches boot_a, boot_b,
+# a "telstra-meteor2-612-p28-v2" upgrade file (a tar with "manifest" and "image.gz"). Never touches boot_a, boot_b,
 # rootfs_b, misc, or any calibration/modem partition. Kernel updates still go through the A/B slot trial script.
-# Module safety: verifies mt7915e.ko inside the new image matches the running kernel's mt7915e.ko (exact sha256), so a
-# rootfs-only upgrade can never break Wi-Fi when CONFIG_MODULE_SIG_FORCE=y is enabled.
+# Require the complete signed Wi-Fi module set to match the running system.
 
 REQUIRE_IMAGE_METADATA=0
 RAMFS_COPY_BIN="sha256sum blockdev zcat gzip head tee hexdump wc tr uname"
@@ -28,10 +27,20 @@ tu_off() {
 	echo $(( (0x$u + 65535) / 65536 * 65536 ))
 }
 
+tu_kernel_matches() {
+	local running
+	running=$(sha256sum < /sys/kernel/notes 2>/dev/null | cut -d' ' -f1)
+	[ "${#running}" = 64 ] && [ "$running" = "$1" ]
+}
+
 tu_unpack() {
 	local img="$1" sha size fmt
 	fmt=$(tu_manifest "$img" format); sha=$(tu_manifest "$img" sha256); size=$(tu_manifest "$img" size)
-	[ "$fmt" = telstra-meteor2-612-p28-v1 ] || { tu_log "not a 6.12 slot-A upgrade file for this router"; return 74; }
+	[ "$fmt" = telstra-meteor2-612-p28-v2 ] || { tu_log "not a 6.12 slot-A upgrade file for this router"; return 74; }
+	tu_kernel_matches "$(tu_manifest "$img" kernel)" || {
+		tu_log "different kernel build; install boot and rootfs together via the slot A trial"
+		return 74
+	}
 	[ "$size" = $TU_SIZE ] && [ ${#sha} = 64 ] || { tu_log "the upgrade file's manifest is not valid"; return 74; }
 	rm -f /tmp/telstra-new.img
 	tar -xOf "$img" image.gz 2>/dev/null | zcat > /tmp/telstra-new.img 2>/dev/null
@@ -41,37 +50,49 @@ tu_unpack() {
 	return 0
 }
 
+tu_wifi_matches() {
+	local running="$1" candidate="$2" module cur new
+	for module in mt76.ko mt76-connac-lib.ko mt7915e.ko; do
+		[ -s "$running/$module" ] && [ -s "$candidate/$module" ] || return 1
+		cur=$(sha256sum < "$running/$module") || return 1
+		new=$(sha256sum < "$candidate/$module") || return 1
+		[ -n "$cur" ] && [ "$cur" = "$new" ] || return 1
+	done
+	return 0
+}
+
 platform_check_image() {
-	local t=$(tu_target) rc m kv cur_ko new_ko mod_ok=0
+	local t=$(tu_target) rc m kv mod_ok=0
 	[ -n "$t" ] || { tu_log "this system is not running Linux 6.12 from rootfs_a; refusing"; return 74; }
 	[ "$(blockdev --getsize64 "$t" 2>/dev/null)" = $TU_SIZE ] || { tu_log "$t is not the expected size"; return 74; }
 	tu_unpack "$1"; rc=$?; [ $rc = 0 ] || return $rc
 	kv=$(uname -r)
-	cur_ko=$(sha256sum "/lib/modules/$kv/mt7915e.ko" 2>/dev/null | cut -d' ' -f1)
 	m=/tmp/telstra-chk; mkdir -p $m
 	if mount -t squashfs -o loop,ro /tmp/telstra-new.img $m 2>/dev/null; then
 		[ -x $m/etc/preinit ] && grep -q bootguard $m/etc/preinit; rc=$?
-		new_ko=$(sha256sum "$m/lib/modules/$kv/mt7915e.ko" 2>/dev/null | cut -d' ' -f1)
-		[ -n "$cur_ko" ] && [ "$cur_ko" = "$new_ko" ] && mod_ok=1
+		tu_kernel_matches "$(cat "$m/etc/telstra-kernel.sha256" 2>/dev/null)" &&\
+			tu_wifi_matches "/lib/modules/$kv" "$m/lib/modules/$kv" && mod_ok=1
 		umount $m
 	else rc=1; fi
 	rmdir $m 2>/dev/null; rm -f /tmp/telstra-new.img
 	[ $rc = 0 ] || { tu_log "the new system lacks the start guard; refusing"; return 74; }
-	[ $mod_ok = 1 ] || { tu_log "Wi-Fi kernel module in upgrade image does not match the running kernel ($kv); flash kernel+rootfs via slotA-trial-mac.sh instead"; return 74; }
+	[ $mod_ok = 1 ] || { tu_log "Kernel build or Wi-Fi module in upgrade image does not match the running kernel ($kv); flash kernel+rootfs via slotA-trial-mac.sh instead"; return 74; }
 	tu_log "upgrade file OK for $t"
 	return 0
 }
 
 tu_inject() {
-	local m=/tmp/telstra-newov
-	[ -f "$UPGRADE_BACKUP" ] || { tu_log "no settings backup requested: the new system starts with default settings"; return 0; }
-	mkdir -p $m
-	if mount -t ext4 -o loop,offset="$1" /tmp/telstra-new.img $m 2>/tmp/telstra-mount.err; then
-		mkdir -p $m/upper && cp "$UPGRADE_BACKUP" $m/upper/sysupgrade.tgz && sync && tu_log "settings backup added ($(wc -c < "$UPGRADE_BACKUP") bytes); restored at the first start"
-		umount $m
-	else
-		tu_log "WARNING: settings could not be added ($(head -c 150 /tmp/telstra-mount.err | tr -d '\n')): the new system starts with default settings"
+	local m=/tmp/telstra-newov saved=0
+	[ -n "$UPGRADE_BACKUP" ] || { tu_log "no settings backup requested"; return 0; }
+	[ -s "$UPGRADE_BACKUP" ] || return 1
+	mkdir -p "$m" || return 1
+	mount -t ext4 -o loop,offset="$1" /tmp/telstra-new.img "$m" 2>/tmp/telstra-mount.err || return 1
+	if mkdir -p "$m/upper" && cp "$UPGRADE_BACKUP" "$m/upper/sysupgrade.tgz" && sync; then
+		saved=1
 	fi
+	umount "$m" || return 1
+	[ "$saved" = 1 ] || return 1
+	tu_log "settings backup added for the first start"
 }
 
 tu_put() {
@@ -91,12 +112,14 @@ platform_do_upgrade() {
 	[ -n "$t" ] || { tu_log "no target; nothing written"; return 1; }
 	tu_unpack "$1" || { tu_log "nothing written"; return 1; }
 	oo=$(tu_off "$t") || oo=$TU_SIZE; no=$(tu_off /tmp/telstra-new.img)
-	tu_inject "$no"
+	tu_inject "$no" || { tu_log "could not preserve settings; nothing written"; return 1; }
 	c=$(( ( (oo > no ? oo : no) + mib - 1 ) / mib )); [ $c -ge 1 ] && [ $c -le 64 ] || { tu_log "unexpected layout (critical part $c MiB); nothing written"; return 1; }
 	dd if="$t" of=/tmp/telstra-old.img bs=1M count=$c iflag=direct 2>/dev/null
 	[ "$(wc -c < /tmp/telstra-old.img)" = $((c * mib)) ] || { tu_log "could not keep a copy of the present system; nothing written"; return 1; }
 	blockdev --setrw "$t" 2>/dev/null; [ "$(blockdev --getro "$t")" = 0 ] || { tu_log "$t is read-only; nothing written"; return 1; }
-	a=$(dd if="$t" bs=1M skip=255 count=1 iflag=direct 2>/dev/null | tee /tmp/telstra-last.bin | sha256sum | cut -d' ' -f1)
+	dd if="$t" of=/tmp/telstra-last.bin bs=1M skip=255 count=1 iflag=direct 2>/dev/null || return 1
+	[ "$(wc -c < /tmp/telstra-last.bin)" = "$mib" ] || return 1
+	a=$(sha256sum < /tmp/telstra-last.bin | cut -d' ' -f1)
 	dd if=/tmp/telstra-last.bin of="$t" bs=1M seek=255 count=1 oflag=direct conv=notrunc,fsync 2>/dev/null
 	b=$(dd if="$t" bs=1M skip=255 count=1 iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); rm -f /tmp/telstra-last.bin
 	[ -n "$a" ] && [ "$a" = "$b" ] || { tu_log "the test write did not work; nothing changed"; return 1; }

@@ -1,0 +1,34 @@
+#!/bin/bash
+# Called from the completed arm64 kernel tree, including for optional GNSS.
+set -euo pipefail
+out=${1:?output directory required}
+dt=mt6890-meteor2.dtb
+mt=drivers/net/wireless/mediatek/mt76
+grep -qx 'CONFIG_MODULE_SIG_FORCE=y' .config
+grep -qx 'CONFIG_MT7915E=m' .config
+strip=$(command -v "${CROSS_COMPILE:-aarch64-linux-gnu-}strip" || command -v strip)
+objcopy=$(command -v "${CROSS_COMPILE:-aarch64-linux-gnu-}objcopy" || command -v objcopy)
+mkdir -p "$out"
+stage=$(mktemp -d "$out/.export.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/modules"
+cp arch/arm64/boot/Image "$stage/Image"
+cp "arch/arm64/boot/dts/mediatek/$dt" "$stage/$dt"
+cp .config "$stage/config"
+# LK preserves /chosen. Boot via the slot A guard, never the bring-up initramfs.
+args='console=ttyS0,921600n1 loglevel=5 root=/dev/mmcblk0p28 rootfstype=squashfs rootwait ro init=/etc/preinit panic=10 ramoops.ftrace_size=4096 ramoops.record_size=4096 clk_ignore_unused pd_ignore_unused log_buf_len=1M'
+fdtput -t s "$stage/$dt" /chosen bootargs "$args"
+test "$(fdtget -t s "$stage/$dt" /chosen bootargs)" = "$args"
+"$objcopy" -j .notes -O binary vmlinux "$stage/kernel.notes"
+test -s "$stage/kernel.notes"
+for mod in mt76 mt76-connac-lib mt7915/mt7915e; do
+    file="$stage/modules/${mod##*/}.ko"
+    "$strip" --strip-debug -o "$file" "$mt/$mod.ko"
+    scripts/sign-file sha256 certs/signing_key.pem certs/signing_key.x509 "$file"
+    tail -c 28 "$file" | grep -q 'Module signature appended'
+done
+(cd "$stage" && sha256sum Image "$dt" config kernel.notes modules/*.ko > SHA256SUMS)
+rm -f "$out/SHA256SUMS"
+rm -rf "$out/modules"
+mv "$stage"/{Image,config,kernel.notes,modules,"$dt"} "$out/"
+mv "$stage/SHA256SUMS" "$out/"

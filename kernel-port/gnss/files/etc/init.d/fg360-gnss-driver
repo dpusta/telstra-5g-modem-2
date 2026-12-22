@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# Only prepare the devices. The receiver service is manually controlled.
+START=99
+USE_PROCD=1
+start_service() {
+	[ "$(uname -r)" = 6.12.122 ] || return 1
+	[ ! -c /dev/gpsdl0 ] || return 0
+	procd_open_instance
+	procd_set_param command /usr/sbin/fg360-gnss-load --wait
+	procd_set_param stderr 1
+	procd_close_instance
+}

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Manual control only. Keep the cooling and modem services running.
+set -eu
+[ "$#" = 1 ] || exit 2
+case "$1" in
+	status) exec /usr/sbin/telstra-state ;;
+	off) from=4; to=1 ;;
+	on) from=1; to=4 ;;
+	restart) from=4; to=4 ;;
+	*) echo "usage: telstra-power status|off|on|restart" >&2; exit 2 ;;
+esac
+mkdir /tmp/telstra-power.lock || exit 1
+trap 'rmdir /tmp/telstra-power.lock' EXIT
+[ -f /tmp/bootguard.ok ] && [ -f /tmp/telstra/OK ] && pidof ccci_mdinit >/dev/null || exit 1
+/usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs || exit 1
+[ "$(/usr/sbin/telstra-state)" = "$from" ] || exit 1
+/usr/libexec/telstra/telstra-power "$1"
+# An accepted request is asynchronous. Require a transition on restart.
+left=0
+for i in $(seq 1 90); do
+	state=$(/usr/sbin/telstra-state || :)
+	case "$state" in 1|2|3|7) left=1 ;; esac
+	if [ "$state" = "$to" ] && { [ "$from" != "$to" ] || [ "$left" = 1 ]; }; then
+		exit 0
+	fi
+	sleep 1
+done
+echo "CCCI did not confirm $1" >&2
+exit 1

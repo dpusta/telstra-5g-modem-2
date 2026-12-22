@@ -2,6 +2,7 @@
 # usage: make-full-image.sh <root folder> <output image>: squashfs + two start-counter records + ready-made settings area (256 MiB)
 set -euo pipefail
 R=$1; O=$2; SZ=268435456; T=$(mktemp -d); Q=$T/sq.img; D=$T/data.ext4; pad=0
+trap 'rm -f "$Q" "$D"; rmdir "$T"' EXIT
 while :; do
 	mksquashfs "$R" "$Q" -comp xz -b 256k -noappend -no-xattrs -root-owned -no-progress -quiet >/dev/null
 	U=$(python3 -I -c 'import struct,sys;print(struct.unpack_from("<Q",open(sys.argv[1],"rb").read(96),40)[0])' "$Q"); OFF=$(( (U+65535)/65536*65536 ))

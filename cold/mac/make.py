@@ -36,7 +36,7 @@ while [ "$(el)" -lt 420 ]; do
 		[ $pf -ge 3 ] && { lost=$(el); say "the router went down for the restart after ${lost}s"; }
 		[ -n "$lost" ] || { [ "$(el)" -ge 120 ] && { never=1; oldback=$(el); break; }; sleep 1; continue; }
 	fi
-	[ "$(N "$REL")" = 25.12.6 ] && { up=1; break; }
+	[ "$(N "$REL")" = 25.12.7 ] && { up=1; break; }
 	isold && { oldback=$(el); break; }
 	if [ "$(el)" -ge 240 ] && [ $(( $(el)-cycled )) -ge 70 ]; then forget; wifi_cycle; cycled=$(el); sleep 15; elif [ "$(el)" -ge 45 ] && [ $(( $(el)-cycled )) -ge 45 ]; then join; fi; sleep 3
 done

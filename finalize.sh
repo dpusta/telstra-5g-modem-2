@@ -127,7 +127,7 @@ config rule
 	option family 'ipv6'
 	option target 'ACCEPT'
 E
-rm -rf tmp/* $X; echo "telstra-own-build base 25.12.6 $(date -u +%Y-%m-%dT%H:%MZ)" > etc/telstra-build
+rm -rf tmp/* $X; echo "telstra-own-build base 25.12.7 $(date -u +%Y-%m-%dT%H:%MZ)" > etc/telstra-build
 # --- checks: stop if anything is wrong ---
 bad=0; ck(){ if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; bad=1; fi; }
 ck "no setup script failed" '[ $fails = 0 ]'
