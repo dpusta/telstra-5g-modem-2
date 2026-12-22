@@ -905,25 +905,60 @@ throughput or validate operation at 2.5 Gbit/s.
 straight to an MT7915 client. The two WED units have the MT7986 register
 layout, so mainline's version 2 code drives them. PPE entries are a mix: port
 bit 3 is bit 14, the ring index bits 16:15, and the station goes into the
-separate `winfo` word. Wi-Fi to wired stays on the CPU, so no WO firmware is
-needed.
+separate `winfo` word. By default WED is off. TX-only mode needs no
+firmware. The experimental RX option also runs both WO processors for
+receive DMA and reorder feedback. The host still checks sequence numbers,
+decapsulates frames and handles the Wi-Fi to Ethernet IP path. There is no
+direct Wi-Fi to PPE RX forwarding or cellular offload in this patch.
 
-It does not help 5G traffic, or wired and Wi-Fi devices in the same bridge:
-only traffic routed from a wired port uses it. Offloaded traffic also skips
-CAKE and mac80211's airtime fairness.
+Only routed traffic from a wired port to Wi-Fi uses the PPE shortcut.
+Bridged traffic does not benefit. Offloaded traffic skips CAKE and
+mac80211 airtime fairness. Keep wired management available during tests.
 
-To try it, reload the driver over a wired connection. Wi-Fi drops meanwhile,
-and a restart undoes it:
+MT6890 uses the local WDMA interrupt source for both WEDs. Selecting the
+other source on WED1 can stall a transfer until WED0 has activity.
+Keep the receive headers and host block-ack reorder checks even when
+WO runs, since retries can otherwise be delivered more than once.
+The ordinary receive path is unchanged with WED off.
+
+For **one boot**, leave the persistent settings unset, create just one marker,
+run `sync` and reboot. The loader consumes the marker before loading mt7915e.
+
+* TX only — `touch /etc/telstra-wed-once`
+* TX and experimental RX — `touch /etc/telstra-wed-rx-once`
+
+RX requires a matching pair from your own uncompressed stock module.
+The images are not distributed here. On the build host run
 
 ```sh
-wifi down; rmmod mt7915e
-insmod /lib/modules/$(uname -r)/mt7915e.ko wed_enable=1; sleep 5; wifi up
+python3 kernel-port/scripts/mt6890-wo.py /path/to/mtk_warp.ko ./wo-pair
 ```
+
+Copy both `mt6890_wo0.bin` and `mt6890_wo1.bin` from the new directory
+to `/lib/firmware/mediatek/` on the router. Both processors share SRAM.
+The loader checks both hashes and keeps TX only if either file is missing
+or different. Check the requested modes and both ready messages with
+
+```sh
+cat /sys/module/mt7915e/parameters/wed_enable
+cat /sys/module/mtk_eth/parameters/mt6890_wo
+dmesg | grep 'MT6890 WO'
+```
+
+For persistent testing set `network.globals.wed=1` with UCI and optionally
+`network.globals.wed_rx=1`, commit network and reboot. To revert, delete
+both options and any remaining markers, commit network and reboot.
+Avoid hot driver reloads. A module flag alone does not prove forwarding.
 
 Then a flowtable with `flags offload` has to include the wired port and the AP
 interface (hardware flow offloading in LuCI should add both).
 
-Measured on one unit, 1 GbE port routed to a 2x2 5 GHz client:
+In short TX+RX tests both radios forwarded TCP and no duplicate UDP
+packets reached the test endpoints. Some UDP packets went missing on
+5 GHz with a concurrent station and immediately after a client rejoined.
+Keep RX experimental until those losses are understood.
+
+Earlier TX-only measurements on one unit, 1 GbE port routed to a 2x2 5 GHz client:
 
 | | Software | WED |
 | --- | --- | --- |

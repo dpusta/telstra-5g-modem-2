@@ -1,0 +1,402 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
+@@ -158,21 +158,21 @@
+ 			alloc-ranges = <0x00 0x40000000 0x00 0x60000000>;
+ 		};
+ 
+-		wocpu0_emi@50000000 {
++		woemi0: wocpu0_emi@50000000 {
+ 			compatible = "mediatek,wocpu0_emi";
+ 			no-map;
+ 			reg = <0x00 0x50000000 0x00 0x80000>;
+ 			shared = <0x00>;
+ 		};
+ 
+-		wocpu1_emi@50040000 {
++		woemi1: wocpu1_emi@50040000 {
+ 			compatible = "mediatek,wocpu1_emi";
+ 			no-map;
+ 			reg = <0x00 0x50080000 0x00 0x80000>;
+ 			shared = <0x00>;
+ 		};
+ 
+-		wocpu_data@50100000 {
++		wodata: wocpu_data@50100000 {
+ 			compatible = "mediatek,wocpu_data";
+ 			no-map;
+ 			reg = <0x00 0x50100000 0x00 0x180000>;
+@@ -641,16 +641,50 @@
+ 
+ 		/* Wi-Fi offload units, one per PCIe port (stock wed@15010000).
+ 		 * Idle unless mt7915e is loaded with wed_enable=1. */
++		woilm: sram@15180000 {
++			reg = <0 0x15180000 0 0x8000>;
++		};
++
++		woboot: wo-boot@15194000 {
++			reg = <0 0x15194000 0 0x1000>;
++		};
++
++		woccif0: syscon@151a9000 {
++			compatible = "mediatek,mt6890-wo-ccif", "syscon";
++			reg = <0 0x151a9000 0 0x1000>;
++			interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>;
++		};
++
++		wodlm0: sram@1518e000 {
++			reg = <0 0x1518e000 0 0x2000>;
++		};
++
+ 		wed0: wed@15010000 {
+ 			compatible = "mediatek,mt6890-wed", "syscon";
+ 			reg = <0x00 0x15010000 0x00 0x1000>;
+ 			interrupts = <GIC_SPI 406 IRQ_TYPE_LEVEL_HIGH>;
++			mediatek,wo-ccif = <&woccif0>;
++			memory-region = <&woemi0>, <&wodata>, <&woilm>, <&woboot>, <&wodlm0>;
++			memory-region-names = "wo-emi", "wo-data", "wo-ilm", "wo-boot", "wo-dlm";
++		};
++
++		woccif1: syscon@151ab000 {
++			compatible = "mediatek,mt6890-wo-ccif", "syscon";
++			reg = <0 0x151ab000 0 0x1000>;
++			interrupts = <GIC_SPI 415 IRQ_TYPE_LEVEL_HIGH>;
++		};
++
++		wodlm1: sram@15192000 {
++			reg = <0 0x15192000 0 0x2000>;
+ 		};
+ 
+ 		wed1: wed@15011000 {
+ 			compatible = "mediatek,mt6890-wed", "syscon";
+ 			reg = <0x00 0x15011000 0x00 0x1000>;
+ 			interrupts = <GIC_SPI 407 IRQ_TYPE_LEVEL_HIGH>;
++			mediatek,wo-ccif = <&woccif1>;
++			memory-region = <&woemi1>, <&wodata>, <&woilm>, <&woboot>, <&wodlm1>;
++			memory-region-names = "wo-emi", "wo-data", "wo-ilm", "wo-boot", "wo-dlm";
+ 		};
+ 
+ 		eth: ethernet@15100000 {
+--- a/drivers/net/ethernet/mediatek/mtk_wed.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed.c
+@@ -392,6 +392,10 @@
+ 	return wed_r32(dev, MTK_WED_SCR0 + 4 * MTK_WED_DUMMY_CR_WO_STATUS);
+ }
+ 
++/* Off by default. Early userspace verifies both WO images before enabling. */
++static bool mt6890_wo;
++module_param(mt6890_wo, bool, 0600);
++
+ static void
+ mtk_wed_wo_reset(struct mtk_wed_device *dev)
+ {
+@@ -1146,8 +1150,9 @@
+ 			mtk_wed_wo_deinit(hw);
+ 	} else if (hw->mt6890) {
+ 		mtk_wed_free_ring(dev, &dev->tx_wdma[0]);
++	}
++	if (hw->mt6890)
+ 		mt6890_wed_route_irq(hw, false);
+-	}
+ 
+ 	if (dev->wlan.bus_type == MTK_WED_BUS_PCIE) {
+ 		struct device_node *wlan_node;
+@@ -1369,6 +1374,17 @@
+ 	if (!np)
+ 		return -ENODEV;
+ 
++	if (dev->hw->mt6890) {
++		struct resource res;
++		int err = of_address_to_resource(np, 0, &res);
++
++		of_node_put(np);
++		if (err || resource_size(&res) < MTK_WED_MIOD_COUNT + MTK_WED_FB_CMD_CNT * 4)
++			return -EINVAL;
++		dev->rro.miod_phys = res.start;
++		goto alloc;
++	}
++
+ 	rmem = of_reserved_mem_lookup(np);
+ 	of_node_put(np);
+ 
+@@ -1376,6 +1392,7 @@
+ 		return -ENODEV;
+ 
+ 	dev->rro.miod_phys = rmem->base;
++alloc:
+ 	dev->rro.fdbk_phys = MTK_WED_MIOD_COUNT + dev->rro.miod_phys;
+ 
+ 	return mtk_wed_rro_ring_alloc(dev, &dev->rro.ring,
+@@ -1407,6 +1424,15 @@
+ 			.unit = cpu_to_le32(4),
+ 		},
+ 	};
++
++	if (dev->hw->mt6890) {
++		req.ring[0].base = cpu_to_le32(0x2000);
++		req.ring[1].base = cpu_to_le32(0x2000 + MTK_WED_MIOD_COUNT);
++		req.wed = cpu_to_le32(0x15010000 + dev->hw->index * 0x1000);
++		return mtk_wed_mcu_send_msg(wo, MTK_WED_MODULE_ID_WO,
++					   MTK_WED_WO_CMD_WED_CFG,
++					   &req, offsetof(typeof(req), version), true);
++	}
+ 
+ 	return mtk_wed_mcu_send_msg(wo, MTK_WED_MODULE_ID_WO,
+ 				    MTK_WED_WO_CMD_WED_CFG,
+@@ -2001,7 +2027,8 @@
+ 	struct mtk_eth *eth = dev->hw->eth;
+ 	struct ethhdr *eh;
+ 
+-	if (!skb || dev->tx_only)
++	/* MT6890 has only one PPE. Never index it by the second radio. */
++	if (!skb || dev->hw->mt6890)
+ 		return;
+ 
+ 	if (reason != MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED)
+@@ -2072,9 +2099,16 @@
+ 		}
+ 
+ 		wed_w32(dev, MTK_WED_WDMA_INT_CLR, wdma_mask);
+-		wed_set(dev, MTK_WED_WDMA_INT_CTRL,
+-			FIELD_PREP(MTK_WED_WDMA_INT_CTRL_POLL_SRC_SEL,
+-				   dev->wdma_idx));
++		/* MT6890 source zero selects each WED's own interrupt.
++		 * Source one makes WED1 wait for activity on WDMA0.
++		 */
++		if (dev->hw->mt6890)
++			wed_clr(dev, MTK_WED_WDMA_INT_CTRL,
++				MTK_WED_WDMA_INT_CTRL_POLL_SRC_SEL);
++		else
++			wed_set(dev, MTK_WED_WDMA_INT_CTRL,
++				FIELD_PREP(MTK_WED_WDMA_INT_CTRL_POLL_SRC_SEL,
++					   dev->wdma_idx));
+ 	}
+ 
+ 	wed_w32(dev, MTK_WED_WDMA_INT_TRIGGER, wdma_mask);
+@@ -2419,8 +2453,10 @@
+ 			wed_r32(dev, MTK_WED_EXT_INT_MASK3);
+ 		}
+ 
+-		if (mtk_wed_rro_cfg(dev))
++		if (mtk_wed_rro_cfg(dev)) {
++			dev_err(dev->hw->dev, "WO%d queue setup failed\n", dev->hw->index);
+ 			return;
++		}
+ 	}
+ 
+ 	mtk_wed_set_512_support(dev, dev->wlan.wcid_512);
+@@ -2471,7 +2507,8 @@
+ 	dev->irq = hw->irq;
+ 	dev->wdma_idx = hw->index;
+ 	dev->version = hw->version;
+-	dev->tx_only = hw->mt6890;
++	dev->sw_reorder = hw->mt6890;
++	dev->tx_only = hw->mt6890 && !mt6890_wo;
+ 	dev->hw->pcie_base = mtk_wed_get_pcie_base(dev);
+ 
+ 	if (hw->eth->dma_dev == hw->eth->dev &&
+@@ -2499,10 +2536,13 @@
+ 	else
+ 		dev->rev_id = wed_r32(dev, MTK_WED_REV_ID);
+ 
+-	if (mtk_wed_get_rx_capa(dev))
++	if (hw->mt6890)
++		ret = mt6890_wed_route_irq(hw, true);
++	if (!ret && mtk_wed_get_rx_capa(dev)) {
+ 		ret = mtk_wed_wo_init(hw);
+-	else if (hw->mt6890)
+-		ret = mt6890_wed_route_irq(hw, true);
++		if (hw->mt6890 && !ret)
++			dev_info(device, "MT6890 WO%d ready\n", hw->index);
++	}
+ out:
+ 	if (ret) {
+ 		dev_err(dev->hw->dev, "failed to attach wed device\n");
+--- a/drivers/net/ethernet/mediatek/mtk_wed_mcu.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed_mcu.c
+@@ -5,6 +5,7 @@
+  *	   Sujuan Chen <sujuan.chen@mediatek.com>
+  */
+ 
++#include <linux/crc32.h>
+ #include <linux/firmware.h>
+ #include <linux/of_address.h>
+ #include <linux/of_reserved_mem.h>
+@@ -244,6 +245,21 @@
+ 	if (!np)
+ 		return -ENODEV;
+ 
++	if (hw->mt6890 && (!strcmp(region->name, "wo-ilm") ||
++			   !strcmp(region->name, "wo-boot"))) {
++		struct resource res;
++		int ret = of_address_to_resource(np, 0, &res);
++
++		of_node_put(np);
++		if (ret)
++			return ret;
++		region->phy_addr = res.start;
++		region->size = resource_size(&res);
++		region->addr = devm_ioremap(hw->dev, res.start, region->size);
++		region->shared = !strcmp(region->name, "wo-ilm");
++		return region->addr ? 0 : -ENOMEM;
++	}
++
+ 	rmem = of_reserved_mem_lookup(np);
+ 	of_node_put(np);
+ 
+@@ -322,8 +338,11 @@
+ 		int index = of_property_match_string(wo->hw->node,
+ 						     "memory-region-names",
+ 						     mem_region[i].name);
+-		if (index < 0)
++		if (index < 0) {
++			if (wo->hw->mt6890)
++				return index;
+ 			continue;
++		}
+ 
+ 		ret = mtk_wed_get_memory_region(wo->hw, index, &mem_region[i]);
+ 		if (ret)
+@@ -337,7 +356,10 @@
+ 	/* load firmware */
+ 	switch (wo->hw->version) {
+ 	case 2:
+-		if (of_device_is_compatible(wo->hw->node,
++		if (wo->hw->mt6890)
++			fw_name = wo->hw->index ? "mediatek/mt6890_wo1.bin" :
++						  "mediatek/mt6890_wo0.bin";
++		else if (of_device_is_compatible(wo->hw->node,
+ 					    "mediatek,mt7981-wed"))
+ 			fw_name = MT7981_FIRMWARE_WO;
+ 		else
+@@ -355,6 +377,29 @@
+ 	ret = request_firmware(&fw, fw_name, wo->hw->dev);
+ 	if (ret)
+ 		return ret;
++
++	/* The two MT6890 images share SYSRAM and data. Only accept the
++	 * matched stock pair and check the whole layout before any copy.
++	 */
++	if (wo->hw->mt6890) {
++		u32 crc = wo->hw->index ? 0x7429a7d5 : 0xfc745a72;
++		const struct mtk_wed_fw_region *r;
++		static const int order[] = { MTK_WED_WO_REGION_ILM,
++			MTK_WED_WO_REGION_EMI, MTK_WED_WO_REGION_DATA };
++
++		ret = -EINVAL;
++		if (fw->size != 745168 ||
++		    get_unaligned_le32(fw->data + fw->size - 4) != crc ||
++		    (crc32_le(~0, fw->data, fw->size - 4) ^ ~0U) != crc ||
++		    fw->data[fw->size - sizeof(*trailer) + offsetof(struct mtk_wed_fw_trailer, num_region)] != ARRAY_SIZE(order))
++			goto out;
++		r = (const void *)(fw->data + fw->size - sizeof(*trailer) -
++				   ARRAY_SIZE(order) * sizeof(*r));
++		for (i = 0; i < ARRAY_SIZE(order); i++)
++			if (le32_to_cpu(r[i].addr) != mem_region[order[i]].phy_addr ||
++			    le32_to_cpu(r[i].len) > mem_region[order[i]].size)
++				goto out;
++	}
+ 
+ 	trailer = (void *)(fw->data + fw->size -
+ 			   sizeof(struct mtk_wed_fw_trailer));
+--- a/drivers/net/ethernet/mediatek/mtk_wed_wo.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed_wo.c
+@@ -279,7 +279,7 @@
+ mtk_wed_wo_queue_free(struct mtk_wed_wo *wo, struct mtk_wed_wo_queue *q)
+ {
+ 	mtk_wed_mmio_w32(wo, q->regs.cpu_idx, 0);
+-	dma_free_coherent(wo->hw->dev, q->n_desc * sizeof(*q->desc), q->desc,
++	dmam_free_coherent(wo->hw->dev, q->n_desc * sizeof(*q->desc), q->desc,
+ 			  q->desc_dma);
+ }
+ 
+@@ -473,12 +473,19 @@
+ 	wo->hw = hw;
+ 
+ 	ret = mtk_wed_wo_hardware_init(wo);
+-	if (ret)
++	if (ret) {
++		hw->wed_wo = NULL;
+ 		return ret;
++	}
+ 
+ 	ret = mtk_wed_mcu_init(wo);
+-	if (ret)
++	if (ret) {
++		if (hw->mt6890) {
++			mtk_wed_wo_hw_deinit(wo);
++			hw->wed_wo = NULL;
++		}
+ 		return ret;
++	}
+ 
+ 	return mtk_wed_wo_exception_init(wo);
+ }
+@@ -488,4 +495,5 @@
+ 	struct mtk_wed_wo *wo = hw->wed_wo;
+ 
+ 	mtk_wed_wo_hw_deinit(wo);
+-}
++	hw->wed_wo = NULL;
++}
+--- a/drivers/net/wireless/mediatek/mt76/mac80211.c
++++ b/drivers/net/wireless/mediatek/mt76/mac80211.c
+@@ -1486,7 +1486,8 @@
+ 
+ 	while ((skb = __skb_dequeue(&dev->rx_skb[q])) != NULL) {
+ 		mt76_check_sta(dev, skb);
+-		if (mtk_wed_device_active(&dev->mmio.wed))
++		if (mtk_wed_device_active(&dev->mmio.wed) &&
++		    !mtk_wed_sw_reorder(&dev->mmio.wed))
+ 			__skb_queue_tail(&frames, skb);
+ 		else
+ 			mt76_rx_aggr_reorder(skb, &frames);
+--- a/drivers/net/wireless/mediatek/mt76/mt7915/init.c
++++ b/drivers/net/wireless/mediatek/mt76/mt7915/init.c
+@@ -406 +406,8 @@
+-	ieee80211_hw_set(hw, SUPPORTS_RX_DECAP_OFFLOAD);
++	/* On the MT6890 WED path, translated RX retries can
++	 * reach the host twice. Preserve the 802.11 sequence and retry
++	 * bits for mac80211. Keep TX encapsulation and WED forwarding.
++	 */
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	if (!mtk_wed_device_active(&mdev->mmio.wed) || !mtk_wed_sw_reorder(&mdev->mmio.wed))
++#endif
++		ieee80211_hw_set(hw, SUPPORTS_RX_DECAP_OFFLOAD);
+--- a/drivers/net/wireless/mediatek/mt76/mt7915/main.c
++++ b/drivers/net/wireless/mediatek/mt76/mt7915/main.c
+@@ -1140,7 +1140,8 @@
+ 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_PACKETS);
+ 		}
+ 
+-		if (mtk_wed_get_rx_capa(&phy->dev->mt76.mmio.wed)) {
++		if (mtk_wed_get_rx_capa(&phy->dev->mt76.mmio.wed) &&
++		    !mtk_wed_sw_reorder(&phy->dev->mt76.mmio.wed)) {
+ 			sinfo->rx_bytes = msta->wcid.stats.rx_bytes;
+ 			sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_BYTES64);
+ 
+--- a/include/linux/soc/mediatek/mtk_wed.h
++++ b/include/linux/soc/mediatek/mtk_wed.h
+@@ -91,6 +91,7 @@
+ 	int wdma_idx;
+ 	int irq;
+ 	u8 version;
++	bool sw_reorder; /* retain sequence control and host BA validation */
+ 	bool tx_only;	/* no WO firmware: the CPU keeps the receive path */
+ 
+ 	/* used by wlan driver */
+@@ -248,6 +249,15 @@
+ #endif
+ 
+ 	return ret;
++}
++
++static inline bool mtk_wed_sw_reorder(struct mtk_wed_device *dev)
++{
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	return dev->sw_reorder;
++#else
++	return false;
++#endif
+ }
+ 
+ static inline bool mtk_wed_get_rx_capa(struct mtk_wed_device *dev)
