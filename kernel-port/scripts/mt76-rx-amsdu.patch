@@ -1,0 +1,57 @@
+mt76: two receive fixes for 802.11 frame format, used while WED is on
+
+Backport of two commits by Felix Fietkau <nbd@nbd.name> from openwrt/mt76:
+06025c1c ("wifi: mt76: mark all but the last subframe of an A-MSDU chain")
+https://patch.msgid.link/20261117180134.2940930-10-nbd@nbd.name
+6145ff0b ("wifi: mt76: find the first A-MSDU subframe behind the radiotap data")
+https://patch.msgid.link/20261117180134.2940930-9-nbd@nbd.name
+
+Without the first, subframes of a retransmitted A-MSDU are dropped as
+duplicates. The second keeps the check for CVE-2020-24588 working for HE.
+
+--- a/drivers/net/wireless/mediatek/mt76/mac80211.c
++++ b/drivers/net/wireless/mediatek/mt76/mac80211.c
+@@ -845,18 +845,21 @@
+ 	 * address.
+ 	 */
+ 	if (skb_shinfo(skb)->frag_list) {
+-		int offset = 0;
++		u8 *subframe = skb->data;
+ 
+ 		if (!(status->flag & RX_FLAG_8023)) {
+-			offset = ieee80211_get_hdrlen_from_skb(skb);
++			struct ieee80211_hdr *hdr = mt76_skb_get_hdr(skb);
++
++			subframe = (u8 *)hdr +
++				   ieee80211_hdrlen(hdr->frame_control);
+ 
+ 			if ((status->flag &
+ 			     (RX_FLAG_DECRYPTED | RX_FLAG_IV_STRIPPED)) ==
+ 			    RX_FLAG_DECRYPTED)
+-				offset += 8;
++				subframe += 8;
+ 		}
+ 
+-		if (ether_addr_equal(skb->data + offset, rfc1042_header)) {
++		if (ether_addr_equal(subframe, rfc1042_header)) {
+ 			dev_kfree_skb(skb);
+ 			return;
+ 		}
+@@ -1451,6 +1454,8 @@
+ 		mt76_check_ccmp_pn(skb);
+ 		skb_shinfo(skb)->frag_list = NULL;
+ 		mt76_rx_convert(dev, skb, &hw, &sta);
++		if (nskb)
++			IEEE80211_SKB_RXCB(skb)->flag |= RX_FLAG_AMSDU_MORE;
+ 		ieee80211_rx_list(hw, sta, skb, &list);
+ 
+ 		/* subsequent amsdu frames */
+@@ -1460,6 +1465,8 @@
+ 			skb->next = NULL;
+ 
+ 			mt76_rx_convert(dev, skb, &hw, &sta);
++			if (nskb)
++				IEEE80211_SKB_RXCB(skb)->flag |= RX_FLAG_AMSDU_MORE;
+ 			ieee80211_rx_list(hw, sta, skb, &list);
+ 		}
+ 	}

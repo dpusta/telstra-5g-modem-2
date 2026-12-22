@@ -948,7 +948,12 @@ dmesg | grep 'MT6890 WO'
 For persistent testing set `network.globals.wed=1` with UCI and optionally
 `network.globals.wed_rx=1`, commit network and reboot. To revert, delete
 both options and any remaining markers, commit network and reboot.
-Avoid hot driver reloads. A module flag alone does not prove forwarding.
+A module flag alone does not prove forwarding.
+
+**Never reload the Wi-Fi driver after RX mode has run. Reboot instead.** On one
+unit both WO processors failed to start the second time in the same boot. Within
+seconds eMMC writes and the Ethernet port hung, until a hard reset. TX-only mode
+was reloaded many times without this.
 
 Then a flowtable with `flags offload` has to include the wired port and the AP
 interface (hardware flow offloading in LuCI should add both).
@@ -956,7 +961,13 @@ interface (hardware flow offloading in LuCI should add both).
 In short TX+RX tests both radios forwarded TCP and no duplicate UDP
 packets reached the test endpoints. Some UDP packets went missing on
 5 GHz with a concurrent station and immediately after a client rejoined.
-Keep RX experimental until those losses are understood.
+
+One cause is fixed by `mt76-rx-amsdu.patch`: with WED on, frames arrive in
+802.11 format, and mac80211 dropped the later parts of a retransmitted A-MSDU as
+duplicates. On a 2.4 GHz client, 8 uploads of 60,000 UDP packets lost 89-129
+packets each before the fix and none after it (TX-only mode). Downloads on
+2.4 GHz can still pause for 1-4 seconds per TCP stream with WED on.
+Keep RX experimental.
 
 Earlier TX-only measurements on one unit, 1 GbE port routed to a 2x2 5 GHz client:
 
