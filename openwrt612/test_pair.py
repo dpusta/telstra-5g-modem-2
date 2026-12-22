@@ -1,5 +1,6 @@
 """Build synthetic Android DT tables and run the real upgrade guards offline."""
 from pathlib import Path
+import gzip
 import runpy
 import struct
 import subprocess
@@ -36,6 +37,37 @@ def image(args=ARGS, board='telstra,meteor2', gps=True):
 
 
 class Pair(unittest.TestCase):
+    def test_alignment(self):
+        image = struct.pack('<IIQQQ24x4sI', 0xd503201f, 0x1400000f, 0,
+                            0x200000, 10, b'ARMd', 0) + b'kernel'
+        wrapped = BOOT['aligned_image'](image)
+        branch, _, offset, size = struct.unpack_from('<IIQQ', wrapped)
+        self.assertEqual(branch >> 26, 5)
+        jump = (branch & 0x3ffffff) * 4
+        self.assertEqual(0x40080000 + jump, 0x40200000)
+        self.assertEqual(offset, 0x80000)
+        self.assertEqual(size, jump + 0x200000)
+        self.assertEqual(wrapped[jump:], image)
+        self.assertEqual(gzip.decompress(BOOT['raw_kernel'](wrapped)[0]), wrapped)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'Image'
+            src.write_bytes(image)
+            check = PAIR['native_image']
+            self.assertEqual(check(wrapped, src), image)
+            self.assertEqual(check(image, src), image)
+            for i in [0, 3, 16, 512, jump, len(wrapped)-1]:
+                damaged = bytearray(wrapped)
+                damaged[i] ^= 1
+                with self.subTest(byte=i), self.assertRaises(SystemExit):
+                    check(damaged, src)
+        for pos, value in [(0, 0), (8, 0x80000), (16, 64), (16, 0x2680001)]:
+            bad = bytearray(image)
+            struct.pack_into('<Q', bad, pos, value)
+            with self.subTest(pos=pos, value=value), self.assertRaises(SystemExit):
+                BOOT['aligned_image'](bad)
+        with self.assertRaises(SystemExit):
+            BOOT['aligned_image'](wrapped)
+
     def test_bootargs(self):
         PAIR['check_tree'](image())
         for arg in ARGS.split():

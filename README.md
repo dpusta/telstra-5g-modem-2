@@ -78,7 +78,7 @@ docker run -d --name telstra-kp --platform linux/arm64 -v "$PWD/kernel-port:/p" 
 docker exec -e PROFILE=openwrt telstra-kp bash /p/scripts/build.sh
 
 # 2. Pack & sign boot_a with your router's boot header + MediaTek SDK test keys
-STOCK_TEXT_OFFSET=1 python3 kernel/make-boot.py --raw out/boot-original-PRIVATE.img \
+python3 kernel/make-boot.py --raw-aligned out/boot-original-PRIVATE.img \
   kernel-port/out/openwrt/Image kernel-port/out/openwrt/mt6890-meteor2.dtb \
   /path/to/hsm_test_keys out/boot-612-122-PRIVATE.img
 shasum -a 256 out/boot-612-122-PRIVATE.img | cut -c1-64 > out/boot-612-122-PRIVATE.img.sha256

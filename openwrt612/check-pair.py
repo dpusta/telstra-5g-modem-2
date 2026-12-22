@@ -53,6 +53,16 @@ def check_tree(boot):
             'Expected read-only slot A boot without bring-up options')
 
 
+def native_image(kernel, source):
+    # Older --raw builds start with the kernel's own NOP, B sequence.
+    if kernel[:4] == struct.pack('<I', 0xd503201f) and kernel[7] & 0xfc == 0x14:
+        return kernel
+    require(source.is_file(), 'Keep Image alongside kernel.notes for aligned builds')
+    native = source.read_bytes()
+    require(kernel == BOOT['aligned_image'](native), 'Incorrect alignment stub or embedded Image')
+    return native
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('boot', 'rootfs', 'notes'):
@@ -70,6 +80,7 @@ def main():
         kernel = stream.read(40 * 1024**2 + 1)
     require(len(kernel) <= 40 * 1024**2 and kernel[56:60] == b'ARMd'
             and re.search(rb'Linux version 6\.12\.122[ -]', kernel), 'Unexpected kernel')
+    kernel = native_image(kernel, args.notes.parent / 'Image')
     notes = args.notes.read_bytes()
     require(notes.startswith(struct.pack('<III', 4, 20, 3) + b'GNU\0')
             and len(notes) >= 36 and notes in kernel, 'Wrong kernel.notes for boot')

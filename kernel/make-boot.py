@@ -2,7 +2,7 @@
 """Make a signed boot image for this router's boot_a/boot_b.
 
 usage: make-boot.py <router boot.img> <Fibocom boot-verified.img> <SDK hsm_test_keys dir> <out.img>
-       make-boot.py --raw <router boot.img> <arm64 Image> <dtb> <SDK hsm_test_keys dir> <out.img>
+       make-boot.py (--raw | --raw-aligned) <router boot.img> <arm64 Image> <dtb> <SDK hsm_test_keys dir> <out.img>
 
 Default mode: Fibocom's own kernel (no licence lock, no start check) + this router's own device tree.
 --raw mode (for a self-built kernel, e.g. kernel-port/out/): the given uncompressed arm64 Image, gzip-compressed (LK
@@ -10,7 +10,7 @@ decompresses it), and the given flattened device tree wrapped in the same Androi
 own. Checked against what LK does with it (from LK's own log): it decompresses the kernel into a fixed 40 MiB window at
 the header's kernel_addr (0x40080000), which ends where its pstore reservation starts, so image_size must fit; it needs
 /chosen, a /memory node and /reserved-memory in the tree. 6.x kernels have text_offset 0 and would like 2 MiB alignment,
-but with CONFIG_RELOCATABLE they take the 512 KiB offset into their KASLR displacement, so kernel_addr is kept as is.
+so --raw-aligned adds a short branch and padding inside the gzip stream while retaining the stock load address.
 
 * header, command line, load addresses and device tree: from the router's own boot image; only the kernel size and the
   mkbootimg id (SHA-1) change
@@ -200,6 +200,26 @@ def fdt_nodes(fdt):
             die(f"bad token {tok} in the device tree")
 
 
+# LK jumps to the first instruction at 0x40080000. Leave that address
+# alone and branch over zero padding to the unchanged, aligned Image.
+ALIGN_PAD = (-LK_KERNEL_ADDR) % 0x200000
+
+
+def aligned_image(image):
+    if len(image) < 64 or image[56:60] != b"ARMd":
+        die("expected an arm64 Image")
+    offset, size, flags = struct.unpack_from("<QQQ", image, 8)
+    if offset or not 64 <= len(image) <= size <= LK_KERNEL_WINDOW - ALIGN_PAD:
+        die("alignment requires a zero-offset Image fitting the remaining LK window")
+    if image[:4] != b"\x1f\x20\x03\xd5" or image[7] & 0xfc != 0x14:
+        die("expected the native arm64 NOP and B entry sequence")
+    # PC-relative B preserves x0 (FDT), x1-x3 and the CPU state.
+    branch = 0x14000000 | (ALIGN_PAD // 4)
+    header = struct.pack("<IIQQQ24x4sI", branch, 0xd503201f, 0x80000,
+                         size + ALIGN_PAD, flags, b"ARMd", 0)
+    return header.ljust(ALIGN_PAD, b"\0") + image
+
+
 def raw_kernel(image):
     """checks the arm64 Image header against LK's window; returns (gzip bytes, text_offset, image_size)"""
     if len(image) < 64 or image[56:60] != b"ARMd":
@@ -292,7 +312,7 @@ def main_fibocom(router_fn, fib_fn, keys, out_fn):
     finish(R, rp, rc, keys, body, out_fn, ((8, 12), (576, 608)), what)
 
 
-def main_raw(router_fn, image_fn, dtb_fn, keys, out_fn):
+def main_raw(router_fn, image_fn, dtb_fn, keys, out_fn, aligned=False):
     R = open(router_fn, "rb").read()
     image = open(image_fn, "rb").read()
     fdt = open(dtb_fn, "rb").read()
@@ -311,6 +331,8 @@ def main_raw(router_fn, image_fn, dtb_fn, keys, out_fn):
         die(f"router header kernel_addr is {ka:#x}, not {LK_KERNEL_ADDR:#x}: LK's window would be elsewhere")
 
     print("inputs:")
+    if aligned:
+        image = aligned_image(image)
     gz, text_off, size = raw_kernel(image)
     print(f"  Image: {len(image)} bytes, text_offset {text_off:#x}, image_size {size:#x} ({size / 2**20:.1f} MiB) of "
           f"LK's {LK_KERNEL_WINDOW / 2**20:.0f} MiB window at {LK_KERNEL_ADDR:#x}; gzip {len(gz)} bytes")
@@ -338,8 +360,8 @@ def main_raw(router_fn, image_fn, dtb_fn, keys, out_fn):
 
 def main():
     a = sys.argv[1:]
-    if len(a) == 6 and a[0] == "--raw":
-        main_raw(*a[1:])
+    if len(a) == 6 and a[0] in ("--raw", "--raw-aligned"):
+        main_raw(*a[1:], aligned=a[0] == "--raw-aligned")
     elif len(a) == 4:
         main_fibocom(*a)
     else:

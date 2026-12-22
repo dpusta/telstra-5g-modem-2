@@ -123,7 +123,7 @@ migration or any kernel change. Do not force a rootfs-only upgrade.
 Run from the repository root with Python 3 and `unsquashfs`. Use the original
 single-digest `.sha256` files from the build. For a manually packed boot image,
 save the SHA-256 printed by `make-boot.py` in the adjacent `.sha256` file.
-Keep the kernel output directory with its matching `modules/`.
+Keep the kernel output directory with its matching `Image` and `modules/`.
 
 ```sh
 python3 openwrt612/check-pair.py "$BOOT" "$ROOTFS" kernel-port/out/openwrt/kernel.notes
@@ -145,9 +145,11 @@ what the bootloader should try next.
   It discards the first sample and rejects errors and repeated values.
   If this fails, Linux reports `KASLR disabled due to lack of seed`.
   OpenWrt's saved seed is loaded too late for this step.
-* `Kernel image misaligned at boot` is a separate arm64 warning.
-  LK places the image at `0x40080000`, 512 KiB past a 2 MiB boundary.
-  The relocatable kernel boots at this offset. The stock header override
-  preserves the loader convention. Editing the header alone cannot
-  realign the running kernel. Keep the 40 MiB window ending at the
-  pstore reservation (`0x42880000`).
+* For the 6.12 OpenWrt build, use `make-boot.py --raw-aligned`.
+  LK still decompresses to `0x40080000`. A single AArch64 branch skips
+  1.5 MiB of padding to run the unchanged Image at `0x40200000`.
+  The padding compresses with the kernel. This leaves 38.5 MiB for
+  the kernel including BSS before pstore at `0x42880000`.
+  The older `--raw` layout can still produce the arm64 warning
+  `Kernel image misaligned at boot`. Switching layouts requires updating
+  boot_a. A rootfs-only upgrade cannot change the entry point.
