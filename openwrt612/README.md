@@ -153,3 +153,18 @@ what the bootloader should try next.
   The older `--raw` layout can still produce the arm64 warning
   `Kernel image misaligned at boot`. Switching layouts requires updating
   boot_a. A rootfs-only upgrade cannot change the entry point.
+
+### Manual FG360 power control
+
+After bootguard reports a successful boot, use `telstra-power status` (raw
+CCCI state 4 means ready, 1 means gated). From a local LAN connection run
+`telstra-power restart`, or use `telstra-power off` and later `telstra-power on`.
+These commands interrupt mobile data. They ask the stock CCCI monitor to
+transition the modem and leave the cooling service running. They do not
+force voltages, change the boot configuration or guarantee electrical isolation.
+The setting lasts until the next boot. Readiness is separate from network
+registration. Check `ifstatus wan` after reconnection.
+
+Use only with the matching kernel containing the DPMAIF MMIO dump fix.
+Do not copy the commands to older firmware. Stopping the modem on an older
+kernel can reboot the router.

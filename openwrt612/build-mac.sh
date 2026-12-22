@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 I8=${1:?image 8 root folder or raw image 8 .img}; V=${2:-23}; C=${BUILD_CONTAINER:-telstra-build}
-for tool in telstra-at telstra-bands; do
+for tool in telstra-at telstra-bands telstra-power; do
     sum=$(cat "full/at/$tool.c" full/at/mipc.h | shasum -a 256 | cut -d' ' -f1)
     [ -s "out/$tool" ] && [ -x "out/$tool" ] && [ "$(cat "out/$tool.src-sha256")" = "$sum" ] || {
         echo "Missing or stale out/$tool. Rebuild with ./build.sh setup first." >&2
@@ -44,7 +44,7 @@ done
 for p in usr/libexec/rpcd/telstra-cell usr/share/luci/menu.d/luci-app-telstra-cell.json usr/share/rpcd/acl.d/luci-app-telstra-cell.json \
 	www/luci-static/resources/view/telstra/cellular.js; do cp -a "full/cell/$p" "$R/$p"; done
 cp -a openwrt612/files/. "$R/"
-install -m 755 out/telstra-at out/telstra-bands "$R/usr/libexec/telstra/"
+install -m 755 out/telstra-at out/telstra-bands out/telstra-power "$R/usr/libexec/telstra/"
 # 3. MT7915 firmware (linux-firmware, kernel.org; OpenWrt 25.12 has no package of it for this target)
 W=kernel-port/out/wifi-firmware/mediatek; mkdir -p "$R/lib/firmware/mediatek"
 for f in mt7915_rom_patch.bin mt7915_wm.bin mt7915_wa.bin; do cp "$W/$f" "$R/lib/firmware/mediatek/"; done

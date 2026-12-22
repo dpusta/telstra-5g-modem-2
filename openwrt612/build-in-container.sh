@@ -95,6 +95,7 @@ ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib
 ck "automatic band selection starts by itself when switched on (rc.d link; the service checks band_steer)" '[ -L $R/etc/rc.d/S99telstra-bandsteer ] && grep -q "band_steer)\" = 1 \] || return 0" $R/etc/init.d/telstra-bandsteer'
 ck "modem tools and dialer helpers" '[ -x $R/usr/libexec/telstra/telstra-at ] && [ -x $R/usr/sbin/telstra-cli ] && [ -s $R/usr/libexec/telstra/session.sh ] && [ -s $R/usr/libexec/telstra/health.sh ] && [ -s $R/www/luci-static/resources/protocol/telstra.js ]'
 ck "band selection wrapper and helper" '[ -x $R/usr/sbin/telstra-bands ] && [ -x $R/usr/libexec/telstra/telstra-bands ]'
+ck "manual modem power control" '[ -x $R/usr/sbin/telstra-power ] && [ -x $R/usr/libexec/telstra/telstra-power ]'
 ck "LuCI package manager and APK feeds" '[ -x $R/usr/libexec/package-manager-call ] && [ -s $R/www/luci-static/resources/view/package-manager.js ] && [ -s $R/usr/share/luci/menu.d/luci-app-package-manager.json ] && [ -s $R/usr/share/rpcd/acl.d/luci-app-package-manager.json ] && [ -s $R/etc/apk/repositories.d/distfeeds.list ]'
 ck "persistent random seed support without a preinstalled seed" '[ -x $R/sbin/urandom_seed ] && [ -x $R/etc/init.d/urandom_seed ] && [ -s $R/lib/preinit/81_urandom_seed ] && [ ! -e $R/etc/urandom.seed ]'
 ck "PPPoE daemon, protocol and plugin" '[ -x $R/usr/sbin/pppd ] && [ -x $R/lib/netifd/proto/ppp.sh ] && [ -s $R/usr/lib/pppd/*/pppoe.so ]'

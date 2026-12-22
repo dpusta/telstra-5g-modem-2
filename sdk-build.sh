@@ -19,7 +19,7 @@ grep -E 'Applying .*900-urandom|patching file ubusd_id.c' /exp/sdk-out/build.log
 rm -f /exp/sdk-out/ubus*.apk; find bin -name 'ubusd-*.apk' -exec cp {} /exp/sdk-out/ \;; ls -la /exp/sdk-out; sha256sum /exp/sdk-out/*.apk; echo "UBUSD BUILD FINISHED"
 # our modem tools (full/at/), with the same SDK's aarch64 musl compiler
 export STAGING_DIR=$PWD/staging_dir; CC=$(ls $STAGING_DIR/toolchain-aarch64_cortex-a53_*_musl/bin/aarch64-openwrt-linux-musl-gcc)
-for tool in telstra-at telstra-bands; do
+for tool in telstra-at telstra-bands telstra-power; do
     src=/exp/full/at
     dst=/exp/out/$tool
     $CC -Os -Wall -Wextra -o "$dst" "$src/$tool.c" -ldl
