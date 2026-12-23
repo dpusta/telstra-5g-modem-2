@@ -16,7 +16,7 @@ if [ "${PROFILE:-}" = openwrt ]; then
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-ppe.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wed.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo.patch &&
-        patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo-once.patch &&
+        patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo-restart.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt76-rx-amsdu.patch)
     echo '#include "mt6890-meteor2-usb.dtsi"' >> /k/linux/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
 fi

@@ -950,11 +950,13 @@ For persistent testing set `network.globals.wed=1` with UCI and optionally
 both options and any remaining markers, commit network and reboot.
 A module flag alone does not prove forwarding.
 
-RX mode starts only once per boot. After a driver reload the kernel falls back to
-TX only and logs "already ran in this boot": reboot to use RX again. Without this
-limit (owrt16), starting RX again after it had carried traffic hung the eMMC and
-the Ethernet port twice on one unit, until a power cycle. The cause is not known.
-Pulsing `wocpu_rst` and loading all WO firmware again did not prevent it.
+RX mode can be started again without a reboot since `mt6890-wo-restart.patch`.
+Before it (owrt16), the second start in one boot could lock up the whole SoC
+until a watchdog reset or a power cycle. The two WO processors must not be reset
+one at a time: resetting one while the other ran locked up in 5 of 5 stress runs,
+after 1 to 5 good reloads. Now each WO goes idle before its WED is reset, and
+both are reset together once the last one stopped. If one does not start or
+stop, the driver stays in TX-only mode until a reboot.
 
 Then a flowtable with `flags offload` has to include the wired port and the AP
 interface (hardware flow offloading in LuCI should add both).

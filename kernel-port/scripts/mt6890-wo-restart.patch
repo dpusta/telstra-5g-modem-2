@@ -1,0 +1,157 @@
+mtk_wed: let the MT6890 WO processors stop cleanly and start again
+
+Starting RX mode a second time in one boot locked up the SoC: both processors
+were reset one at a time, while the other one still ran, and the WED was reset
+while its WO still used it. Let each WO go idle before its WED is touched, and
+reset both together after the last one stopped. Also set their memory request
+bits and load the shared firmware again, which was only loaded once per boot.
+If a WO does not start or stop, use TX-only mode until a reboot.
+
+--- a/drivers/net/ethernet/mediatek/mtk_wed.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed.c
+@@ -1129,12 +1129,77 @@
+ 	}
+ }
+ 
++/* MT6890: units whose WO firmware runs, protected by hw_lock */
++static unsigned long mt6890_wo_active;
++/* a WO did not start or stop: no RX until a reboot */
++static bool mt6890_wo_broken;
++
++/* The WO firmware uses the WED: let it go idle before the WED is reset and
++ * before any ring or buffer is freed. Do not reset one processor while the
++ * other one runs, that can lock up the bus.
++ */
++static bool mt6890_wo_quiesce(struct mtk_wed_device *dev)
++{
++	u8 state = MTK_WED_WO_STATE_DISABLE;
++	u32 val;
++
++	if (!mtk_wed_mcu_send_msg(dev->hw->wed_wo, MTK_WED_MODULE_ID_WO,
++				  MTK_WED_WO_CMD_CHANGE_STATE, &state,
++				  sizeof(state), false) &&
++	    !readx_poll_timeout(mtk_wed_wo_read_status, dev, val,
++				val == MTK_WED_WOIF_DISABLE_DONE,
++				100, MTK_WOCPU_TIMEOUT)) {
++		usleep_range(1000, 2000);
++		return true;
++	}
++
++	dev_warn(dev->hw->dev, "WO%d did not stop\n", dev->hw->index);
++	return false;
++}
++
++static void mt6890_wo_wait_idle(struct mtk_wed_device *dev)
++{
++	if (mtk_wed_poll_busy(dev, MTK_WED_WPDMA_RX_D_GLO_CFG,
++			      MTK_WED_WPDMA_RX_D_RX_DRV_BUSY) ||
++	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_RX_RRO_QM_BUSY) ||
++	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_RX_ROUTE_QM_BUSY) ||
++	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_WED_RX_BM_BUSY))
++		dev_warn(dev->hw->dev, "WED%d receive path still busy\n",
++			 dev->hw->index);
++}
++
++/* After the last WO stopped: reset both processors and what they share, tell
++ * the SoC that they need no memory access, and load all firmware next time.
++ */
++static void mt6890_wo_release(struct mtk_wed_hw *hw)
++{
++	void __iomem *req = ioremap(0x15195070, 8);
++
++	regmap_set_bits(hw->eth->ethsys, 0x34, BIT(4));
++	usleep_range(10, 20);
++	regmap_clear_bits(hw->eth->ethsys, 0x34, BIT(4));
++	usleep_range(10, 20);
++	if (req) {
++		writel(readl(req) | 0xb, req);
++		writel(readl(req + 4) | 0xb, req + 4);
++		iounmap(req);
++	}
++	mtk_wed_mcu_reload_shared();
++}
++
+ static void
+ __mtk_wed_detach(struct mtk_wed_device *dev)
+ {
+ 	struct mtk_wed_hw *hw = dev->hw;
++	bool wo = hw->mt6890 && mtk_wed_get_rx_capa(dev) && hw->wed_wo;
++
++	/* start it again only if both stopped cleanly */
++	if (wo && !mt6890_wo_quiesce(dev))
++		mt6890_wo_broken = true;
+ 
+ 	mtk_wed_deinit(dev);
++	if (wo)
++		mt6890_wo_wait_idle(dev);
+ 
+ 	mtk_wdma_rx_reset(dev);
+ 	mtk_wed_reset(dev, MTK_WED_RESET_WED);
+@@ -1143,11 +1208,16 @@
+ 	mtk_wed_free_tx_rings(dev);
+ 
+ 	if (mtk_wed_get_rx_capa(dev)) {
+-		if (hw->wed_wo)
++		if (wo)
++			mtk_wdma_tx_reset(dev);
++		else if (hw->wed_wo)
+ 			mtk_wed_wo_reset(dev);
+ 		mtk_wed_free_rx_rings(dev);
+ 		if (hw->wed_wo)
+ 			mtk_wed_wo_deinit(hw);
++		if (wo && test_and_clear_bit(hw->index, &mt6890_wo_active) &&
++		    !mt6890_wo_active && !mt6890_wo_broken)
++			mt6890_wo_release(hw);
+ 	} else if (hw->mt6890) {
+ 		mtk_wed_free_ring(dev, &dev->tx_wdma[0]);
+ 	}
+@@ -2508,7 +2578,9 @@
+ 	dev->wdma_idx = hw->index;
+ 	dev->version = hw->version;
+ 	dev->sw_reorder = hw->mt6890;
+-	dev->tx_only = hw->mt6890 && !mt6890_wo;
++	dev->tx_only = hw->mt6890 && (!mt6890_wo || mt6890_wo_broken);
++	if (dev->tx_only && mt6890_wo)
++		dev_warn(device, "MT6890 WO failed earlier, TX only until a reboot\n");
+ 	dev->hw->pcie_base = mtk_wed_get_pcie_base(dev);
+ 
+ 	if (hw->eth->dma_dev == hw->eth->dev &&
+@@ -2541,6 +2613,10 @@
+ 	if (!ret && mtk_wed_get_rx_capa(dev)) {
+ 		ret = mtk_wed_wo_init(hw);
+ 		if (hw->mt6890 && !ret)
++			__set_bit(hw->index, &mt6890_wo_active);
++		else if (hw->mt6890)
++			mt6890_wo_broken = true;
++		if (hw->mt6890 && !ret)
+ 			dev_info(device, "MT6890 WO%d ready\n", hw->index);
+ 	}
+ out:
+--- a/drivers/net/ethernet/mediatek/mtk_wed_mcu.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed_mcu.c
+@@ -442,6 +442,15 @@
+ 		       MTK_WED_SCR0 + 4 * MTK_WED_DUMMY_CR_FWDL);
+ }
+ 
++/* ILM and data are shared by both processors, load them again for the next start */
++void mtk_wed_mcu_reload_shared(void)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(mem_region); i++)
++		mem_region[i].consumed = false;
++}
++
+ int mtk_wed_mcu_init(struct mtk_wed_wo *wo)
+ {
+ 	u32 val;
+--- a/drivers/net/ethernet/mediatek/mtk_wed_wo.h
++++ b/drivers/net/ethernet/mediatek/mtk_wed_wo.h
+@@ -275,6 +275,7 @@
+ int mtk_wed_mcu_msg_update(struct mtk_wed_device *dev, int id, void *data,
+ 			   int len);
+ int mtk_wed_mcu_init(struct mtk_wed_wo *wo);
++void mtk_wed_mcu_reload_shared(void);
+ int mtk_wed_wo_init(struct mtk_wed_hw *hw);
+ void mtk_wed_wo_deinit(struct mtk_wed_hw *hw);
+ int mtk_wed_wo_queue_tx_skb(struct mtk_wed_wo *dev, struct mtk_wed_wo_queue *q,
