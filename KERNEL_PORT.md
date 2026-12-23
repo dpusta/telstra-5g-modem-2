@@ -950,10 +950,11 @@ For persistent testing set `network.globals.wed=1` with UCI and optionally
 both options and any remaining markers, commit network and reboot.
 A module flag alone does not prove forwarding.
 
-**Never reload the Wi-Fi driver after RX mode has run. Reboot instead.** On one
-unit both WO processors failed to start the second time in the same boot. Within
-seconds eMMC writes and the Ethernet port hung, until a hard reset. TX-only mode
-was reloaded many times without this.
+RX mode starts only once per boot. After a driver reload the kernel falls back to
+TX only and logs "already ran in this boot": reboot to use RX again. Without this
+limit (owrt16), starting RX again after it had carried traffic hung the eMMC and
+the Ethernet port twice on one unit, until a power cycle. The cause is not known.
+Pulsing `wocpu_rst` and loading all WO firmware again did not prevent it.
 
 Then a flowtable with `flags offload` has to include the wired port and the AP
 interface (hardware flow offloading in LuCI should add both).
@@ -965,8 +966,10 @@ packets reached the test endpoints. Some UDP packets went missing on
 One cause is fixed by `mt76-rx-amsdu.patch`: with WED on, frames arrive in
 802.11 format, and mac80211 dropped the later parts of a retransmitted A-MSDU as
 duplicates. On a 2.4 GHz client, 8 uploads of 60,000 UDP packets lost 89-129
-packets each before the fix and none after it (TX-only mode). Downloads on
-2.4 GHz can still pause for 1-4 seconds per TCP stream with WED on.
+packets each before the fix and none after it (TX-only mode). In a 4-stream
+download to it, single connections waited up to 0.9 s with offloaded flows (0.2 s
+without), while total traffic never paused for more than 0.22 s: the PPE path
+skips fair queueing.
 Keep RX experimental.
 
 Earlier TX-only measurements on one unit, 1 GbE port routed to a 2x2 5 GHz client:
