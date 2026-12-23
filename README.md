@@ -51,7 +51,7 @@ walks through the Linux 6.12 port trial by trial.
 ## Matching build artifacts
 
 The prebuilt kernel is Linux 6.12.122 for OpenWrt 25.12.7
-([`v25.12.7-6.12-owrt17`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.7-6.12-owrt17)).
+([`v25.12.7-6.12-owrt18`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.7-6.12-owrt18)).
 To use it instead of compiling the kernel, check out that tag, unpack its
 `build-kit` archive in the root of this repo and skip step 1 of the 6.12 build
 below. It only holds the kernel, DTB, Wi-Fi modules, config, build ID and public
