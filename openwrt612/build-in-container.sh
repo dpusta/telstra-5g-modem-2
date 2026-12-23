@@ -63,7 +63,7 @@ echo "### 5. our tools (image 8's) + the 6.12 parts + slot-A sysupgrade"
 for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do install -m 755 "$N/$f" "$R/$f"; done
 rm -f "$R/lib/upgrade/sysupgrade.backup-only"
 cp -a $S/root/. $R/; (cd $S/root && find . -type f) | while read -r f; do chown 0:0 "$R/$f"; done
-for s in 05telstra-data 06telstra-wifi 11telstra-proc 20telstra-antenna 21telstra-modem 96telstra-leds 97telstra-buttons 98telstra-tune 99telstra-bandsteer; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
+for s in 05telstra-data 06telstra-wifi 11telstra-proc 13telstra-crashlog 20telstra-antenna 21telstra-modem 96telstra-leds 97telstra-buttons 98telstra-tune 99telstra-bandsteer; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
 ln -sf ../init.d/telstra-modem "$R/etc/rc.d/K20telstra-modem"
 chmod 755 $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/etc/rc.button/lights $R/lib/netifd/proto/telstra.sh
 # The modem file service emits thousands of boot records. Change only the
@@ -88,6 +88,8 @@ if [ -e "$R/etc/rc.d/S99fg360-gnss-driver" ]; then
 fi
 ck "Wi-Fi: signed modules, firmware, regdb, wpad, detection" '[ $(ls $R/lib/modules/*/*.ko | wc -l) = $module_count ] && for ko in $R/lib/modules/*/*.ko; do tail -c 28 "$ko" | grep -q "Module signature appended" || exit 1; done && ls $R/lib/firmware/mediatek/mt7915_wm.bin $R/lib/firmware/regulatory.db > /dev/null && [ -x $R/usr/sbin/wpad ] && [ -d $R/etc/hotplug.d/ieee80211 ]'
 ck "firewall4, ujail, WireGuard, tc" '[ -x $R/sbin/fw4 ] && [ -x $R/usr/sbin/nft ] && [ -x $R/sbin/ujail ] && [ -x $R/usr/bin/wg ] && [ -L $R/sbin/tc ] && [ -x $R/usr/libexec/tc-tiny ]'
+ln -sf ../init.d/telstra-crashlog "$R/etc/rc.d/K99telstra-crashlog"	# marks a clean shutdown
+ck "crash log starts early and marks clean shutdowns" '[ -L $R/etc/rc.d/S13telstra-crashlog ] && [ -L $R/etc/rc.d/K99telstra-crashlog ] && [ -x $R/etc/init.d/telstra-crashlog ]'
 ck "process details hidden before the network starts" '[ -L $R/etc/rc.d/S11telstra-proc ] && [ -x $R/etc/init.d/telstra-proc ]'
 ck "start order: data 05, wifi 06, network 20, modem 21" '[ -L $R/etc/rc.d/S05telstra-data ] && [ -L $R/etc/rc.d/S06telstra-wifi ] && [ -L $R/etc/rc.d/S20network ] && [ -L $R/etc/rc.d/S21telstra-modem ]'
 ck "boot guard in place (image 8's, no bring-up logger or debug mode)" '[ -x $R/etc/preinit ] && grep -q bootguard $R/etc/preinit && ! grep -qE "BOOTLOG612|telstra-debug" $R/etc/preinit && [ ! -e $R/etc/telstra-debug ] && [ -x $R/etc/preinit.openwrt ] && [ -L $R/etc/rc.d/S99bootguard ]'

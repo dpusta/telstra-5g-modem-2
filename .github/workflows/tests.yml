@@ -1,0 +1,30 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The router's shell is BusyBox ash (Alpine). dash and gawk catch other mistakes (Debian).
+        image: ['alpine:3.23', 'debian:trixie-slim']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - name: Install tools
+        run: |
+          if command -v apk; then
+            apk add python3 gcc musl-dev nodejs git patch squashfs-tools openssl bash dtc coreutils binutils perl-utils
+          else
+            apt-get update
+            apt-get install -y --no-install-recommends python3 gcc libc6-dev nodejs git patch squashfs-tools openssl device-tree-compiler binutils perl ca-certificates
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -v -s openwrt612 -p 'test_*.py'

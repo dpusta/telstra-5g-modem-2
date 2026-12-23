@@ -99,6 +99,8 @@ python3 kernel/make-boot.py --raw-aligned out/boot-original-PRIVATE.img \
   kernel-port/out/openwrt/Image kernel-port/out/openwrt/mt6890-meteor2.dtb \
   /path/to/hsm_test_keys out/boot-612-122-PRIVATE.img
 shasum -a 256 out/boot-612-122-PRIVATE.img | cut -c1-64 > out/boot-612-122-PRIVATE.img.sha256
+# Fast storage (HS400) is only tested on two units. For another eMMC chip, or if yours logs storage errors, use
+# mt6890-meteor2-safe-emmc.dtb instead of mt6890-meteor2.dtb: the same, with storage at 52 MHz (about 40 MB/s, not 250)
 
 # 3. Build the clean OpenWrt 25.12.7 rootfs + LuCI sysupgrade .bin (auto-fetches linux-firmware + signed wireless-regdb)
 bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 23
@@ -136,6 +138,8 @@ the kernel, LAN management, Wi-Fi and mobile connectivity.
 * [docs/STOCK-FIRMWARE.md](docs/STOCK-FIRMWARE.md): audit notes on the third-party stock firmware.
 
 ## Contributing & Testing
+
+The offline tests run on GitHub for every pull request, with BusyBox ash and dash.
 
 Issues and PRs are welcome — especially if you own an AW1000 Ultra / Telstra 5G Modem 2 and can help test:
 

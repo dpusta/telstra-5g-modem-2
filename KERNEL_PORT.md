@@ -861,8 +861,9 @@ against its build checksum. Test writes only in a disposable file on the
 writable filesystem. Sync, reread without the page cache and compare against
 the original, then repeat after reboot. Check for CRC errors, timeouts,
 retuning and filesystem errors before committing a trial slot. If a board
-cannot tune reliably, restore the 52 MHz ceiling and remove both high-speed
-1.8 V properties and the DS delay when rebuilding its DT.
+cannot tune reliably, build the boot image with `mt6890-meteor2-safe-emmc.dtb`.
+The kernel build exports it next to the normal DTB: 52 MHz, without HS200, HS400
+and the DS delay.
 
 ### Ethernet PPE
 

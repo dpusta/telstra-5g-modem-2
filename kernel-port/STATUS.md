@@ -2,16 +2,20 @@
 
 # Linux 6.12 on the Telstra 5G Modem 2 (MT6890): status
 
-Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on Linux 6.12 permanently** (`owrt14` + `612-19`). The full history is in `../KERNEL_PORT.md`; this file is the summary.
+Updated 2026-12-23. The current system is OpenWrt 25.12.7 on Linux 6.12.122, running permanently in slot A of the
+test router. The rest of this file is the summary of the first port to 6.12.118 in early December. The full history is in
+`../KERNEL_PORT.md`.
 
-## Where the router is now
+## Where the test router is now
 
 | | |
 |---|---|
-| Slot A (active, permanent) | boot_a = `out/boot-612-owrt15-PRIVATE.img` (`33d1879b…`, 2026-12-12: owrt14 + apply.py 31; config/DTB/modules unchanged); rootfs_a = `out/telstra-owrt612-19-PRIVATE.img` (`31baa8e4…`) |
-| Slot B (fallback) | image 8 (OpenWrt 25.12 on Fibocom 4.19 kernel) with prior settings: untouched |
+| Slot A (active, permanent) | OpenWrt 25.12.7, Linux 6.12.122, image `612-32` |
+| Slot B (fallback) | image 8 (OpenWrt 25.12 on the Fibocom 4.19 kernel), with the newer connection monitor |
 | misc | `00414230000000000f0201010e020101` (A 15/2/successful, B 14/2/successful) |
-| LuCI sysupgrade archive | `out/telstra-owrt612-19-upgrade-PRIVATE.bin` (`3d48c284…`, format `telstra-meteor2-612-p28-v1`) |
+
+Added since that first port: CPU frequency scaling, per-core idle, KASLR, HS400 storage with a 52 MHz variant, USB
+host, PPPoE, Ethernet hardware offload and experimental Wi-Fi offload (WED).
 
 ## What works on 6.12.118
 
@@ -31,7 +35,7 @@ Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on 
 | Buttons | ✅ (LIGHT, WPS tested) | gpio-keys; LIGHT = lights off/on, WPS = logged, RESET held 5 s = end the session (untested) |
 | Kernel health | ✅ | untainted (the early-ioremap leak of the boot RAM log was fixed in full102); 11 harmless boot warnings |
 | Ethernet MACs | ✅ | the router's own (nvcfg lan_mac / wan_mac) |
-| Crash logs | ✅ | console copy in the stock ramoops zone (readable from slot B after a failed boot) |
+| Crash logs | ✅ | full kernel log in the stock ramoops zone, saved to `/root/crash-logs` after an unclean restart |
 
 ## Open items
 
@@ -42,7 +46,7 @@ Snapshot of 2026-12-05. **Slot A runs the polished, hardened OpenWrt 25.12.6 on 
 | 3 | ~~`md1_sim1_hot_plug_eint` inside the SPMI node~~ | **fixed (full104)**: moved to the root (the CCCI RPC port finds it by name and gives it to the modem: GPIO_SIM1_HOT_PLUG answered) |
 | 4 | "Kernel image misaligned", "KASLR disabled" | Resolved in the 25.12.7 build with an aligned entry stub and early KASLR seed. LK is unchanged. |
 | 5 | ~~Stability run~~ | **done** (2026-12-04/05) |
-| 6 | ~~CPU frequency scaling / CPU idle / `mtk_ppe`~~ | **dropped (won't do)**: SoC stays cool (36–42 °C), hard LVTS/PA limits active; vendor SPM/MCUPM idle/cpufreq adds jitter/hang risk for ~1–2 W; `mtk_ppe` doesn't accelerate 5G (`ccmni1`) |
+| 6 | ~~CPU frequency scaling / CPU idle / `mtk_ppe`~~ | **done in the 25.12.7 build** (first dropped, then added in #6). `mtk_ppe` still does not accelerate 5G (`ccmni1`) |
 | 7 | PMIC die temperatures | not read (PMIC has its own over-temperature shutdown) |
 | 8 | DPMAIF "get null skb" | seen once (2026-12-03), not since; dump code in place |
 | 9 | RESET-hold not pressed yet | |

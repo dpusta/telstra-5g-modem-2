@@ -1,4 +1,5 @@
 """Compile the Meteor2 eMMC node and check the board timing contract."""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -43,3 +44,14 @@ class Emmc(unittest.TestCase):
             for name in ('non-removable', 'cap-mmc-highspeed', 'mmc-hs200-1_8v',
                          'mmc-hs400-1_8v', 'cap-mmc-hw-reset'):
                 self.assertEqual(get(name), '')
+
+            # the 52 MHz variant that export-openwrt.sh adds for other eMMC chips
+            script = (tree.parent / 'scripts/export-openwrt.sh').read_text()
+            steps = [line for line in script.splitlines() if line.startswith('fdtput') and '$safe' in line]
+            self.assertEqual(len(steps), 2)
+            subprocess.run(['sh', '-ec', '\n'.join(steps).replace('/soc/', '/')], check=True,
+                           env={**os.environ, 'stage': tmp, 'safe': 'test.dtb'})
+            self.assertEqual(get('max-frequency'), '52000000')
+            self.assertEqual(get('cap-mmc-highspeed'), '')
+            left = subprocess.check_output(['fdtget', '-p', dtb, '/mmc@11230000'], text=True).split()
+            self.assertFalse([name for name in left if 'hs200' in name or 'hs400' in name])

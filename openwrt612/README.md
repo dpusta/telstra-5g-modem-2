@@ -92,6 +92,12 @@ back immediately. Three explicit
 registration failures trigger recovery independently.
 A busy MIPC channel does not count as lost registration.
 
+After a crash or lockup, the kernel log of the last start is saved in
+`/root/crash-logs` (newest three, readable by root only). Read one with
+`zcat /root/crash-logs/1.gz`. After a software reset it is complete. After a
+hardware watchdog reset, memory loses some bits and single characters are wrong.
+A power cut erases it. Check it for addresses and names before you share it.
+
 Run the offline tests with Python 3, a POSIX shell, a C compiler and Node.js.
 
 ```sh
