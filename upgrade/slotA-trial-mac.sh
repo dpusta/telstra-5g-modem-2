@@ -1,12 +1,13 @@
 #!/bin/bash
 # Trial start of slot A (A/B "try boot"), run from a Mac. Slot B stays the fallback.
-#   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|observe|back|live]   TRIES=1..3 for trial     DRYRUN=1: checks + upload only
+#   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|observe|back|to-a|live|...]   TRIES=1..3 (default 3; 1 for live, owrt, to-a)   DRYRUN=1: checks + upload only
 #   prepare: write the image to rootfs_a (p28) and verify it (slot B and misc untouched)
 #   trial:   set misc like the SDK's own "set_bootctrl a" (A: priority 15, TRIES tries (default 3), success 0, byte 11 = 0;
 #            B unchanged but priority 14), restart, and check that the router runs from p28 (bootslot=a)
 #   observe: restart WITHOUT touching misc and report which slot started and the record (shows the try counting/fallback)
 #   kernel:  BOOT=<signed boot image + .sha256> : write it to boot_a (p26) only, if boot_a still holds the original (= boot_b)
 #            or already this image; verify by reading back. kernel-restore: copy boot_b (p39) into boot_a again
+#            (from slot B only)
 #   kernel-b: BOOT=<image proven on slot A> ORIG=<original boot_b + .sha256>: put that kernel into boot_b with slot A
 #            (same kernel, proven) as the fallback: misc first set to B on trial (B 15/3/0, A 14/2/1), then boot_b written and
 #            verified (original written back on failure), restart; if B runs the new kernel and is healthy, the original
@@ -24,7 +25,8 @@ set -u; I=$1; STEP=${2:-prepare}; R=192.168.1.1; OUT=$(dirname "$I")/slotA-resul
 say(){ echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }; stop(){ say "STOPPED: $*"; exit 1; }
 # SSH_AUTH: how to log in (default: no password, as a fresh OpenWrt); e.g. SSH_AUTH="-i ~/.ssh/router_key" for a key
 S(){ timeout ${T:-120} ssh -q -F /dev/null ${SSH_AUTH:--o PubkeyAuthentication=no -o PreferredAuthentications=none} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=6 root@$R "$@" 2>/dev/null; }
-TRIES=${TRIES:-3}; case $TRIES in 1|2|3) ;; *) echo "TRIES must be 1-3"; exit 1;; esac
+# live, owrt and to-a restart by themselves: one counted try, unless TRIES says otherwise
+case $STEP in live|owrt|to-a) TRIES=${TRIES:-1};; *) TRIES=${TRIES:-3};; esac; case $TRIES in 1|2|3) ;; *) echo "TRIES must be 1-3"; exit 1;; esac
 slot(){ printf '%02x%02x%02x%02x' "$1" "$2" "$3" "$4"; }   # priority tries success byte11
 SLOTS_ORIG=$(slot 14 2 1 1)$(slot 15 2 1 1); SLOTS_TRY=$(slot 15 $TRIES 0 0)$(slot 14 2 1 1)
 MISC_ORIG=0041423000000000$SLOTS_ORIG; MISC_TRY=0041423000000000$SLOTS_TRY
@@ -32,11 +34,17 @@ MISC_ORIG=0041423000000000$SLOTS_ORIG; MISC_TRY=0041423000000000$SLOTS_TRY
 MISC_FALLBACK=0041423000000000000000000f020101
 [ "$(echo $SLOTS_TRY | cut -c5-6)" = 00 ] && [ "$(echo $SLOTS_TRY | cut -c1-2)" = 0f ] || { echo "internal: trial record wrong: $SLOTS_TRY"; exit 1; }
 state(){ S 'echo "$(tr " " "\n" < /proc/cmdline | grep -E "^(root|bootslot)=" | sort | tr "\n" " ")$(cat /etc/telstra-image 2>/dev/null)"' </dev/null; }
-misc(){ S 'dd if=/dev/mmcblk0p1 bs=1 skip=2048 count=16 2>/dev/null | hexdump -v -e "1/1 \"%02x\""' </dev/null; }
+# read from the storage itself, not from memory (dd without iflag: the old system)
+misc(){ S 'D=""; dd if=/dev/mmcblk0p1 of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && D=iflag=direct; dd if=/dev/mmcblk0p1 bs=4096 count=1 $D 2>/dev/null | dd bs=1 skip=2048 count=16 2>/dev/null | hexdump -v -e "1/1 \"%02x\""' </dev/null; }
 setmisc(){ # $1 = the 8 slot bytes in hex, $2 = expected 16-byte record after writing. The bytes are built in a file and
-	# checked before anything is written (BusyBox printf stops at a zero byte, so zeros come from /dev/zero)
-	S "rm -f /tmp/slot.bin; for b in \$(echo $1 | sed 's/../& /g'); do if [ \$b = 00 ]; then dd if=/dev/zero bs=1 count=1 2>/dev/null; else printf \"\\\\\$(printf %o 0x\$b)\"; fi; done > /tmp/slot.bin; [ \"\$(hexdump -v -e '1/1 \"%02x\"' /tmp/slot.bin)\" = $1 ] && [ \$(wc -c < /tmp/slot.bin) = 8 ] && (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p1 || true) && [ \"\$(cat /sys/class/block/mmcblk0p1/ro)\" = 0 ] && dd if=/tmp/slot.bin of=/dev/mmcblk0p1 bs=1 seek=2056 count=8 conv=notrunc,fsync 2>/dev/null; sync; (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p1 || true); rm -f /tmp/slot.bin" </dev/null
+	# checked before anything is written (BusyBox printf stops at a zero byte, so zeros come from /dev/zero). Only the
+	# partition named misc, and only if it holds a slot record already
+	S "[ \"\$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p1/uevent)\" = misc ] && [ \"\$(dd if=/dev/mmcblk0p1 bs=1 skip=2048 count=8 2>/dev/null | hexdump -v -e '1/1 \"%02x\"')\" = 0041423000000000 ] || exit 1; w=1; rm -f /tmp/slot.bin; for b in \$(echo $1 | sed 's/../& /g'); do if [ \$b = 00 ]; then dd if=/dev/zero bs=1 count=1 2>/dev/null; else printf \"\\\\\$(printf %o 0x\$b)\"; fi; done > /tmp/slot.bin; [ \"\$(hexdump -v -e '1/1 \"%02x\"' /tmp/slot.bin)\" = $1 ] && [ \$(wc -c < /tmp/slot.bin) = 8 ] && (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p1 || true) && [ \"\$(cat /sys/class/block/mmcblk0p1/ro)\" = 0 ] && dd if=/tmp/slot.bin of=/dev/mmcblk0p1 bs=1 seek=2056 count=8 conv=notrunc,fsync 2>/dev/null && w=0; sync; (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p1 || true); rm -f /tmp/slot.bin; exit \$w" </dev/null || return 1
 	[ "$(misc)" = "$2" ]; }
+commit_a(){ # marks the running slot A successful (B stays the valid fallback); only from a slot-A trial record
+	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101) ;; *) stop "misc is not a slot-A trial record: $m";; esac	# 0-3 tries left
+	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
+	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"; }
 waitdown(){ for i in $(seq 1 90); do ping -c 1 -W 1000 $R >/dev/null 2>&1 || return 0; sleep 2; done; return 1; }
 waitup(){ for i in $(seq 1 ${1:-120}); do [ "$(S 'echo up' </dev/null)" = up ] && return 0; sleep 5; done; return 1; }
 H=$(cat "$I.sha256" 2>/dev/null); [ ${#H} = 64 ] && [ "$(shasum -a 256 "$I" | cut -d' ' -f1)" = "$H" ] || stop "image or its .sha256 missing or wrong"
@@ -77,6 +85,7 @@ kernel)
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B"
 	pre=$(S 'echo "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p26/uevent) $(( $(cat /sys/class/block/mmcblk0p26/size) * 512 )) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p39/uevent)"' </dev/null)
 	[ "$pre" = "boot_a 33554432 boot_b" ] || stop "unexpected partitions: $pre"
+	m=$(misc); [ "$m" = $MISC_ORIG ] || [ "$m" = $MISC_FALLBACK ] || stop "misc is neither the original record nor a finished trial's: $m"
 	cur=$(S 'echo "$(dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64) $(dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64)"' </dev/null)
 	# boot_a may hold the original (= boot_b), this image, or one of our own earlier test images (out/boot-612-*.sha256)
 	known=$(cat "$(dirname "$B")"/boot-612-*.sha256 2>/dev/null)
@@ -118,6 +127,11 @@ kernel-b)
 	setmisc $SLOTS_ORIG $MISC_ORIG || stop "final misc did not verify: $(misc)"
 	say "PASS original record written back (B successful, A 14/2/1): $(misc)";;
 kernel-restore)
+	# only from slot B, with slot B first in line: with slot A active this would put the old kernel under the new system
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B (run back first)"
+	pre=$(S 'for p in 26 39; do printf "%s %s " "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p$p/uevent)" $(( $(cat /sys/class/block/mmcblk0p$p/size) * 512 )); done; dd if=/dev/mmcblk0p39 bs=8 count=1 2>/dev/null' </dev/null)
+	[ "$pre" = "boot_a 33554432 boot_b 33554432 ANDROID!" ] || stop "unexpected partitions: $pre"
+	m=$(misc); [ "$m" = $MISC_ORIG ] || [ "$m" = $MISC_FALLBACK ] || stop "misc is neither the original record nor a finished trial's: $m"
 	H2=$(S 'dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null); [ ${#H2} = 64 ] || stop "cannot read boot_b"
 	T=300 S "IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && IF=iflag=direct; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p26 || true) && [ \"\$(cat /sys/class/block/mmcblk0p26/ro)\" = 0 ] && dd if=/dev/mmcblk0p39 of=/dev/mmcblk0p26 bs=1M conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p26 bs=1M \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p26 || true); [ \"\$r\" = $H2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a = boot_b again" || stop "boot_a restore did not verify";;
 pstore)
@@ -128,23 +142,30 @@ pstore)
 	grep -h "telstra-6.12:" "$OUT"/pstore-* 2>/dev/null | head -5 | while IFS= read -r l; do say "  $l"; done;;
 back)
 	echo "$st" | grep -q "bootslot=a" || say "NOTE: not on slot A right now"
+	m=$(misc); case "$m" in 0041423000000000????????0[ef]020101) ;; *) stop "slot B is not marked as good in misc, or misc is unexpected: $m. Nothing written";; esac
 	setmisc $SLOTS_ORIG $MISC_ORIG || stop "misc did not verify: $(misc)"
 	say "original misc written back: $(misc); restarting into slot B"
 	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
 	st=$(state); say "router answers: $st; misc now: $(misc)"
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" && say "PASS BACK ON SLOT B" || say "FAIL not on slot B";;
 to-a)
-	# Switch back from slot B to an already-installed, proven slot A without touching rootfs_a (preserves overlay).
+	# Switch back from slot B to an already-installed slot A without touching rootfs_a (preserves overlay). Its settings
+	# changed since it was written, so it cannot be compared with an image: it gets a counted try, and is made permanent
+	# only after its start guard confirmed a healthy start.
 	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B: $st"
 	m=$(misc); [ "$m" = $MISC_ORIG ] || stop "misc is not the original slot-B record: $m"
 	if [ -n "${BOOT:-}" ]; then BH=$(cat "$BOOT.sha256" 2>/dev/null); [ ${#BH} = 64 ] || stop "BOOT .sha256 missing"
 		[ "$(T=300 S 'dd if=/dev/mmcblk0p26 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null)" = "$BH" ] || stop "boot_a does not hold $BOOT"; fi
-	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
-	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc)"
-	say "slot A active misc written: $(misc); restarting into slot A"
-	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown; waitup 120 || stop "no answer after the restart"
+	setmisc $SLOTS_TRY $MISC_TRY || { setmisc $SLOTS_ORIG $MISC_ORIG && stop "misc did not verify; the original was written back" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
+	say "misc set for a trial of slot A ($TRIES tries): $(misc); restarting into slot A"
+	S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown
+	waitup 120 || stop "no answer after the restart. Slot A is only on trial: the next failed start falls back to slot B. If slot A needs another login, run commit with SSH_AUTH"
 	st=$(state); say "router answers: $st; misc now: $(misc)"
-	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" && say "PASS BACK ON SLOT A" || say "FAIL not on slot A";;
+	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" || stop "FAIL not on slot A (it fell back to slot B)"
+	say "on slot A; waiting for its start guard to confirm a healthy start"
+	ok=0; for i in $(seq 1 120); do [ "$(S '[ -e /tmp/bootguard.ok ] && echo healthy' </dev/null)" = healthy ] && { ok=1; break; }; sleep 5; done
+	[ $ok = 1 ] || stop "slot A is not healthy after 10 minutes; it stays on trial and the router falls back to slot B"
+	commit_a; say "PASS BACK ON SLOT A, healthy and permanent: $(misc)";;
 live)
 	# The user's request (2026-12-04): flash and test the next 6.12 image straight from the running 6.12 system, without
 	# the round trip through slot B. Same guards as kernel/trial: only boot_a (p26) and the slot bytes of misc (p1) are
@@ -167,9 +188,16 @@ live)
 	gzip -9nc "$B" | S 'cat > /tmp/boot_a.img.gz'; [ "$(S 'zcat /tmp/boot_a.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$BH" ] || stop "upload did not verify"
 	say "checks passed: on 6.12 slot A, boot_a holds a test image, misc is a trial record; new image uploaded and verified"
 	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/boot_a.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
-	T=300 S "blockdev --setrw /dev/mmcblk0 && blockdev --setrw /dev/mmcblk0p26 && zcat /tmp/boot_a.img.gz | dd of=/dev/mmcblk0p26 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; rm -f /tmp/boot_a.img.gz; [ \"\$r\" = $BH ] && echo VERIFIED" </dev/null | grep -q VERIFIED || { S 'blockdev --setro /dev/mmcblk0' </dev/null; stop "boot_a did not verify (slot B untouched; the next start falls back to it)"; }
-	setmisc $SLOTS_TRY $MISC_TRY; ok=$?; S 'blockdev --setro /dev/mmcblk0' </dev/null
-	[ $ok = 0 ] || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"
+	# The trial record first: the present record may say "slot A is good", and then a boot_a that was only partly written
+	# would be started again and again. With the trial record, a failed or interrupted write falls back to slot B.
+	# The whole disk goes back to how it was: locked on the test system, writable on the permanent one (which runs from it).
+	ro=$(S 'cat /sys/class/block/mmcblk0/ro' </dev/null); case $ro in 0) relock=--setrw;; 1) relock=--setro;; *) stop "cannot read the disk's state";; esac
+	S 'blockdev --setrw /dev/mmcblk0' </dev/null
+	setmisc $SLOTS_TRY $MISC_TRY || { setmisc ${m:16} $m; ok=$?; S "blockdev $relock /dev/mmcblk0" </dev/null
+		[ $ok = 0 ] && stop "misc did not verify; the previous record was written back, boot_a is untouched" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
+	T=300 S "blockdev --setrw /dev/mmcblk0p26 && zcat /tmp/boot_a.img.gz | dd of=/dev/mmcblk0p26 bs=1M oflag=direct conv=fsync 2>/dev/null; sync; r=\$(dd if=/dev/mmcblk0p26 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -d' ' -f1); blockdev --setro /dev/mmcblk0p26; rm -f /tmp/boot_a.img.gz; [ \"\$r\" = $BH ] && echo VERIFIED" </dev/null | grep -q VERIFIED; ok=$?
+	S "blockdev $relock /dev/mmcblk0" </dev/null
+	[ $ok = 0 ] || stop "boot_a did not verify. Slot A is on trial, so the router falls back to slot B after $TRIES failed start(s). Run back, then kernel-restore"
 	[ "$(S 'dd if=/dev/mmcblk0p39 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -c1-64' </dev/null)" = "$B0" ] || stop "BOOT_B CHANGED: DO NOT RESTART; ask for help"
 	say "PASS boot_a written and verified, misc set for one slot-A try ($(misc)), boot_b unchanged; restarting"
 	# the test system restarts on /tmp/restart; the OpenWrt system (kernel update of the permanent system) has no such
@@ -186,9 +214,7 @@ commit)
 	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" || stop "not running from slot A: $st"
 	case "$(S 'cat /etc/telstra-image' </dev/null)" in 612-*) ;; *) stop "slot A is not running the OpenWrt 6.12 system";; esac
 	[ "$(S '[ -e /tmp/bootguard.ok ] && echo healthy' </dev/null)" = healthy ] || stop "the start guard has not confirmed a healthy start yet"
-	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101) ;; *) stop "misc is not a slot-A trial record: $m";; esac	# 0-3 tries left (live: TRIES=1..3)
-	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
-	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"
+	commit_a
 	say "PASS slot A is permanent: $(misc) (A 15/2/successful, B 14/2/successful as the fallback)";;
 owrt)
 	# The user's request (2026-12-04): a clean OpenWrt 25.12 on our 6.12 kernel in slot A, image 8 kept in slot B.
