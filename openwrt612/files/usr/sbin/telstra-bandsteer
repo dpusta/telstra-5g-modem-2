@@ -7,7 +7,8 @@
 #   all  = network.wan.band_mask_all, or what the modem had when band selection was switched on
 # On pref: back to all after 3 minutes without a mobile link, or after 3 laggy checks in a row (5 minutes apart; never for
 # lag alone while the connection is in use). On all: every 30 minutes, when the connection has been quiet for 10
-# minutes, try pref and keep it only if it measures better. A switch restarts the mobile connection (about 30 s).
+# minutes, try pref and keep it only if it measures better. A switch restarts the mobile connection (about 30 s), so after
+# each try that was not better the wait doubles, up to 8 hours.
 #   telstra-bandsteer            run (the service)
 #   telstra-bandsteer --status   JSON for the Cellular page
 #   telstra-bandsteer --enable / --disable
@@ -58,7 +59,7 @@ case "$1" in
 		"$([ "$(get band_steer)" = 1 ] && echo true || echo false)" \
 		"$(pgrep -f 'telstra-bandsteer$' > /dev/null && echo true || echo false)" "$using" \
 		"$(valid "$PREF" && lte_bands "$PREF")" "$(valid "$ALL" && lte_bands "$ALL")"
-	logread -e bandsteer 2>/dev/null | tail -n 5 | awk '{ t = substr($0, 5, 15); sub(/^.*bandsteer[^:]*: /, ""); gsub(/["\\]/, ""); printf "%s\"%s %s\"", (NR > 1 ? "," : ""), t, $0 }'
+	logread -e bandsteer 2>/dev/null | awk '$7 == "bandsteer:"' | tail -n 5 | awk '{ gsub(/[[:cntrl:]]/, " "); t = substr($0, 5, 15); sub(/^.*bandsteer[^:]*: /, ""); gsub(/["\\]/, ""); printf "%s\"%s %s\"", (NR > 1 ? "," : ""), t, $0 }'
 	echo ']}'; exit 0 ;;
 esac
 
@@ -118,7 +119,7 @@ switch() {
 
 log "running (prefers: $(lte_bands "$PREF"); now on $(cur) bands)"
 # first try of the preferred bands 2 minutes after start (when on all bands)
-down=0; badrun=0; last_try=$(( $(date +%s) - 1680 )); last_check=0; probe_seen=0
+down=0; badrun=0; last_try=$(( $(date +%s) - 1680 )); last_check=0; probe_seen=0; wait=1800
 while sleep 25; do
 	sample
 	if ! up; then
@@ -137,15 +138,18 @@ while sleep 25; do
 		# never cut the connection for lag alone while it is in use
 		[ $badrun -ge 3 ] && ! in_use && { switch all "laggy (${b}%)"; badrun=0; last_try=$(date +%s); }
 	else
-		[ $((now - last_try)) -ge 1800 ] || continue
+		[ $((now - last_try)) -ge $wait ] || continue
 		in_use && continue
 		last_try=$now; up || continue
 		probe=$telstra_probe
 		before=$(badpct "$probe") || continue
 		switch pref "trying them (all bands: ${before}% of pings lost or over 100 ms)"
 		sleep 20; after=$(badpct "$probe") || { switch all "measurement unavailable"; continue; }
-		if up && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"
-		else switch all "preferred bands were not better (${after}% vs ${before}%)"; fi
+		if up && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"; wait=1800
+		else
+			wait=$((wait * 2)); [ $wait -le 28800 ] || wait=28800
+			switch all "preferred bands were not better (${after}% vs ${before}%); next try in $((wait / 60)) minutes at the earliest"
+		fi
 		last_check=$(date +%s)
 	fi
 done

@@ -284,6 +284,17 @@ switch() { echo "$1"; SUCCESS=; }
         self.assertEqual(self.shell(body + working + trial_loop), ['pref'])
         worse = working.replace('else echo 1;', 'else echo 20;')
         self.assertEqual(self.shell(body + worse + trial_loop), ['pref', 'all'])
+        # after each try that was not better, the next one waits twice as long, up to 8 hours
+        waits = worse.replace('n=$((n+1)); [ "$n" -le 1 ] || [ "$1" = 20 ]', '[ "$1" = 20 ] || { n=$((n+1)); t=$((t+600)); [ "$n" -le 300 ]; }')
+        waits += """
+t=100000
+date() { echo "$t"; }
+badpct() { n2=$((n2+1)); echo $((n2 % 2 ? 10 : 20)); }
+n2=0
+switch() { [ "$1" = all ] || echo "$t"; }
+"""
+        tries = [int(x) for x in self.shell(body + waits + loop.replace('now - last_try', 't - last_try'))]
+        self.assertEqual([b - a for a, b in zip(tries, tries[1:])][:6], [3600, 7200, 14400, 28800, 28800, 28800])
 
     def test_bandsteer(self):
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()

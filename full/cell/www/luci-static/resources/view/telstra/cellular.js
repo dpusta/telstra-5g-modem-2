@@ -28,7 +28,7 @@ function bandSteer(b) {
 		E('p', _('Low LTE bands (below 1 GHz, e.g. B8, B20, B28) reach far but are often congested in the evening, which shows up as lag spikes and lost packets even when nobody else is using the connection. With automatic band selection the router prefers the other bands, goes back to all bands if the connection drops for 3 minutes or stays laggy, and tries the preferred bands again later when the connection is quiet. It never changes bands for lag alone while the connection is in use. Leave it off if the low bands are the only good signal where you are.')),
 		E('p', {}, [ E('b', state), ' ', btn ])
 	];
-	if (b.log && b.log.length) out.push(E('pre', { 'style': 'font-size:90%;white-space:pre-wrap' }, b.log.join('\n')));
+	if (b.log && b.log.length) out.push(E('pre', { 'style': 'font-size:90%;white-space:pre-wrap' }, [ b.log.join('\n') ]));	// in a list: shown as text, never as HTML
 	return E('div', {}, out);
 }
 
