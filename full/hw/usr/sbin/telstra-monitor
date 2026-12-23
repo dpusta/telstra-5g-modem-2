@@ -1,9 +1,14 @@
 #!/bin/sh
-# Ends (so that the connection is set up again) if the modem stops, the interface goes away, or the network is lost for a while.
+# Ends (so that the connection is set up again) if the modem stops, the interface goes away or loses its link or address,
+# or the network is lost for a while.
 # Also turns the modem off if its protected data ever changes.
-I=$1; lost=0; n=0
+I=$1; lost=0; n=0; gone=0
+# The network can end the session while the modem stays registered: the interface is then down, without an address.
+link_ok() { [ $(( $(cat "/sys/class/net/$I/flags" 2>/dev/null || echo 0) & 1 )) = 1 ] && ip -4 addr show dev "$I" 2>/dev/null | grep -q ' inet '; }
 while sleep 10; do
 	[ "$(/usr/sbin/telstra-state)" = 4 ] && [ -e "/sys/class/net/$I" ] || { echo "modem or interface stopped"; exit 1; }
+	if link_ok; then gone=0; else gone=$((gone + 1)); fi
+	[ $gone -ge 3 ] && { echo "$I lost its link or address"; exit 1; }
 	n=$((n + 1))
 	[ $((n % 6)) = 0 ] || continue
 	/usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs || { echo "protected data changed: modem turned off"; /etc/init.d/telstra-modem stop; exit 1; }
