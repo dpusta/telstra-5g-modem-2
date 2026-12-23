@@ -968,7 +968,7 @@ static ssize_t lvts_reboot_store(struct kobject *kobj,
 	struct device *dev = g_lvts_data->dev;
 
 
-	if ((sscanf(buf, "%20s %d", cmd, &hw_reboot_point) != 2))
+	if ((sscanf(buf, "%19s %d", cmd, &hw_reboot_point) != 2))
 		return -EINVAL;
 
 	if (strncmp(cmd, "update", 6))

@@ -52,3 +52,4 @@ PY
 h1=$(sha256sum v.img | cut -d' ' -f1); fboot full.img; waitmode main 40; sleep 25; ck "system works, modem stays off" "main no none" "$(mode) $(S 'echo $([ -e /tmp/telstra/OK ] && echo yes || echo no) $(pidof ccci_mdinit ccci_fsd || echo none)')"; ck "reason recorded" 1 "$(S 'dmesg | grep -c "nvdata could not be opened read-only"')"; off; ck "nothing was repaired or changed" "$h1" "$(sha256sum v.img | cut -d' ' -f1)"
 echo "##### D. roaming"; mkdisk 6144 cal; mkfull roam roam; fboot roam.img; waitmode main 40; sleep 30; ck "no data connection while roaming" "false 0" "$(S 'echo $(ubus call network.interface.wan status | jsonfilter -e @.up) $(grep -c data_call_act /tmp/started)')"; off
 echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"; [ $fail = 0 ] && echo "FULL SYSTEM TEST: ALL PASSED" || echo "FULL SYSTEM TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

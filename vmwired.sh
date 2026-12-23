@@ -21,3 +21,4 @@ ck "password login refused" "refused" "$(timeout 15 ssh $O -o PubkeyAuthenticati
 w key 2201 19.07.7 60; ck "timer brought the old system back" 19.07.7 "$(X key 2201 "$V")"; echo "back after $(( $(date +%s)-T0 ))s"
 echo "panics: $(grep -cE 'Kernel panic|Oops|BUG:' w.log)"; kill $Q 2>/dev/null; wait $Q 2>/dev/null; rm -f w.img rk
 [ $fail = 0 ] && echo "WIRED IMAGE TEST: ALL PASSED" || echo "WIRED IMAGE TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

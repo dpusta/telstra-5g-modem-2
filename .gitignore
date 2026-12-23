@@ -8,6 +8,12 @@
 *.tgz
 *.apk
 *PRIVATE*
+/ram/private/
+*.pem
+*.key
+*.p12
+*.zip
+/test-kernel/out/
 # *PRIVATE* also matches this source file where git ignores case (macOS)
 !ccci_private_log.c
 results-*/

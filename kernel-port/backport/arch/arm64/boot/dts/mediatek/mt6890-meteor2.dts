@@ -42,8 +42,9 @@
 	chosen {
 		/* LK keeps this string and appends its own (ramoops.*, bootslot,
 		 * androidboot.*). rdinit: the built-in bring-up initramfs (no eMMC
-		 * root); panic=10: restart after a panic, so the slot's try counter
-		 * keeps counting and the log stays in LK's ramoops region;
+		 * root); panic=0: a panic hangs until the hardware watchdog resets
+		 * the board, because LK keeps the log only after that kind of
+		 * reset (bring-up only: export-openwrt.sh sets panic=10);
 		 * clk_ignore_unused/pd_ignore_unused: keep the bus and modem clocks
 		 * the vendor kernel holds on (also the built-in default, apply.py 12);
 		 * meteor2_ramlog: console copy in the stock ramoops console zone from

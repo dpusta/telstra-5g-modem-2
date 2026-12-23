@@ -22,9 +22,26 @@ jobs:
             apk add python3 gcc musl-dev nodejs git patch squashfs-tools openssl bash dtc coreutils binutils perl-utils
           else
             apt-get update
-            apt-get install -y --no-install-recommends python3 gcc libc6-dev nodejs git patch squashfs-tools openssl device-tree-compiler binutils perl ca-certificates
+            apt-get install -y --no-install-recommends python3 gcc libc6-dev nodejs git patch squashfs-tools openssl device-tree-compiler binutils perl ca-certificates bsdextrautils dash bash
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -v -s openwrt612 -p 'test_*.py'
+      - run: python3 integrations/5gmodem/test_radio.py
+      - name: Shell syntax of every script
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git ls-files > /tmp/files
+          n=0; bad=0
+          while IFS= read -r f; do
+            IFS= read -r first < "$f" || true
+            case "$first" in
+              '#!/bin/bash'*|'#!/usr/bin/env bash'*) shell=bash ;;
+              '#!/bin/sh'*) shell=sh ;;
+              *) continue ;;
+            esac
+            n=$((n + 1)); $shell -n "$f" || bad=1
+          done < /tmp/files
+          echo "$n scripts checked"
+          [ "$bad" = 0 ] && [ "$n" -ge 100 ]

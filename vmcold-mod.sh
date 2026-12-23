@@ -181,3 +181,4 @@ if [ $part = d ]; then
   [ "$w1" = new ] && [ "$a1" != 1 ] && { echo "FAIL switched without a full install"; fail=1; }; timeout 30 ssh $O -i $K root@127.0.0.1 'cat > /tmp/r.sh' < B/cold-remove.sh 2>/dev/null; ck "remove script cleans up" REMOVED "$(X 'sh /tmp/r.sh' | tail -n 1 | cut -d: -f1)"; X sync; sleep 1; off; ck "nothing is left" "." "$(left)"; done
 fi
 echo "panics: $(grep -acE 'Kernel panic|Oops' m.log); formatting messages: $(grep -ac 'mke2fs\|Creating filesystem' m.log)"; [ $fail = 0 ] && echo "COLD TEST $part: ALL PASSED" || echo "COLD TEST $part: SOME CHECKS FAILED"
+[ $fail = 0 ]

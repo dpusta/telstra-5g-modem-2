@@ -50,3 +50,4 @@ for c in "B. wrong proinfo size:4096:cal:partition proinfo not found or has the 
  IFS=: read -r nm sz cal ms <<< "$c"; echo "##### $nm"; mkdisk $sz $cal && start
  if go; then ck "system still starts, but the modem stays off" "no" "$(N '[ -e /ram/modem/OK ] && echo yes || echo no')"; ck "the reason is recorded" 1 "$(N dmesg | grep -c "modem copy problem: .*$ms")"; else fail=1; fi; stopvm; done
 echo "panics: $(grep -cE 'Kernel panic|Oops|BUG:' m.log)"; [ $fail = 0 ] && echo "MODEM COPY TEST: ALL PASSED" || echo "MODEM COPY TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

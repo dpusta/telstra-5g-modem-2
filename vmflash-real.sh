@@ -25,3 +25,4 @@ f=open(sys.argv[1],"rb"); f.seek(1<<20); a=f.read(int(sys.argv[4])); g=open(sys.
 PY
 )"; ck "nothing else on the disk changed by the start" "$r0" "$(others d.img)"
 echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"; [ $fail = 0 ] && echo "REAL IMAGE FLASH TEST: ALL PASSED" || echo "REAL IMAGE FLASH TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

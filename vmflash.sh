@@ -85,3 +85,4 @@ while [ $(( $(date +%s)-t0 )) -lt 200 ]; do sleep 5; done
 ck "no restart, 50s after the 150s timer would have ended" "$id" "$(N 'cat /proc/sys/kernel/random/boot_id')"; ck "kernel starts in the log" 1 "$(grep -ac 'Booting Linux' serial.log)"; off
 fi
 echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"; [ $fail = 0 ] && echo "FLASH TEST $part: ALL PASSED" || echo "FLASH TEST $part: SOME CHECKS FAILED"
+[ $fail = 0 ]

@@ -145,6 +145,7 @@ int main(int argc, char **argv)
                 } else {
                     fwrite(data, 1, len, stdout);
                     putchar('\n');
+                    fflush(stdout);  // alarm() may end a slow batch: keep the finished blocks
                 }
                 if (ussd && len >= 2 && len < 32 && memmem(data, len, "OK", 2) && !memchr(data, '+', len)) {
                     struct pollfd fd = { .fd = notices[0], .events = POLLIN };

@@ -45,3 +45,4 @@ PY
 echo "##### A. power cut right after the critical part"; cutat "CRITICAL PART ENDS" 0
 echo "##### B. power cut halfway through the rest"; cutat "HALFWAY" 0
 echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"; [ $fail = 0 ] && echo "POWER CUT TEST: ALL PASSED" || echo "POWER CUT TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

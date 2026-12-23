@@ -71,3 +71,4 @@ elif [ $part = c ]; then
 	ck "it runs with its settings area" "overlay ext4 rw" "$(E 'echo $(awk "\$2==\"/\"{t=\$3} END{print t}" /proc/mounts) $(awk "\$2==\"/overlay\"{print \$3, substr(\$4,1,2)}" /proc/mounts)' </dev/null)"; off
 fi
 rm -rf $X5; echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"; [ $fail = 0 ] && echo "UPGRADE TEST $part: ALL PASSED" || echo "UPGRADE TEST $part: SOME CHECKS FAILED"
+[ $fail = 0 ]

@@ -75,3 +75,4 @@ start; waitrel 19.07.7 45; ck "original starts after the power cut" "19.07.7" "$
 echo "kernel panics/oops: $(grep -cE 'Kernel panic|Oops|BUG:' serial.log)"; echo "##### switch messages"; tr -d '\r' < serial.log | grep -E 'ramsys:|ramguard' | sed -E 's/\[ *[0-9.]+\] //' | sort | uniq -c | head -14
 cp serial.log /exp/out/vm-ram-serial.log; kill $QP 2>/dev/null; wait $QP 2>/dev/null
 [ $fail = 0 ] && echo "MEMORY SWITCH TEST: ALL PASSED" || echo "MEMORY SWITCH TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]
