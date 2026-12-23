@@ -40,7 +40,7 @@ platform_do_upgrade unused
         self.assertEqual(r.returncode, 1)
         self.assertIn('could not preserve settings', r.stdout)
 
-    def test_real_image_check_rejects_mixed_wifi_stack(self):
+    def test_real_image_check_rejects_mixed_module_set(self):
         source = (ROOT / 'files/lib/upgrade/platform.sh').read_text()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -51,7 +51,7 @@ platform_do_upgrade unused
             init.write_text('# bootguard')
             init.chmod(0o755)
             (candidate/'etc/telstra-kernel.sha256').write_text('matching')
-            names = ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko')
+            names = ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko', 'nft_flow_offload.ko')
             for path in (live, candidate):
                 folder = path/'lib/modules/test'
                 folder.mkdir(parents=True)

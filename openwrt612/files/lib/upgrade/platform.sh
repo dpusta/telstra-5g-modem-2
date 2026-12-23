@@ -3,7 +3,7 @@
 # ONLY ever writes /dev/mmcblk0p28 (rootfs_a) when running from root=/dev/mmcblk0p28 on Linux 6.12, and ONLY accepts
 # a "telstra-meteor2-612-p28-v2" upgrade file (a tar with "manifest" and "image.gz"). Never touches boot_a, boot_b,
 # rootfs_b, misc, or any calibration/modem partition. Kernel updates still go through the A/B slot trial script.
-# Require the complete signed Wi-Fi module set to match the running system.
+# Require the complete signed base module set to match the running system.
 
 REQUIRE_IMAGE_METADATA=0
 RAMFS_COPY_BIN="sha256sum blockdev zcat gzip head tee hexdump wc tr uname"
@@ -50,9 +50,14 @@ tu_unpack() {
 	return 0
 }
 
-tu_wifi_matches() {
+tu_modules_match() {
 	local running="$1" candidate="$2" module cur new
-	for module in mt76.ko mt76-connac-lib.ko mt7915e.ko; do
+	set -- mt76.ko mt76-connac-lib.ko mt7915e.ko
+	# Older builds have flow offload built in. Reject a one-sided module.
+	if [ -e "$running/nft_flow_offload.ko" ] || [ -e "$candidate/nft_flow_offload.ko" ]; then
+		set -- "$@" nft_flow_offload.ko
+	fi
+	for module in "$@"; do
 		[ -s "$running/$module" ] && [ -s "$candidate/$module" ] || return 1
 		cur=$(sha256sum < "$running/$module") || return 1
 		new=$(sha256sum < "$candidate/$module") || return 1
@@ -71,12 +76,12 @@ platform_check_image() {
 	if mount -t squashfs -o loop,ro /tmp/telstra-new.img $m 2>/dev/null; then
 		[ -x $m/etc/preinit ] && grep -q bootguard $m/etc/preinit; rc=$?
 		tu_kernel_matches "$(cat "$m/etc/telstra-kernel.sha256" 2>/dev/null)" &&\
-			tu_wifi_matches "/lib/modules/$kv" "$m/lib/modules/$kv" && mod_ok=1
+			tu_modules_match "/lib/modules/$kv" "$m/lib/modules/$kv" && mod_ok=1
 		umount $m
 	else rc=1; fi
 	rmdir $m 2>/dev/null; rm -f /tmp/telstra-new.img
 	[ $rc = 0 ] || { tu_log "the new system lacks the start guard; refusing"; return 74; }
-	[ $mod_ok = 1 ] || { tu_log "Kernel build or Wi-Fi module in upgrade image does not match the running kernel ($kv); flash kernel+rootfs via slotA-trial-mac.sh instead"; return 74; }
+	[ $mod_ok = 1 ] || { tu_log "Kernel build or module in upgrade image does not match the running kernel ($kv); flash kernel+rootfs via slotA-trial-mac.sh instead"; return 74; }
 	tu_log "upgrade file OK for $t"
 	return 0
 }

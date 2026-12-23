@@ -10,11 +10,22 @@ test -s "$ko/kernel.notes"
 here=$(cd "$(dirname "$0")" && pwd)
 dest="$root/lib/modules/$kv"
 mkdir -p "$dest" "$root/etc"
-for name in mt76 mt76-connac-lib mt7915e; do
+modules=(mt76 mt76-connac-lib mt7915e)
+# Released kernels through owrt18 have the nftables expression built in.
+if grep -qx CONFIG_NFT_FLOW_OFFLOAD=m "$ko/config"; then
+    modules+=(nft_flow_offload)
+    mkdir -p "$root/etc/modules.d"
+    echo nft_flow_offload > "$root/etc/modules.d/25-nft-offload"
+elif ! grep -qx CONFIG_NFT_FLOW_OFFLOAD=y "$ko/config"; then
+    echo "Missing CONFIG_NFT_FLOW_OFFLOAD" >&2
+    exit 1
+fi
+checks=()
+for name in "${modules[@]}"; do
     install -m 644 "$ko/modules/$name.ko" "$dest/$name.ko"
+    checks+=("modules/$name.ko=$dest/$name.ko")
 done
-python3 "$here/check-modules.py" "$ko" SHA256SUMS modules/mt76.ko="$dest/mt76.ko" \
-    modules/mt76-connac-lib.ko="$dest/mt76-connac-lib.ko" modules/mt7915e.ko="$dest/mt7915e.ko"
+python3 "$here/check-modules.py" "$ko" SHA256SUMS "${checks[@]}"
 shasum -a 256 "$ko/kernel.notes" | cut -c1-64 > "$root/etc/telstra-kernel.sha256"
 if [ -n "${GNSS_RUNTIME:-}" ]; then
     # Only accept a private runtime prepared separately from the factory image.

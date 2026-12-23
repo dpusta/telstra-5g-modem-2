@@ -51,7 +51,7 @@ for f in mt7915_rom_patch.bin mt7915_wm.bin mt7915_wa.bin; do cp "$W/$f" "$R/lib
 # the official signed regulatory database (wireless-regdb, signed by wens, whose key the kernel has)
 openssl cms -verify -inform DER -in "${W%/mediatek}/regulatory.db.p7s" -content "${W%/mediatek}/regulatory.db" -binary -noverify -out /dev/null 2>/dev/null || { echo "regulatory.db signature does not verify"; exit 1; }
 cp "${W%/mediatek}/regulatory.db" "${W%/mediatek}/regulatory.db.p7s" "$R/lib/firmware/"
-# 4. the kernel's Wi-Fi modules (everything else is built in)
+# 4. signed kernel modules and optional GNSS runtime
 KV=$(sed -n 's/^# Linux\/arm64 \([^ ]*\) Kernel Configuration$/\1/p' "$KO/config"); [ "$KV" = 6.12.122 ] || { echo "Rebuild the 6.12.122 kernel and modules" >&2; exit 1; }
 bash openwrt612/stage-kernel.sh "$KO" "$R"
 cp "$KO/config" "$S/kernel.config"

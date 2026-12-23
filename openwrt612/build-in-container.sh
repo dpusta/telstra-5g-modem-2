@@ -14,7 +14,7 @@ miss=""
 for c in PPP PPP_ASYNC PPP_FILTER PPPOE SLHC CRC_CCITT USB USB_MTU3 USB_MTU3_HOST USB_XHCI_MTK PHY_MTK_TPHY \
     SCSI BLK_DEV_SD USB_STORAGE USB_ACM USB_SERIAL_OPTION USB_NET_CDCETHER USB_NET_RNDIS_HOST USB_NET_QMI_WWAN USB_NET_CDC_MBIM \
     NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NF_TABLES_NETDEV \
-	NFT_CT NFT_FLOW_OFFLOAD NFT_CONNLIMIT NFT_LOG NFT_LIMIT NFT_MASQ NFT_REDIR NFT_NAT \
+	NFT_CT NFT_CONNLIMIT NFT_LOG NFT_LIMIT NFT_MASQ NFT_REDIR NFT_NAT \
 	NFT_REJECT NFT_REJECT_INET NFT_COMPAT NFT_HASH NFT_FIB NFT_FIB_INET NFT_FIB_IPV4 NFT_FIB_IPV6 \
 	NF_FLOW_TABLE NF_FLOW_TABLE_INET NF_REJECT_IPV4 NF_REJECT_IPV6 \
 	NF_CONNTRACK NF_CONNTRACK_MARK NETFILTER_NETLINK NF_CT_NETLINK NF_NAT \
@@ -82,8 +82,14 @@ ck "no unwanted programs" '[ -z "$(find $R -name "disable_thermal*" -o -name "ql
 ck "no formatting or download commands in our scripts" '! grep -lE "mkfs|githubusercontent|HNXYWIFI|mt_gpio.*41|(mode|dir|out) 41 " $R/usr/sbin/telstra-* $R/etc/init.d/telstra-* $R/lib/netifd/proto/telstra.sh | grep -q .'
 ck "modem programs present (6) and libraries (>=8)" '[ $(ls $R/opt/telstra/bin | wc -l) = 6 ] && [ $(ls $R/opt/telstra/lib | wc -l) -ge 8 ]'
 module_count=3
+if grep -qx CONFIG_NFT_FLOW_OFFLOAD=m "$S/kernel.config"; then
+    ck "nft flow offload with native autoload" 'grep -qx nft_flow_offload "$R/etc/modules.d/25-nft-offload" && test -s "$R/lib/modules/6.12.122/nft_flow_offload.ko"'
+    module_count=$((module_count + 1))
+else
+    ck "built-in nft flow offload" 'grep -qx CONFIG_NFT_FLOW_OFFLOAD=y "$S/kernel.config"'
+fi
 if [ -e "$R/etc/rc.d/S99fg360-gnss-driver" ]; then
-    module_count=5
+    module_count=$((module_count + 2))
     ck "GNSS driver and runtime" '[ -x "$R/usr/sbin/fg360-gnss-load" ] && [ -x "$R/opt/fg360-gnss/start-receiver" ] && [ -s "$R/opt/fg360-gnss/vcn18.ko" ] && [ -s "$R/lib/modules/6.12.122/gps_drv.ko" ] && [ -s "$R/lib/modules/6.12.122/conninfra.ko" ]'
 fi
 ck "Wi-Fi: signed modules, firmware, regdb, wpad, detection" '[ $(ls $R/lib/modules/*/*.ko | wc -l) = $module_count ] && for ko in $R/lib/modules/*/*.ko; do tail -c 28 "$ko" | grep -q "Module signature appended" || exit 1; done && ls $R/lib/firmware/mediatek/mt7915_wm.bin $R/lib/firmware/regulatory.db > /dev/null && [ -x $R/usr/sbin/wpad ] && [ -d $R/etc/hotplug.d/ieee80211 ]'

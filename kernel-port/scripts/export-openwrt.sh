@@ -30,9 +30,10 @@ fdtput -t i "$stage/$safe" /soc/mmc@11230000 max-frequency 52000000
 fdtput -d "$stage/$safe" /soc/mmc@11230000 mmc-hs200-1_8v mmc-hs400-1_8v hs400-ds-delay
 "$objcopy" -j .notes -O binary vmlinux "$stage/kernel.notes"
 test -s "$stage/kernel.notes"
-for mod in mt76 mt76-connac-lib mt7915/mt7915e; do
+grep -qx 'CONFIG_NFT_FLOW_OFFLOAD=m' .config
+for mod in "$mt/mt76" "$mt/mt76-connac-lib" "$mt/mt7915/mt7915e" net/netfilter/nft_flow_offload; do
     file="$stage/modules/${mod##*/}.ko"
-    "$strip" --strip-debug -o "$file" "$mt/$mod.ko"
+    "$strip" --strip-debug -o "$file" "$mod.ko"
     scripts/sign-file sha256 certs/signing_key.pem certs/signing_key.x509 "$file"
     tail -c 28 "$file" | grep -q 'Module signature appended'
 done
