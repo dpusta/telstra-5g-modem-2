@@ -24,7 +24,10 @@ class Telstra(unittest.TestCase):
         (d / 'cli').write_text("""#!/bin/sh
 echo "$1" >> calls
 case "$1" in
---nw_radio_state_get) echo MIPC_NW_RADIO_STATE_ON;;
+--nw_radio_state_set) echo "$2" > radio;;
+esac
+case "$1" in
+--nw_radio_state_get) if [ "$(cat radio 2>/dev/null)" = 0 ]; then echo MIPC_NW_RADIO_STATE_OFF; else echo MIPC_NW_RADIO_STATE_ON; fi;;
 --show_sim_status) echo MIPC_SIM_STATUS_COMPLETE_READY;;
 --check_nw_status) echo MIPC_NW_REGISTER_STATE_HOME;;
 --data_call_get) echo "$ACTIVE";;
@@ -32,17 +35,24 @@ case "$1" in
 esac
 """)
         (d / 'cli').chmod(0o755)
+        (d/'ca').write_text("""#!/bin/sh
+echo "ca $1" >>calls
+[ "$FAIL" != all ] && [ "$FAIL" != "$1" ] || exit 1
+echo "${RESULT:-unchanged}"
+""")
+        (d/'ca').chmod(0o755)
         for name, src in [('proto', SCRIPT), ('health.sh', LIB/'health.sh'), ('session.sh', LIB/'session.sh')]:
             code = src.read_text().replace('/tmp/telstra', str(d)).replace('/usr/libexec/telstra', str(d))
             code = code.replace('/sys/class/net', str(d)).replace('/proc/sys/net/ipv6/conf', str(d))
             code = code.replace('/proc/mounts', str(d / 'mounts'))
             code = code.replace('/usr/sbin/telstra-state', 'echo 4').replace('telstra-cli ', './cli ')
-            (d / name).write_text(code)
+            (d / name).write_text(code.replace(' telstra-ca ', ' ./ca '))
         self.setup = """INCLUDE_ONLY=1
 . ./proto
 tprotected() { return 0; }
 tfail() { echo "$2"; }
-json_get_vars() { probe_target=$T_probe pdptype=$T_pdptype auth=$T_auth username=$T_username password=$T_password; }
+logger() { :; }
+json_get_vars() { lte_ca=$CA probe_target=$T_probe pdptype=$T_pdptype auth=$T_auth username=$T_username password=$T_password; }
 jsonfilter() { python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1][2:],""))' "$2"; }
 ip() { echo '1: ccmni1 inet 192.0.2.1/32 inet6 2001:db8::1/64'; }
 ping() { [ "$SUCCESS" = "$7" ]; }
@@ -93,6 +103,29 @@ ubus() { echo dynamic; }
         self.assertNotIn('v4',self.shell(REPLY=v6))
         self.shell(pdptype='ipv4', REPLY=v6, ok=False)
         self.shell(REPLY='{"result":1}', ok=False)
+
+    def test_ca_before_dial(self):
+        for requested, fail, expected in [('extended', '', ['ca extended']),
+                                          ('bad', '', ['ca factory']),
+                                          ('extended', 'extended', ['ca extended', 'ca factory']),
+                                          ('extended', 'all', ['ca extended', 'ca factory'])]:
+            (self.d/'calls').write_text('')
+            self.assertIn('monitor', self.shell(CA=requested, FAIL=fail))
+            calls = (self.d/'calls').read_text().splitlines()
+            self.assertEqual(calls[:len(expected)], expected)
+            self.assertNotIn('--nw_radio_state_set', calls)
+        for initial in ['0', '1']:
+            (self.d/'radio').write_text(initial)
+            (self.d/'calls').write_text('')
+            self.shell(CA='extended', RESULT='changed')
+            calls = (self.d/'calls').read_text().splitlines()
+            self.assertEqual(calls.count('--nw_radio_state_set'), 1 + int(initial))
+            self.assertLess(calls.index('--nw_radio_state_set'), calls.index('--data_call_act'))
+
+    def test_ca_invalidates_reuse(self):
+        self.shell()
+        call = dict(CID=0,APN='internet',PDP_TYPE=3,iface='ccmni1',v4_addr='192.0.2.1',v6_count=1)
+        self.assertNotIn('reusing active call on ccmni1', self.shell(CA='extended', ACTIVE=json.dumps(call)))
 
     def test_reuse(self):
         self.shell()

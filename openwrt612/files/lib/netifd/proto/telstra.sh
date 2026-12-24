@@ -11,6 +11,7 @@ proto_telstra_init_config() {
 	proto_config_add_string username
 	proto_config_add_string password
 	proto_config_add_boolean roaming
+	proto_config_add_string lte_ca
 	proto_config_add_string band_mask
 	proto_config_add_int rat_mode
 	proto_config_add_defaults
@@ -24,10 +25,11 @@ tfail() { # interface, code, [block]
 tprotected() { /usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs; }
 proto_telstra_setup() {
 	local interface="$1" apn roaming band_mask rat_mode t s r ifn a mtu d
+	local lte_ca ca_result
 	local probe_target probe_seen=0 pdptype iptype auth authid username password cid profile payload P6
 	. /usr/libexec/telstra/health.sh
 	. /usr/libexec/telstra/session.sh
-	json_get_vars apn probe_target pdptype auth username password roaming band_mask rat_mode $PROTO_DEFAULT_OPTIONS
+	json_get_vars lte_ca apn probe_target pdptype auth username password roaming band_mask rat_mode $PROTO_DEFAULT_OPTIONS
 	apn=${apn:-internet}
 	pdptype=${pdptype:-ipv4v6}
 	auth=${auth:-none}
@@ -40,6 +42,31 @@ proto_telstra_setup() {
 	# the modem must not transmit if its protected data changed
 	tprotected || { /etc/init.d/telstra-modem stop; tfail "$interface" PROTECTED_DATA_CHANGED block; return 1; }
 	radio() { telstra-cli --nw_radio_state_get | grep -o 'MIPC_NW_RADIO_STATE_[A-Z]*' | tail -n 1; }
+	# Apply before registration. A running radio needs to re-register only
+	# when the modem actually changed its regional carrier profile.
+	case "$lte_ca" in extended) ;; *) lte_ca=factory ;; esac
+	if ! ca_result=$(TELSTRA_WAIT=12 telstra-ca "$lte_ca"); then
+		logger -t telstra "LTE CA $lte_ca failed, trying factory before dial"
+		lte_ca=factory
+		ca_result=$(TELSTRA_WAIT=12 telstra-ca factory) || {
+			logger -t telstra "LTE CA state unknown, continuing dial"
+			lte_ca=unknown
+			ca_result=
+		}
+	fi
+	if [ "$ca_result" = changed ]; then
+		if [ "$(radio)" = MIPC_NW_RADIO_STATE_ON ]; then
+			logger -t telstra "LTE CA $lte_ca changed, re-registering before dial"
+			TELSTRA_WAIT=15 telstra-cli --nw_radio_state_set 0 >/dev/null
+			t=$(tnow)
+			while [ "$(radio)" = MIPC_NW_RADIO_STATE_ON ]; do
+				[ $(( $(tnow) - t )) -lt 5 ] || break
+				sleep 1
+			done
+		else
+			logger -t telstra "LTE CA $lte_ca changed before radio enable"
+		fi
+	fi
 	if [ "$(radio)" != MIPC_NW_RADIO_STATE_ON ]; then
 		TELSTRA_WAIT=75 telstra-cli --nw_radio_state_set 1 > /dev/null
 		t=$(tnow); while [ "$(radio)" != MIPC_NW_RADIO_STATE_ON ]; do [ $(( $(tnow) - t )) -ge 60 ] && { tfail "$interface" RADIO_NOT_ON; return 1; }; sleep 2; done
@@ -80,8 +107,8 @@ proto_telstra_setup() {
 	done
 	tprotected || { /etc/init.d/telstra-modem stop; tfail "$interface" PROTECTED_DATA_CHANGED block; return 1; }
 	j() { printf '%s\n' "$r" | jsonfilter -e "@.$1" 2>/dev/null; }
-	profile="$apn:$iptype:$rat_mode:$authid:$band_mask"
-	if telstra_reuse; then
+	profile="$apn:$iptype:$rat_mode:$authid:$band_mask:$lte_ca"
+	if [ "$ca_result" = unchanged ] && telstra_reuse; then
 		probe_seen=1
 		echo "reusing active call on $ifn"
 	else

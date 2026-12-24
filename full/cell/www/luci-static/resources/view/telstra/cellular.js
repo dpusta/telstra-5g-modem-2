@@ -6,6 +6,7 @@
 'require dom';
 
 var callStatus = rpc.declare({ object: 'telstra-cell', method: 'status' });
+var callSetCA = rpc.declare({ object: 'telstra-cell', method: 'set_ca', params: [ 'profile' ] });
 var callSetMode = rpc.declare({ object: 'telstra-cell', method: 'set_mode', params: [ 'mode' ] });
 var callReconnect = rpc.declare({ object: 'telstra-cell', method: 'reconnect' });
 var callBandSteer = rpc.declare({ object: 'telstra-cell', method: 'band_steer', params: [ 'enable' ] });
@@ -91,6 +92,8 @@ return view.extend({
 			return E('tr', { 'class': 'tr' }, [ c.rat, c.band, c.arfcn, c.pci, c.rsrp != null ? c.rsrp + ' dBm' : '-', c.rsrq != null ? c.rsrq + ' dB' : '-' ].map(function(v) { return E('td', { 'class': 'td left' }, String(v == null ? '-' : v)); }));
 		}))) : E('p', '-'));
 		out.push(E('h3', _('Automatic band selection')));
+		if (s.lte_ca)
+			out.push(rows([ [ _('Active LTE aggregation profile'), s.lte_ca === 'extended' ? _('Extended') : _('Factory') ] ]));
 		out.push(bandSteer(s.bandsteer));
 		out.push(E('h3', _('Temperatures')));
 		out.push(rows([ [ _('System chip'), t.soc_max != null ? t.soc_max + ' °C' : '-' ], [ _('Modem'), t.md_rf != null ? t.md_rf + ' °C' : '-' ], [ _('4G amplifier'), t.ltepa_ntc != null ? t.ltepa_ntc + ' °C' : '-' ], [ _('5G amplifier'), t.nrpa_ntc != null ? t.nrpa_ntc + ' °C' : '-' ] ]));
@@ -111,6 +114,23 @@ return view.extend({
 				E('button', { 'class': 'btn cbi-button-action', 'click': ui.createHandlerFn(this, function() {
 					return callReconnect().then(function() { ui.addNotification(null, E('p', _('Reconnecting the mobile connection...')), 'info'); });
 				}) }, _('Reconnect')) ]) ]);
+		if (s && s.lte_ca) {
+			var ca = E('select', { 'class': 'cbi-input-select' }, [
+				E('option', { value: 'factory' }, _('Factory')),
+				E('option', { value: 'extended' }, _('Extended'))
+			]);
+			ca.value = s.lte_ca;
+			ctl.appendChild(E('div', {}, [
+				E('h4', _('LTE carrier aggregation')),
+				E('p', _('Extended skips the regional combination filter. Changing this setting can briefly interrupt mobile service.')),
+				ca, ' ', E('button', { 'class': 'btn cbi-button-apply', 'click': ui.createHandlerFn(this, function() {
+					return callSetCA(ca.value).then(function(r) {
+						ui.addNotification(null, E('p', r && r.ok ? _('Saved. Check the active profile after reconnection.') :
+							_('Could not apply the profile. Check pending network changes.')), r && r.ok ? 'info' : 'warning');
+					});
+				}) }, _('Apply profile'))
+			]));
+		}
 		poll.add(function() { return L.resolveDefault(callStatus(), null).then(function(n) { if (n) dom.content(box, self.draw(n)); }); }, 10);
 		return E('div', {}, [ E('h2', _('Cellular')), E('div', { 'class': 'cbi-map-descr' }, _('Live values from the modem, refreshed every 10 seconds.')), box, ctl ]);
 	},

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Commit only this option, never unrelated changes staged in LuCI.
+set -eu
+[ "$#" = 1 ] || exit 2
+case "$1" in factory|extended) ;; *) exit 2 ;; esac
+[ "$(uci -q get network.wan.proto)" = telstra ] || exit 1
+exec 8>/tmp/telstra-ca-config.lock
+flock -n 8 || exit 75
+[ -z "$(uci -q changes network)" ] || exit 75
+dir=$(mktemp -d)
+trap 'rm -f "$dir/network"; rmdir "$dir"' EXIT
+uci -t "$dir" set "network.wan.lte_ca=$1"
+uci -t "$dir" commit network
+[ "$(uci -q get network.wan.lte_ca)" = "$1" ]
+ubus call network reload >/dev/null
