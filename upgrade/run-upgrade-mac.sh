@@ -8,7 +8,7 @@ S(){ timeout ${T:-60} ssh -q -F /dev/null -o PubkeyAuthentication=no -o Preferre
 UP=$(ls "$D"/*.bin 2>/dev/null); [ "$(echo "$UP" | grep -c .)" = 1 ] || stop "put exactly one upgrade file (*.bin) in $D"
 NEWV=$(tar -xOf "$UP" manifest | sed -n "s/^version=//p"); [ -n "$NEWV" ] || stop "the upgrade file has no version"
 got=$(S 'echo "$(sed -n "s/^DISTRIB_RELEASE=.\(.*\)./\1/p" /etc/openwrt_release) $(tr " " "\n" < /proc/cmdline | grep ^root=) $(tr "\0" "\n" < /proc/device-tree/compatible | grep -cx telstra,meteor2) $(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p41/uevent) $(cat /etc/telstra-image 2>/dev/null || echo 4)"' </dev/null)
-echo "$got" | grep -qE '^25\.12\.6 root=/dev/mmcblk0p41 1 rootfs_b [0-9]+$' || stop "not the expected router/system: $got"
+echo "$got" | grep -qE '^25\.12\.[67] root=/dev/mmcblk0p41 1 rootfs_b [0-9]+$' || stop "not the expected router/system: $got"
 B0=$(S 'cat /proc/sys/kernel/random/boot_id' </dev/null); [ "$(S 'echo $(( $(cat /proc/sys/kernel/tainted) & 160 ))' </dev/null)" = 0 ] || stop "kernel crash flags are set; restart the router first"
 S 'ubus call system watchdog' </dev/null | grep -q '"running"' || stop "watchdog not running"
 say "router OK: our system, image $(echo $got | awk '{print $5}'), started from rootfs_b"

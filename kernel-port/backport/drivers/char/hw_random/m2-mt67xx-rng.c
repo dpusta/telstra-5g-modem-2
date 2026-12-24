@@ -2,16 +2,19 @@
 /*
  * Copyright (C) 2019 MediaTek Inc.
  *
- * meteor2 (Linux 6.12): the vendor driver, unchanged but for the SMC ID (not in mainline's mtk_sip_svc.h). The secure
+ * meteor2 (Linux 6.12): the vendor driver, but for the SMC ID (not in mainline's mtk_sip_svc.h) and the check that a
+ * call returned something new: an error or a repeated value must not be credited as random. The secure
  * firmware's random numbers, 16 bytes per call, credited (quality 900) as on stock: without a credited source the
  * kernel's generator is ready only after ~28 s, and an early blocking request froze this board (OpenWrt bring-up,
  * 2026-12-04: dropbearkey/ubusd at ~5-10 s).
  */
 
+#include <linux/err.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/hw_random.h>
 #include <linux/of.h>
+#include <linux/string.h>
 #include <linux/arm-smccc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 
@@ -24,6 +27,7 @@
 
 struct mt67xx_rng_priv {
 	struct hwrng rng;
+	u32 last[SMC_RET_NUM];
 };
 
 
@@ -40,10 +44,24 @@ static void __rng_sec_read(uint32_t *val)
 	val[3] = res.a3;
 }
 
+/*
+ * A failed call returns a small negative number, a stuck source repeats itself. A random value can look like that too
+ * (about one in a million), so the caller tries again before it gives up.
+ */
+static bool mt67xx_rng_ok(struct mt67xx_rng_priv *priv, const uint32_t *val)
+{
+	if ((s32)val[0] < 0 && (s32)val[0] >= -MAX_ERRNO)
+		return false;
+	if (val[0] == val[1] && val[1] == val[2] && val[2] == val[3])
+		return false;
+	return memcmp(val, priv->last, sizeof(priv->last)) != 0;
+}
+
 static int mt67xx_rng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
 {
-	int i, retval = 0;
-	uint32_t val[4] = {0};
+	struct mt67xx_rng_priv *priv = container_of(rng, struct mt67xx_rng_priv, rng);
+	int tries, retval = 0;
+	uint32_t val[SMC_RET_NUM] = {0};
 	size_t get_rnd_size = sizeof(u32) * SMC_RET_NUM;
 
 	if (!buf) {
@@ -52,12 +70,16 @@ static int mt67xx_rng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
 	}
 
 	while (max >= get_rnd_size) {
-		__rng_sec_read(val);
-
-		for (i = 0; i < SMC_RET_NUM; i++) {
-			*(u32 *)buf = val[i];
-			buf += sizeof(u32);
+		for (tries = 0; tries < 3; tries++) {
+			__rng_sec_read(val);
+			if (mt67xx_rng_ok(priv, val))
+				break;
 		}
+		if (tries == 3)
+			return retval ? retval : -EIO;
+		memcpy(priv->last, val, get_rnd_size);
+		memcpy(buf, val, get_rnd_size);
+		buf += get_rnd_size;
 
 		retval += get_rnd_size;
 		max -= get_rnd_size;

@@ -19,3 +19,4 @@ echo "##### 3. worst case: nothing can be written back. It must never restart"; 
 ck "flasher result code" 3 "$(N 'cat /tmp/flash-rc')"; sleep 130; ck "no restart more than 2 minutes later (also past the 150s timer); the copy and the marker are still there" "$id 1 $h0 yes" "$(N 'cat /proc/sys/kernel/random/boot_id') $(starts) $(N 'sha256sum < /tmp/flash/keep/old' | cut -d' ' -f1) $(N '[ -e /tmp/flash/writing ] && echo yes')"
 N 'rm -f /tmp/flash-rc'; launch; ck "a second launch refuses (2) and does not restart either" "2" "$(N 'cat /tmp/flash-rc')"; sleep 75; ck "still the same session, still the copy" "$id 1 $h0" "$(N 'cat /proc/sys/kernel/random/boot_id') $(starts) $(N 'sha256sum < /tmp/flash/keep/old' | cut -d' ' -f1)"; off
 [ $fail = 0 ] && echo "LAUNCHER TEST: ALL PASSED" || echo "LAUNCHER TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

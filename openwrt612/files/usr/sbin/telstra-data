@@ -1,5 +1,5 @@
 #!/bin/sh
-# 1. Locks every storage device except our own system partition.  2. Makes checked memory copies of the modem's data.
+# 1. Locks every built-in storage device except our own system partition (USB storage is the user's: left alone).  2. Makes checked memory copies of the modem's data.
 # The originals (IMEI, calibration, activation) are only read. If anything is wrong, /tmp/telstra/OK is not created and the modem never starts.
 T=/tmp/telstra; D=/dev/telstra-ro
 [ -e $T/ran ] && exit 0
@@ -11,11 +11,13 @@ partname() { sed -n 's/^PARTNAME=//p' "/sys/class/block/$1/uevent"; }
 n=0; u=0
 # Linux 6.12: a read-only whole disk makes every one of its partitions read-only, the system partition included (4.19
 # kept them separate). So the disk that holds the system partition stays writable as a whole device; each of its
-# other partitions, and every other storage device, is locked.
+# other partitions, and every other built-in storage device, is locked. An empty USB card reader cannot be locked, and
+# must not keep the modem from starting.
 PARENT=$(basename "$(dirname "$(readlink -f "/sys/class/block/$ROOT")")")
 for d in /sys/class/block/*; do
 	b=${d##*/}; case "$b" in ram*|zram*|loop*) continue;; esac
 	[ "$b" = "$ROOT" ] && continue
+	case "$(readlink -f "$d")" in */usb[0-9]*) continue;; esac
 	[ "$b" = "$PARENT" ] && [ ! -e "$d/partition" ] && continue
 	IFS=: read -r ma mi < "$d/dev"; [ -b "$D/$b" ] || mknod "$D/$b" b "$ma" "$mi"
 	blockdev --setro "$D/$b" 2>/dev/null
@@ -24,8 +26,8 @@ done
 log "$n storage devices locked, $u not locked; only $ROOT stays writable (and its disk $PARENT as a whole device)"
 [ $u = 0 ] && [ $n -gt 0 ] || bad "storage is not locked"
 case "$(partname "$ROOT")" in *_a) S=_a;; *_b) S=_b;; *) S=""; bad "unexpected system partition";; esac
-find1() { # partition name -> the one device with that name
-	f=""; c=0; for e in /sys/class/block/*/uevent; do grep -qx "PARTNAME=$1" "$e" && { c=$((c + 1)); f=${e%/uevent}; f=${f##*/}; }; done
+find1() { # partition name -> the one locked device with that name
+	f=""; c=0; for e in /sys/class/block/*/uevent; do grep -qx "PARTNAME=$1" "$e" && { e=${e%/uevent}; e=${e##*/}; [ -b "$D/$e" ] && { c=$((c + 1)); f=$e; }; }; done
 	[ $c = 1 ] && echo "$f"
 }
 sig() { (cd "$1" && find . -xdev -exec ls -ldn {} + | awk '{s=$5; if ($1 ~ /^d/) s="-"; print $1,$3,$4,s,$9,$10,$11}' | sort && find . -xdev -type f -exec sha256sum {} + | sort -k 2); }

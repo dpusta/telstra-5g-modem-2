@@ -1,15 +1,21 @@
 # The board setup runs too early to read this router's own MAC addresses, so set them here (the checked copies exist by
 # now): nvcfg lan_mac for the LAN bridge, wan_mac for the WAN socket (eth0). Without them the driver makes up random ones.
+# This also runs after an upgrade that kept the settings: an address that is already set stays.
 m() { tr -cd '0-9A-Fa-f:' < "/mnt/vendor/nvcfg/$1" 2>/dev/null | tr 'A-F' 'a-f'; }
 ok() { echo "$1" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; }
 l=$(m lan_mac); w=$(m wan_mac)
-if ok "$l"; then
-	i=0; while n=$(uci -q get "network.@device[$i].name"); do
-		[ "$n" = br-lan ] && uci set "network.@device[$i].macaddr=$l"
-		i=$((i + 1))
-	done
-fi
-if ok "$w"; then
+i=0; eth=0; while n=$(uci -q get "network.@device[$i].name"); do
+	[ "$n" = eth0 ] && eth=$((eth + 1))
+	[ "$n" = br-lan ] && ok "$l" && ! uci -q get "network.@device[$i].macaddr" > /dev/null && uci set "network.@device[$i].macaddr=$l"
+	i=$((i + 1))
+done
+# earlier versions added one more eth0 section at every upgrade: remove the copies that hold nothing but this address
+while [ $i -gt 0 ] && [ $eth -gt 1 ]; do
+	i=$((i - 1))
+	[ "$(uci -q get "network.@device[$i].name")" = eth0 ] && [ "$(uci -q get "network.@device[$i].macaddr")" = "$w" ] &&
+		[ "$(uci -q show "network.@device[$i]" | wc -l)" = 3 ] && uci delete "network.@device[$i]" && eth=$((eth - 1))
+done
+if [ $eth = 0 ] && ok "$w"; then
 	s=$(uci add network device); uci set "network.$s.name=eth0"; uci set "network.$s.macaddr=$w"
 fi
 uci commit network

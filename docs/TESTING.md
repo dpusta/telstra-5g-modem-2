@@ -29,6 +29,12 @@ replaced by stand-ins where needed.
 Run the suites that matter for a change, once, on the final build. Firmware writes, the start path and the storage layout
 need VM coverage; a LuCI page or an LED rule does not.
 
+Every suite ends with a non-zero exit status if a check failed.
+
+`openwrt612/test_*.py` run without a VM or a router, and on GitHub for every push (Alpine and Debian), together with a
+syntax check of every shell script. `test_slots.py` runs the real `slotA-trial-mac.sh` against a simulated router and
+bootloader, including failed writes.
+
 ## On the router (memory-only, nothing written)
 
 `ram/` builds memory-only systems and `ram/mac/run-test-mac.sh` / `ram/linux/run-test.sh` switch the running stock

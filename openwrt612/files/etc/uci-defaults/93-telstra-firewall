@@ -1,8 +1,8 @@
 # Keep nftables Software Flow Offload disabled by default on 6.12: offloading
 # UDP flows between br-lan (Wi-Fi) and raw-IP ccmni1 causes rubberbanding/jitter
 # in latency-sensitive games, and the 4x Cortex-A55 handles 5G NAT with ~0 load.
-# Can still be enabled in LuCI (Network > Firewall > Routing/NAT Offloading).
-uci -q get firewall.@defaults[0] > /dev/null && {
+# Can still be enabled in LuCI (Network > Firewall > Routing/NAT Offloading); kept by upgrades that keep the settings.
+uci -q get firewall.@defaults[0] > /dev/null && ! uci -q get firewall.@defaults[0].flow_offloading > /dev/null && {
 	uci set firewall.@defaults[0].flow_offloading='0'
 	uci commit firewall
 }

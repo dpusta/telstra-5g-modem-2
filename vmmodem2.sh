@@ -86,3 +86,4 @@ T rawnv "NOTE the nvram or para copy changed" ''
 echo "##### afterwards"; T good "CONNECTED on ccmni1" ""; N sync; sleep 2; ck "the fake modem disk never changed" "$h0" "$(sha256sum v.img | cut -d' ' -f1)"
 ck "watchdog still running" 1 "$(N 'ubus call system watchdog' | grep -c '"running"')"; echo "panics: $(grep -cE 'Kernel panic|Oops|BUG:' m.log)"; stopvm
 [ $fail = 0 ] && echo "MODEM SAFETY TEST: ALL PASSED" || echo "MODEM SAFETY TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

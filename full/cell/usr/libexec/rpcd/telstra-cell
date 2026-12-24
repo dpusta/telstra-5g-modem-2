@@ -71,7 +71,11 @@ set_mode)
 	read -r IN; m=$(echo "$IN" | jsonfilter -q -e '@.mode')
 	case "$m" in 3|15|19|21) ;; *) echo '{"ok":false,"error":"unknown mode"}'; exit 0 ;; esac
 	out=$(TELSTRA_WAIT=20 telstra-cli --nw_set_rat "$m" 2>&1); logger -t telstra-cell "network mode set to $m: $(echo "$out" | tail -n 1)"
-	echo "$out" | grep -q "success" && echo '{"ok":true}' || echo '{"ok":false,"error":"the modem did not confirm"}'
+	# the connection script sets the mode at every connect, so it has to know the choice (21 is its default)
+	if echo "$out" | grep -q "success"; then
+		if [ "$(uci -q get network.wan.proto)" = telstra ] && [ "$(uci -q get network.wan.rat_mode || echo 21)" != "$m" ]; then uci set "network.wan.rat_mode=$m" && uci commit network; fi
+		echo '{"ok":true}'
+	else echo '{"ok":false,"error":"the modem did not confirm"}'; fi
 	;;
 reconnect)
 	logger -t telstra-cell "reconnect requested from LuCI"; ifup wan; echo '{"ok":true}'

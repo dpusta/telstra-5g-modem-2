@@ -30,3 +30,4 @@ off; boot t.img; waitmode main 40; ck "main system works afterwards" main "$(mod
 ck "the system is byte-for-byte unchanged" yes "$(cmp -s <(head -c $((1048576+3800000)) t.img) <(head -c $((1048576+3800000)) good.img) && echo yes)"; off
 fi
 [ $fail = 0 ] && echo "GUARD TEST 2$part: ALL PASSED" || echo "GUARD TEST 2$part: SOME CHECKS FAILED"
+[ $fail = 0 ]

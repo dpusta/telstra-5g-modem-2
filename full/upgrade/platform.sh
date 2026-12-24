@@ -35,7 +35,7 @@ tu_off() {
 
 # 0 if BOTH boot slots hold a kernel without the reseller's start check (the string /bin/modem_status in the kernel):
 # only then may a system without /bin/modem_status be written. Known lock-free kernels are recognised by their sha256
-# (fast); any other kernel is decompressed once and searched.
+# (fast); any other kernel (4.19, or 6.12 in slot A) is decompressed once and searched.
 TU_LOCKFREE_KERNELS="549b40bcaa55ec6a80736de867cbb21146c3e6505a5c77fa72529f81d8d92690"   # Fibocom FG360 NA, 2025-06-14
 tu_lockfree() {
 	local n p d ks n2 h k=/tmp/telstra-kernel
@@ -49,7 +49,7 @@ tu_lockfree() {
 		h=$(dd if=$d bs=2048 skip=1 count=$n2 2>/dev/null | head -c $ks | sha256sum | cut -d' ' -f1)
 		case " $TU_LOCKFREE_KERNELS " in *" $h "*) continue;; esac
 		dd if=$d bs=2048 skip=1 count=$n2 2>/dev/null | head -c $ks | zcat > $k 2>/dev/null
-		if [ "$(grep -ac 'Linux version 4' $k)" -ge 1 ] && [ "$(grep -ac /bin/modem_status $k)" = 0 ]; then rm -f $k; continue; fi
+		if [ "$(grep -ac 'Linux version [46][.]' $k)" -ge 1 ] && [ "$(grep -ac /bin/modem_status $k)" = 0 ]; then rm -f $k; continue; fi
 		rm -f $k; tu_log "$n holds a kernel with the start check, or one that could not be read"; return 1
 	done
 	return 0

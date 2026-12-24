@@ -55,7 +55,7 @@ if [ $SF = 0 ]; then
 		h=$(dd if=$d bs=2048 skip=1 count=$(( (ks + 2047) / 2048 )) 2>/dev/null | head -c $ks | sha256sum | cut -d' ' -f1)
 		case " $LOCKFREE " in *" $h "*) continue;; esac
 		dd if=$d bs=2048 skip=1 count=$(( (ks + 2047) / 2048 )) 2>/dev/null | head -c $ks | gzip -dc > $W/k 2>/dev/null
-		[ "$(grep -ac 'Linux version 4' $W/k)" -ge 1 ] && [ "$(grep -ac /bin/modem_status $W/k)" = 0 ] || { rm -f $W/k; refuse "the image has no /bin/modem_status, but $n holds the reseller's kernel, which requires it: replace the kernel first (kernel/), or build with RESELLER_KERNEL=1"; }
+		[ "$(grep -ac 'Linux version [46][.]' $W/k)" -ge 1 ] && [ "$(grep -ac /bin/modem_status $W/k)" = 0 ] || { rm -f $W/k; refuse "the image has no /bin/modem_status, but $n holds the reseller's kernel, which requires it: replace the kernel first (kernel/), or build with RESELLER_KERNEL=1"; }
 		rm -f $W/k
 	done
 	say "the image has no /bin/modem_status; both boot slots run a kernel that does not need it"

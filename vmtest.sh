@@ -81,3 +81,4 @@ ck "internet side still blocked" "000" "$(curl -s -o /dev/null --max-time 6 -w '
 ck "unassigned connection still blocked" "000" "$(curl -s -o /dev/null --max-time 6 -w '%{http_code}' http://127.0.0.1:8003/)"
 echo "kernel panics: $(grep -c 'Kernel panic' serial.log)"; cp serial.log /exp/out/vm-serial.log; kill $QP 2>/dev/null; wait $QP 2>/dev/null
 [ $fail = 0 ] && echo "VM TEST: ALL PASSED" || echo "VM TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

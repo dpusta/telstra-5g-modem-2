@@ -16,3 +16,4 @@ echo "##### 3. after the rescue, the main system gets one more try"; boot good.i
 for i in $(seq 1 20); do [ "$(rec good.img)" = "0 0" ] && break; sleep 2; done; ck "healthy again: counter reset" "0 0" "$(rec good.img)"; off
 echo "##### messages"; tr -d '\r' < serial.log | grep -oE '(bootguard|rescue): .*' | sort | uniq -c | head -14; echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"
 [ $fail = 0 ] && echo "GUARD TEST 1: ALL PASSED" || echo "GUARD TEST 1: SOME CHECKS FAILED"
+[ $fail = 0 ]

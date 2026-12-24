@@ -1,6 +1,8 @@
 # Mobile internet first (metric 10), the WAN socket second (metric 20); both in the firewall's wan zone, with their
 # IPv6 parts (wan_6 is the DHCPv6 child the telstra protocol adds; wanb6 is DHCPv6 on the WAN socket).
-uci -q batch <<C
+# This also runs after an upgrade that kept the settings: those stay as they are (APN, roaming, another protocol).
+if [ "$(uci -q get network.wan.proto)" != telstra ] && ! uci -q get network.wanb6 > /dev/null; then
+	uci -q batch <<C
 set network.wan=interface
 set network.wan.proto='telstra'
 set network.wan.apn='internet'
@@ -12,11 +14,18 @@ set network.wanb6.proto='dhcpv6'
 set network.wanb6.device='@wanb'
 commit network
 C
-i=0; while n=$(uci -q get "firewall.@zone[$i].name"); do
-	if [ "$n" = wan ]; then
-		for x in wan_6 wanb wanb6; do uci -q get "firewall.@zone[$i].network" | grep -qw "$x" || uci add_list "firewall.@zone[$i].network=$x"; done
-		uci commit firewall
-	fi
+fi
+# a network that is in no zone yet goes into wan; one that was moved to another zone stays there
+zoned=" "; wan=""; i=0
+while n=$(uci -q get "firewall.@zone[$i].name"); do
+	zoned="$zoned$(uci -q get "firewall.@zone[$i].network") "
+	[ "$n" = wan ] && wan=$i
 	i=$((i + 1))
 done
+if [ -n "$wan" ]; then
+	for x in wan_6 wanb wanb6; do
+		case "$zoned" in *" $x "*) ;; *) uci add_list "firewall.@zone[$wan].network=$x";; esac
+	done
+	uci commit firewall
+fi
 exit 0

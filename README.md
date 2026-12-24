@@ -106,6 +106,10 @@ shasum -a 256 out/boot-612-122-PRIVATE.img | cut -c1-64 > out/boot-612-122-PRIVA
 bash openwrt612/build-mac.sh out/telstra-image8-PRIVATE.img 23
 ```
 
+**Keep SSH (dropbear) running, and keep the LAN bridge named `br-lan` with an IPv4 address.** The boot guard counts a
+start as good only when both work, because they are the way back in after a mistake. Without them the router restarts
+after 5 minutes (4.19: 10), and after three such starts it opens the rescue system instead.
+
 ### 3. Flashing Safely (A/B Slot Trial)
 Always flash kernel changes from **Slot B** into **Slot A** with a 1-try trial so Slot B stays untouched as automatic fallback:
 ```sh

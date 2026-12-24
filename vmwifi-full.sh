@@ -62,3 +62,4 @@ setw 'uci set telstra_wifi.radio24.width=33'; ck "2.4 GHz width not allowed: off
 setw 'uci set telstra_wifi.radio24.width=40'; waitports "eth0 eth1 ra0 rai0"; ck "2.4 GHz at 40 MHz when chosen" 1 "$(g 1 HT_BW)"
 echo "##### E. restart keeps the security"; S 'sync; reboot'; sleep 14; waitmode main 40; waitports "eth0 eth1 ra0 rai0"; ck "still WPA3 / WPA2 after a restart" "WPA3PSK WPA2PSK" "$(g 2 AuthMode) $(g 1 AuthMode)"; wanup 40; ck "mobile internet works alongside Wi-Fi" true "$(S 'ubus call network.interface.wan status | jsonfilter -e @.up')"; off
 echo "panics: $(grep -cE 'Kernel panic|Oops' serial.log)"; [ $fail = 0 ] && echo "WI-FI AND LUCI TEST: ALL PASSED" || echo "WI-FI AND LUCI TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]

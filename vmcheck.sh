@@ -22,3 +22,4 @@ echo "##### 4. the owner deletes the file by mistake, then restarts"; E 'rm -f /
 ck "still starts (the check sees the read-only system, not the settings)" "up 0" "$(E 'echo up') $(n 'is missing')"; off
 ck "the other partition was never changed" "$o0" "$(dd if=d.img bs=512 skip=526336 count=8192 status=none | sha256sum)"
 echo "panics: $(grep -acE 'Kernel panic|Oops' m.log)"; [ $fail = 0 ] && echo "START CHECK TEST: ALL PASSED" || echo "START CHECK TEST: SOME CHECKS FAILED"
+[ $fail = 0 ]
