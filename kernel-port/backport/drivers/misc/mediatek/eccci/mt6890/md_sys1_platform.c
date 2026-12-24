@@ -589,8 +589,11 @@ int md_cd_power_on(struct ccci_modem *md)
 		/* ret = clk_prepare_enable(clk_table[0].clk_ref); */
 		pm_ret = pm_runtime_get_sync(&md->plat_dev->dev);
 		/* A positive return means the device was already active. */
-		if (pm_ret < 0)
+		if (pm_ret < 0) {
+			pm_runtime_put_noidle(&md->plat_dev->dev);
 			CCCI_ERROR_LOG(md->index, TAG, "MD1 runtime resume failed: %d\n", pm_ret);
+			return pm_ret;
+		}
 		CCCI_BOOTUP_LOG(md->index, TAG, "enable md sys clk done,ret = %d\n", pm_ret);
 		/* kicker_pbm_by_md(KR_MD1, true); */
 		/*/ CCCI_BOOTUP_LOG(md->index, TAG, "Call end kicker_pbm_by_md(0,true)\n"); */

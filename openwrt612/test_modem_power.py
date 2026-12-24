@@ -24,6 +24,23 @@ class ModemPower(unittest.TestCase):
         self.assertLess(start.index('md_cd_check_md_power_off(md)'), start.index('meteor2_prepare_md_rails()'))
         self.assertLess(start.index('meteor2_prepare_md_rails()'), start.index('pm_runtime_get_sync('))
 
+    def test_start_failure_never_reads_gated_registers(self):
+        base = Path(__file__).resolve().parents[1] / 'kernel-port/backport/drivers/misc/mediatek/eccci'
+        fsm = (base / 'fsm/ccci_fsm.c').read_text()
+        start = fsm.split('ret = ccci_md_start(ctl->md_id);')[1].split('ctl->boot_count++')[0]
+        self.assertIn('EXCEPTION_START_FAILED', start)
+        self.assertIn('fsm_finish_command(ctl, cmd, -1);', start)
+        self.assertIn('return;', start)
+        branch = fsm.split('case EXCEPTION_START_FAILED:')[1].split('case EXCEPTION_HS1_TIMEOUT:')[0]
+        self.assertIn('break;', branch)
+        self.assertNotIn('dump', branch)
+        self.assertNotIn('timeout_handler', branch)
+        self.assertEqual(fsm.count('fsm_md_bootup_timeout_handler(&ctl->ee_ctl)'), 2)
+        power = (base / 'mt6890/md_sys1_platform.c').read_text().split('int md_cd_power_on(')[1]
+        failed = power.split('if (pm_ret < 0) {')[1].split('}')[0]
+        self.assertLess(failed.index('pm_runtime_put_noidle('), failed.index('return pm_ret;'))
+        self.assertIn('if (!sampled && ret)', (base / 'mt6890/ccci_pmic_glue.c').read_text())
+
     def test_fsd_restart_budget(self):
         init = Path(__file__).resolve().parents[1] / 'full/hw/etc/init.d/telstra-modem'
         script = """

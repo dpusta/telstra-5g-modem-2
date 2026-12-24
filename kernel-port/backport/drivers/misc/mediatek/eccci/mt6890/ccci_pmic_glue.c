@@ -32,7 +32,8 @@ static int md_selectors(struct spmi_device *s, bool verify)
 			return -ENODATA;
 		memcpy(initial, before, sizeof(initial));
 		captured = true;
-		dev_info(&s->dev, "MD1 boot selectors recorded\n");
+		dev_info(&s->dev, "MD1 boot selectors %02x/%02x/%02x\n",
+			 initial[0], initial[1], initial[2]);
 		return 0;
 	}
 	/* SRCLKEN transitions can still be in progress at power-on.
@@ -103,6 +104,8 @@ int meteor2_prepare_md_rails(void)
 	/* LK already powered MD1. Even the first CCCI start follows a stop.
 	 * Sample before MD firmware can change the buck selectors. */
 	ret = sample_md_rails(false);
+	if (!sampled && ret)
+		pr_warn("MD1: PMIF-P baseline unavailable (%d), rail restore disabled for this boot\n", ret);
 	sampled = true;
 	/* On a board without a valid cold sample, keep the old read-only
 	 * behavior. Never start the modem after a failed restore. */
