@@ -13,8 +13,13 @@ while :; do
 	if [ "$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.up 2>/dev/null)" = true ]; then on internet:single; up=1
 	else off internet:single; up=0; fi
 	on status:green
-	w=0; for i in /sys/class/ieee80211/phy*/device/net/*; do [ -r "$i/flags" ] && [ $(( $(cat "$i/flags") & 1 )) = 1 ] && w=1; done
-	pidof hostapd > /dev/null || w=0
+	w=0
+	for ap in $(ubus -t 2 list 'hostapd.*' 2>/dev/null); do
+		if [ "$(ubus -t 2 call "$ap" get_status 2>/dev/null | jsonfilter -e '@.status' 2>/dev/null)" = ENABLED ]; then
+			w=1
+			break
+		fi
+	done
 	[ $w = 1 ] && on wifi:green || off wifi:green
 	if [ $up = 0 ]; then col=red; off 5g:signal
 	elif [ $((n % 9)) = 0 ]; then
