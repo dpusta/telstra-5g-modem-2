@@ -335,7 +335,7 @@
 +#endif
 --- /dev/null
 +++ b/drivers/misc/mediatek/medmcu/transport.c
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,435 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* MT6890 dedicated AP to RV33 transport. One MED per SoC. */
 +#include <linux/mt6890_med.h>
@@ -478,6 +478,16 @@
 +	}
 +	mutex_unlock(&transition);
 +	return err;
++}
++
++static bool med_boot_initial(struct med_ipi *ip, u32 base, u32 size)
++{
++	if (atomic_cmpxchg(&phase, OFF, BOOTING) != OFF)
++		return false;
++	writel(base, ip->core + 0x44);
++	writel(size, ip->core + 0x48);
++	writel(1, ip->core);
++	return true;
 +}
 +
 +/* Firmware and boot metadata were staged by LK. Do not copy data from
@@ -709,10 +719,12 @@
 +	ret = setup_dma(dev, ip);
 +	if (ret)
 +		return ret;
-+	atomic_set(&phase, BOOTING);
-+	writel(r->base, ip->core + 0x44);
-+	writel(r->size, ip->core + 0x48);
-+	writel(1, ip->core);
++	/* IRQs are live throughout setup_dma(). Keep a fault latched.
++	 * The FE already owns the DMA buffers, so stay bound even on
++	 * failure. Returning a probe error would free those buffers.
++	 */
++	if (!med_boot_initial(ip, r->base, r->size))
++		dev_err(dev, "MED startup fault, DMA retained until reboot\n");
 +	return 0;
 +}
 +static const struct of_device_id med_ids[] = {

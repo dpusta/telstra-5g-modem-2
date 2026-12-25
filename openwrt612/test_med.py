@@ -87,3 +87,43 @@ int main(void)
     }
 }
 """)
+
+    def test_probe_preserves_early_fault(self):
+        func = 'static bool med_boot_initial'
+        code = func + additions('medmcu/transport.c').split(func, 1)[1].split('\n}', 1)[0] + '\n}'
+        self.run_c("""
+#include <stdbool.h>
+#include <stdint.h>
+#include <assert.h>
+typedef uint32_t u32;
+struct med_ipi { void *core; };
+enum { OFF, BOOTING, READY, FAILED };
+static int phase, writes;
+static int atomic_cmpxchg(int *p, int old, int new)
+{
+    int prev = *p;
+    if (prev == old)
+        *p = new;
+    return prev;
+}
+static void writel(u32 value, void *reg)
+{
+    writes++;
+    *(u32 *)reg = value;
+}
+""" + code + """
+int main(void)
+{
+    u32 core[32] = {0};
+    struct med_ipi ip = {core};
+    phase = FAILED;
+    assert(!med_boot_initial(&ip, 1, 2));
+    assert(!writes && phase == FAILED);
+    phase = OFF;
+    assert(med_boot_initial(&ip, 0x6f000000, 0x328700));
+    assert(phase == BOOTING && writes == 3 && core[0] == 1);
+    assert(core[17] == 0x6f000000 && core[18] == 0x328700);
+    phase = READY;
+    assert(!med_boot_initial(&ip, 1, 2) && phase == READY && writes == 3);
+}
+""")
