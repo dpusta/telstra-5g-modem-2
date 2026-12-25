@@ -67,11 +67,12 @@ telstra_registration() {
 # Silence can mean ICMP filtering, a restricted network or VPN policy.
 # Until a probe succeeds, require local evidence of loss.
 # No main-table default route is required on a standby uplink.
+# Return 0 for loss, 1 for an address, 2 if the address query failed.
 telstra_link_lost() {
 	local dev="$1" family="$2" addresses
 	[ -d "/sys/class/net/$dev" ] || return 0
 	[ "$(cat "/sys/class/net/$dev/carrier" 2>/dev/null)" = 0 ] && return 0
-	addresses=$(ip -o addr show dev "$dev" scope global 2>/dev/null) || return 1
+	addresses=$(ip -o addr show dev "$dev" scope global 2>/dev/null) || return 2
 	printf '%s\n' "$addresses" | awk -v family="$family" '
 		/ (tentative|dadfailed)( |$)/ { next }
 		$3 == "inet" && family != "ipv6" { found=1 }
