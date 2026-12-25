@@ -1,0 +1,13 @@
+# The old default bridge included all five ports. Only p0-p3 have
+# sockets, now labelled lan1-lan4. Leave custom layouts alone.
+[ -e /sys/class/net/lan0 ] && exit 0
+i=0
+while uci -q get "network.@device[$i]" >/dev/null; do
+    sec="network.@device[$i]"
+    if [ "$(uci -q get "$sec.name")" = br-lan ] &&
+       [ "$(uci -q get "$sec.ports")" = "lan0 lan1 lan2 lan3 lan4" ]; then
+        uci del_list "$sec.ports=lan0" && uci commit network || exit 1
+    fi
+    i=$((i+1))
+done
+exit 0

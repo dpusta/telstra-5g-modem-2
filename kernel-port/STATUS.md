@@ -23,7 +23,7 @@ host, PPPoE, Ethernet hardware offload and experimental Wi-Fi offload (WED).
 |---|---|---|
 | Boot | ✅ | signed boot image (stock header + test keys), LK loads it on slot A; `bootslot=a` |
 | Clocks / power | ✅ stock values | Vcore DVFS started (ATF VCOREFS SMC + DVFSRC init + level 3): NETSYS clocks right; MD1, PEXTP power domains |
-| Ethernet | ✅ | 4 LAN sockets = MT7531 switch (lan0–lan4, one has no socket); **WAN socket = eth0 = RTL8221B 2.5G** (tested at 1G, the Mac's limit); QDMA v2 TX fix |
+| Ethernet | ✅ | 4 LAN sockets = MT7531 switch (lan1–lan4, switch ports 0–3); **WAN socket = eth0 = RTL8221B 2.5G** (tested at 1G, the Mac's limit); QDMA v2 TX fix |
 | 5G | ✅ | vendor CCCI/CCMNI/DPMAIF backport, LK-started modem, image 8's modem programs from RAM copies (all storage read-only), data call, NAT |
 | 5G reconnect | ✅ tested | `modem_keep`/`modem_watch` (as image 8's telstra-monitor + data-path check): drop → detected ≈2 min → reconnect (10 s → 5 min backoff) |
 | IPv6 | ✅ tested | ccmni = ARPHRD_RAWIP; /64 from the call or the network's RA; radvd on the LAN (SLAAC + carrier DNS); ip6tables (replies + needed ICMPv6 only) |
@@ -41,7 +41,7 @@ host, PPPoE, Ethernet hardware offload and experimental Wi-Fi offload (WED).
 
 | # | Item | Notes |
 |---|---|---|
-| 1 | ~~Ethernet MAC is random each boot~~ | **fixed (full105)**: `net_macs` sets nvcfg `lan_mac` (eth1, lan0–4, br-lan) and `wan_mac` (eth0), down/set/up (the driver refuses live changes); `/chosen` mac0/mac1 are "NULL". The driver's probe-time "random MAC" message remains |
+| 1 | ~~Ethernet MAC is random each boot~~ | **fixed (full105)**: `net_macs` sets nvcfg `lan_mac` (eth1, lan1–4, br-lan) and `wan_mac` (eth0), down/set/up (the driver refuses live changes); `/chosen` mac0/mac1 are "NULL". The driver's probe-time "random MAC" message remains |
 | 2 | ~~pcie2 link-down at boot~~ | **fixed (full104)**: pcie2 + its PHY disabled (empty slot) |
 | 3 | ~~`md1_sim1_hot_plug_eint` inside the SPMI node~~ | **fixed (full104)**: moved to the root (the CCCI RPC port finds it by name and gives it to the modem: GPIO_SIM1_HOT_PLUG answered) |
 | 4 | "Kernel image misaligned", "KASLR disabled" | Resolved in the 25.12.7 build with an aligned entry stub and early KASLR seed. LK is unchanged. |
