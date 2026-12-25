@@ -13,6 +13,9 @@ awk 'function key(l){ if (l ~ /^CONFIG_[A-Za-z0-9_]+=/) { sub(/=.*/, "", l); ret
                       if (l ~ /^# CONFIG_[A-Za-z0-9_]+ is not set/) { split(l, a, " "); return a[2] } return "" }
      { k = key($0); if (k == "") next; if (!(k in v)) o[n++] = k; v[k] = $0 }
      END { for (i = 0; i < n; i++) print v[o[i]] }' /p/config/meteor2.config $(profile_files) > "$F"
+if [ "${PROFILE:-}" = openwrt ] && [ "${MT6890_MED:-0}" = 1 ]; then
+    echo CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT=y >> "$F"
+fi
 make ARCH=arm64 defconfig >/dev/null
 plat=$(sed -n 's/^config \(ARCH_[A-Z0-9_]*\)$/\1/p' arch/arm64/Kconfig.platforms | grep -vx ARCH_MEDIATEK)
 args=(); for p in $plat; do args+=(--disable "$p"); done
