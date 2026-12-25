@@ -84,6 +84,64 @@ static const struct {
 
 #include "m2-mt6330-cal.h"
 
+#if IS_ENABLED(CONFIG_RTC_CLASS)
+#include <linux/rtc.h>
+
+/* MT6330 TC registers are spaced two bytes apart. The PMIC weekday is
+ * unreliable on Meteor2. Derive weekday and day of year from the date.
+ * Do not change clock gates, clear interrupt status or unlock writes.
+ */
+static int m2_read_time(struct device *dev, struct rtc_time *tm)
+{
+	struct spmi_device *sdev = to_spmi_device(dev);
+	static const u8 masks[] = { 63, 63, 31, 31, 7, 15, 127 };
+	u8 data[7], last;
+	int i, rc, tries;
+
+	for (tries = 0; tries < 3; tries++) {
+		for (i = 0; i < ARRAY_SIZE(data); i++) {
+			rc = spmi_ext_register_readl(sdev, 0x592 + 2 * i,
+						     &data[i], 1);
+			if (rc)
+				return rc;
+			data[i] &= masks[i];
+		}
+		rc = spmi_ext_register_readl(sdev, 0x592, &last, 1);
+		if (rc)
+			return rc;
+		if (data[0] != (last & masks[0]))
+			continue;
+		tm->tm_sec = data[0];
+		tm->tm_min = data[1];
+		tm->tm_hour = data[2];
+		tm->tm_mday = data[3];
+		tm->tm_mon = data[5] - 1;
+		tm->tm_year = data[6] + 68;
+		if (rtc_valid_tm(tm))
+			return -EINVAL;
+		rtc_time64_to_tm(rtc_tm_to_time64(tm), tm);
+		return 0;
+	}
+	return -EAGAIN;
+}
+
+static const struct rtc_class_ops m2_rtc_ops = {
+	.read_time = m2_read_time,
+};
+
+static int m2_add_rtc(struct device *dev)
+{
+	struct rtc_device *rtc = devm_rtc_allocate_device(dev);
+
+	if (IS_ERR(rtc))
+		return PTR_ERR(rtc);
+	rtc->ops = &m2_rtc_ops;
+	rtc->range_max = mktime64(2095, 12, 31, 23, 59, 59);
+	clear_bit(RTC_FEATURE_ALARM, rtc->features);
+	return devm_rtc_register_device(rtc);
+}
+#endif
+
 static int m2_mt6330_probe(struct spmi_device *sdev)
 {
 	bool apply = of_property_read_bool(sdev->dev.of_node, "telstra,apply-stock");
@@ -119,6 +177,11 @@ static int m2_mt6330_probe(struct spmi_device *sdev)
 		if (ret)
 			dev_warn(&sdev->dev, "PMIC temperature sensors unavailable: %d\n", ret);
 	}
+#if IS_ENABLED(CONFIG_RTC_CLASS)
+	ret = m2_add_rtc(&sdev->dev);
+	if (ret)
+		dev_warn(&sdev->dev, "RTC unavailable: %d\n", ret);
+#endif
 	return 0;
 }
 

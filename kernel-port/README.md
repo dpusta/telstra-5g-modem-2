@@ -196,3 +196,16 @@ Per the "backport everything first, then test" decision:
 4. Go/no-go: console log present, clocks/pinctrl/eMMC probed (partition table read), Ethernet probed and linked,
    switch ports up, eCCCI/PCIe probe messages. A serial console (921600) is still the way to see a hang before the
    console driver starts.
+
+### Optional read-only MT6330 clock
+
+Set `MT6330_RTC=1` alongside `PROFILE=openwrt` for the kernel build to
+register the calendar on the existing Meteor2 SPMI PMIC device. The
+default build is unchanged. Check `cat /sys/class/rtc/rtc0/time` and
+`hwclock -r -u -f /dev/rtc0`. The driver derives the weekday from the
+date because the hardware weekday was inconsistent on a hw_ver=01 board.
+
+No alarm, PMIC writes or kernel time synchronization are enabled.
+OpenWrt's sysfixtime can still load the clock at startup and attempt a
+write at shutdown. The driver cannot save time. Clock retention without
+external power has not been established.

@@ -8,11 +8,12 @@ set -euo pipefail
 F=/k/fragment.config
 # a profile file may start with "#include <other profile>" lines: those come first, then the profile itself
 profile_files() { [ -n "${PROFILE:-}" ] || return 0; for i in $(sed -n 's/^#include //p' /p/config/$PROFILE.config); do echo /p/config/$i.config; done; echo /p/config/$PROFILE.config; }
+rtc_config() { if [ "${PROFILE:-}" = openwrt ] && [ "${MT6330_RTC:-0}" = 1 ]; then echo /p/config/mt6330-rtc.config; fi; }
 # merge the fragments: the last line for a symbol wins, in first-seen order; comments dropped
 awk 'function key(l){ if (l ~ /^CONFIG_[A-Za-z0-9_]+=/) { sub(/=.*/, "", l); return l }
                       if (l ~ /^# CONFIG_[A-Za-z0-9_]+ is not set/) { split(l, a, " "); return a[2] } return "" }
      { k = key($0); if (k == "") next; if (!(k in v)) o[n++] = k; v[k] = $0 }
-     END { for (i = 0; i < n; i++) print v[o[i]] }' /p/config/meteor2.config $(profile_files) > "$F"
+     END { for (i = 0; i < n; i++) print v[o[i]] }' /p/config/meteor2.config $(profile_files) $(rtc_config) > "$F"
 make ARCH=arm64 defconfig >/dev/null
 plat=$(sed -n 's/^config \(ARCH_[A-Z0-9_]*\)$/\1/p' arch/arm64/Kconfig.platforms | grep -vx ARCH_MEDIATEK)
 args=(); for p in $plat; do args+=(--disable "$p"); done
