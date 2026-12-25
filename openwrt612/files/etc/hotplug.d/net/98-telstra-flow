@@ -1,0 +1,6 @@
+# A channel change can replace the AP netdev without a LAN ifup.
+case "$ACTION:$INTERFACE" in
+	add:phy[01]-ap0|move:phy[01]-ap0)
+		/usr/sbin/telstra-flow "$INTERFACE" </dev/null >/dev/null 2>&1 &
+		;;
+esac

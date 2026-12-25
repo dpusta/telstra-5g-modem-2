@@ -15,6 +15,7 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
   * `91-telstra-mac`: the router's own MACs (nvcfg lan_mac → br-lan, wan_mac → eth0)
   * `93-telstra-firewall`: keeps Software Flow Offload disabled by default (avoids raw-IP `ccmni1` UDP gaming jitter; toggleable in LuCI)
   * `99-telstra-hardening.conf`: `vm.mmap_rnd_bits=24`, `BBR`, 4 MiB socket buffers, `netdev_max_backlog=4096`
+  * `telstra-flow` + `etc/hotplug.d/net/98-telstra-flow` restore a recreated main AP to an existing fw4 hardware flowtable when netifd keeps the LAN bridge up. The helper checks the interface index, bridge membership and fw4's generated device list. It skips pending firewall edits and leaves software-only flowtables alone.
   * `telstra-tune` + `etc/hotplug.d/net/99-telstra-tune`: pins 5G `DPMAIF_AP`/`CCIF_AP_DATA` IRQs to CPU 1, sets RPS (`ccmni1` → CPU 2 single-core to avoid UDP reordering, `phy0-ap0` → CPU 2, `phy1-ap0` → CPU 3, `eth1` left on CPU 0), and attaches `fq_codel` on `ccmni1` (`CAKE` + `tc-tiny` stay built in for optional bandwidth-capped SQM)
   * `telstra-wifi`: calibration copies to /tmp/telstra-fw, then signed mt7915e; OpenWrt's own Wi-Fi config (LuCI), off on first start
   * `telstra.sh`: IPv6 via a DHCPv6 child (`wan_6`, extendprefix: the /64 goes to the LAN)
