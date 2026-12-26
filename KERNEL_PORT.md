@@ -966,6 +966,30 @@ In short TX+RX tests both radios forwarded TCP and no duplicate UDP
 packets reached the test endpoints. Some UDP packets went missing on
 5 GHz with a concurrent station and immediately after a client rejoined.
 
+To check the rejoin case, build [udp-rejoin](tools/udp-rejoin.c) on a
+wired host and for the wireless client with their respective C compilers
+(`cc -O2 tools/udp-rejoin.c -o udp-rejoin`). Use an isolated test network.
+Connect the host to the router's WAN side and allow UDP port 48765 from
+the expected source (router WAN address with NAT, client address otherwise).
+Start the listener first, reconnect the client to the 5 GHz AP, then send
+as soon as the route is ready. On a multihomed client check that the route
+from CLIENT_IP to HOST_IP uses Wi-Fi.
+
+```sh
+# Wired host, one run per invocation
+./udp-rejoin listen HOST_IP EXPECTED_SOURCE_IP
+# Wireless client
+./udp-rejoin send CLIENT_IP HOST_IP
+```
+
+Compare with a repeat on an established connection. The client times the
+setup exchange separately, then sends 10,000 numbered 1200-byte UDP payloads
+at a target interval of 1 ms. Scheduling stalls can extend the run. Starting
+the clock before the reply can turn a 120 ms setup delay into a burst of
+about 120 packets. Record the sender's elapsed time and the listener's
+counts (it waits two seconds for late packets). This checks paced traffic
+only. A clean run leaves burst loss and peak throughput untested.
+
 One cause is fixed by `mt76-rx-amsdu.patch`: with WED on, frames arrive in
 802.11 format, and mac80211 dropped the later parts of a retransmitted A-MSDU as
 duplicates. On a 2.4 GHz client, 8 uploads of 60,000 UDP packets lost 89-129
