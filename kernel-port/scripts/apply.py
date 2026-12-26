@@ -697,14 +697,14 @@ for path, old, new in (("drivers/clk/clk.c", "static bool clk_ignore_unused __in
 LX = "drivers/net/pcs/pcs-mtk-lynxi.c"
 t = read(LX)
 if "Meteor2: continue" not in t:
-    for old, new in (('\t\tdev_err(dev, "unknown PCS device id %08x\\n", id);\n\t\treturn NULL;\n',
-                      '\t\tdev_warn(dev, "unknown PCS device id %08x, using it as LynxI\\n", id); /* Meteor2: continue */\n'),
-                     ('\t\tdev_err(dev, "unknown PCS device version %04x\\n", ver);\n\t\treturn NULL;\n',
-                      '\t\tdev_warn(dev, "unknown PCS device version %04x, using it as LynxI\\n", ver); /* Meteor2: continue */\n')):
+    for label, fmt, variable in (("id", "%08x", "id"), ("version", "%04x", "ver")):
+        msg = f'"unknown PCS device {label} {fmt}\\n", {variable}'
+        old = f'\t\tdev_err(dev, {msg});\n\t\treturn NULL;\n'
+        new = ('\t\tif (!of_machine_is_compatible("telstra,meteor2")) {\n'
+               f'\t\t\tdev_err(dev, {msg});\n\t\t\treturn NULL;\n\t\t}}\n'
+               f'\t\tdev_warn(dev, {msg}); /* Meteor2: continue */\n')
         if t.count(old) != 1: sys.exit(f"{LX}: id check anchor not found")
         t = t.replace(old, new)
-    t = t.replace('\tdev_dbg(dev, "MediaTek LynxI SGMII PCS (id 0x%08x, ver 0x%04x)\\n", id,',
-                  '\tdev_info(dev, "MediaTek LynxI SGMII PCS (id 0x%08x, ver 0x%04x)\\n", id,')
     write(LX, t)
 
 # ---------------------------------------------------------------------------
@@ -833,9 +833,12 @@ t = read(MDIO7530)
 if "apply.py 16" not in t:
     a = "\t\tpriv->ports[5 + i].sgmii_pcs = pcs;\n"
     if t.count(a) != 1: sys.exit(f"{MDIO7530}: sgmii_pcs anchor not found")
-    t = t.replace(a, a + "\t\t/* Meteor2: SGMII PLL spread spectrum off, as the vendor mt753x driver (apply.py 16) */\n"
-                  "\t\tregmap_clear_bits(regmap, 0x100, BIT(21));\n"
-                  "\t\tregmap_clear_bits(regmap, 0x110, BIT(30));\n")
+    t = t.replace(a, a +
+                  "\t\t/* Meteor2: SGMII PLL spread spectrum off (apply.py 16) */\n"
+                  "\t\tif (of_machine_is_compatible(\"telstra,meteor2\")) {\n"
+                  "\t\t\tregmap_clear_bits(regmap, 0x100, BIT(21));\n"
+                  "\t\t\tregmap_clear_bits(regmap, 0x110, BIT(30));\n"
+                  "\t\t}\n")
     write(MDIO7530, t)
 
 # ---------------------------------------------------------------------------
@@ -882,14 +885,20 @@ t = read(M7530)
 if "apply.py 18" not in t:
     a = "\t/* Reset the switch through internal reset */\n\tmt7530_write(priv, MT7530_SYS_CTRL, SYS_CTRL_SW_RST | SYS_CTRL_REG_RST);\n"
     if t.count(a) != 1: sys.exit(f"{M7530}: mt7531 soft reset anchor not found")
-    t = t.replace(a, a + "\t/* Meteor2: as the vendor mt7531_sw_init (apply.py 18): settle, MDC Schmitt trigger on */\n"
-                  "\tusleep_range(10, 20);\n\tmt7530_set(priv, 0x7f04, BIT(5));\n")
+    t = t.replace(a, a +
+                  "\t/* Meteor2: settle and enable the MDC Schmitt trigger (apply.py 18) */\n"
+                  "\tif (of_machine_is_compatible(\"telstra,meteor2\")) {\n"
+                  "\t\tusleep_range(10, 20);\n\t\tmt7530_set(priv, 0x7f04, BIT(5));\n\t}\n")
     a = "\tret = mt7531_setup_common(ds);\n\tif (ret)\n\t\treturn ret;\n\n\treturn 0;\n}\n"
     if t.count(a) != 1: sys.exit(f"{M7530}: mt7531_setup_common call anchor not found")
-    t = t.replace(a, "\t/* Meteor2: as the vendor mt7531_sw_init (apply.py 18): no AFIFO reset (extra short IPG),\n"
-                  "\t * collision pool on */\n"
-                  "\tfor (i = 0; i < MT7530_NUM_PORTS; i++)\n\t\tmt7530_set(priv, 0x3018 + i * 0x100, BIT(31));\n"
-                  "\tmt7530_set(priv, 0xb0, BIT(1));\n\tmt7530_set(priv, 0xb0, BIT(2));\n\tmt7530_set(priv, 0xb0, BIT(0));\n\n" + a)
+    t = t.replace(a,
+                  "\t/* Meteor2: keep the AFIFO and enable the collision pool. */\n"
+                  "\tif (of_machine_is_compatible(\"telstra,meteor2\")) {\n"
+                  "\t\tfor (i = 0; i < MT7530_NUM_PORTS; i++)\n"
+                  "\t\t\tmt7530_set(priv, 0x3018 + i * 0x100, BIT(31));\n"
+                  "\t\tmt7530_set(priv, 0xb0, BIT(1));\n"
+                  "\t\tmt7530_set(priv, 0xb0, BIT(2));\n"
+                  "\t\tmt7530_set(priv, 0xb0, BIT(0));\n\t}\n\n" + a)
     write(M7530, t)
 
 # ---------------------------------------------------------------------------
@@ -1006,7 +1015,8 @@ if "apply.py 22" not in t:
          "\t\tif (ret && priv->irq)\n\t\t\tmt7530_free_irq(priv);\n\t}\n\n\treturn ret;\n}\n")
     if t.count(a) != 1: sys.exit(f"{SW}: mt753x_setup end anchor not found")
     t = t.replace(a, a[:-len("\treturn ret;\n}\n")] +
-                  "\tdebugfs_create_devm_seqfile(priv->dev, \"meteor2-mt7531\", NULL, m2_mt7531_show);\t/* apply.py 22 */\n"
+                  "\tif (of_machine_is_compatible(\"telstra,meteor2\"))\n"
+                  "\t\tdebugfs_create_devm_seqfile(priv->dev, \"meteor2-mt7531\", NULL, m2_mt7531_show); /* apply.py 22 */\n"
                   "\treturn ret;\n}\n")
     a = "#include <linux/etherdevice.h>\n"
     if t.count(a) != 1: sys.exit(f"{SW}: include anchor not found")
