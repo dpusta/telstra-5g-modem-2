@@ -100,12 +100,20 @@ def main():
             'Rootfs was built for a different kernel')
     require(b'OpenWrt 25.12.7, Linux 6.12.122' in read('etc/telstra-build')
             and b'bootguard' in read('etc/preinit'), 'Unexpected system or missing bootguard')
-    for module in ('mt76', 'mt76-connac-lib', 'mt7915e'):
+    modules = ['mt76', 'mt76-connac-lib', 'mt7915e']
+    config = (args.notes.parent / 'config').read_text().splitlines()
+    if 'CONFIG_NFT_FLOW_OFFLOAD=m' in config:
+        modules.append('nft_flow_offload')
+        require(read('etc/modules.d/25-nft-offload').strip() == b'nft_flow_offload',
+                'Missing flow offload autoload entry')
+    else:
+        require('CONFIG_NFT_FLOW_OFFLOAD=y' in config, 'Missing flow offload support')
+    for module in modules:
         name = module + '.ko'
         expected = (args.notes.parent / 'modules' / name).read_bytes()
         require(expected.startswith(b'\x7fELF') and read('lib/modules/6.12.122/' + name) == expected,
-                f'Wi-Fi module mismatch: {name}')
-    print('Checksums, board, kernel notes, rootfs and Wi-Fi modules match.')
+                f'Kernel module mismatch: {name}')
+    print('Checksums, board, kernel notes, rootfs and kernel modules match.')
 
 
 if __name__ == '__main__':

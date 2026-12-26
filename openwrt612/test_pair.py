@@ -104,19 +104,19 @@ class Pair(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 PAIR['check_tree'](invalid)
 
-    def test_all_wifi_modules(self):
+    def test_all_base_modules(self):
         script = HERE / 'files/lib/upgrade/platform.sh'
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             old, new = root/'live', root/'upgrade'
-            names = ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko')
+            names = ('mt76.ko', 'mt76-connac-lib.ko', 'mt7915e.ko', 'nft_flow_offload.ko')
             for folder in (old, new):
                 folder.mkdir()
                 for name in names:
                     (folder/name).write_text(name)
 
             def matches():
-                return subprocess.run(['sh', '-c', '. "$1"; tu_wifi_matches "$2" "$3"',
+                return subprocess.run(['sh', '-c', '. "$1"; tu_modules_match "$2" "$3"',
                                        'test', script, old, new]).returncode == 0
 
             self.assertTrue(matches())
@@ -132,6 +132,9 @@ class Pair(unittest.TestCase):
                         self.assertFalse(matches())
                         file.write_text(name)
             self.assertTrue(matches())
+            for folder in (old, new):
+                (folder/'nft_flow_offload.ko').unlink()
+            self.assertTrue(matches())  # built into both kernels
 
 
 if __name__ == '__main__':
