@@ -386,7 +386,7 @@ keys_loop() {
 }
 
 # The router's own Ethernet MAC addresses (the driver otherwise makes up random ones each boot; LK passes "NULL" in
-# /chosen): nvcfg lan_mac for the switch side (eth1, lan0-lan4, br-lan) and wan_mac for the 2.5G WAN socket (eth0),
+# /chosen): nvcfg lan_mac for the switch side (eth1, lan1-lan4, br-lan) and wan_mac for the 2.5G WAN socket (eth0),
 # as image 8 does (its 91-telstra-mac sets br-lan). From the checked memory copies.
 net_macs() {
 	m() { tr -cd '0-9A-Fa-f:' < /mnt/vendor/nvcfg/$1 2>/dev/null | tr A-F a-f; }
@@ -399,7 +399,7 @@ net_macs() {
 	l=$(m lan_mac); w=$(m wan_mac)
 	if ok "$l"; then
 		setmac eth1 $l	# (restarts the conduit: the test of apply.py 30)
-		for i in lan0 lan1 lan2 lan3 lan4; do [ -e /sys/class/net/$i ] && { ip link set dev $i address $l 2>/dev/null || setmac $i $l; ip link set dev $i up; }; done
+		for i in lan1 lan2 lan3 lan4; do [ -e /sys/class/net/$i ] && { ip link set dev $i address $l 2>/dev/null || setmac $i $l; ip link set dev $i up; }; done
 		ip link set dev br-lan address $l
 		mlog "MAC: LAN side from nvcfg ($(for i in lan1 br-lan; do [ "$(cat /sys/class/net/$i/address)" = $l ] && printf '%s ' $i; done)ok)"
 	else mlog "MAC: no valid lan_mac"; fi

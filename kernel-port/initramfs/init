@@ -49,7 +49,7 @@ logcmd cat /sys/kernel/debug/devices_deferred
 # to the lan ports.
 # the switch driver probes after the Ethernet driver (it waits for its conduit), possibly after /init has started:
 # wait up to 30 s for its ports; bridge_all runs again every 30 s and adds anything that turns up later
-w=0; while [ ! -e /sys/class/net/lan0 ] && [ $w -lt 30 ]; do sleep 1; w=$((w + 1)); done
+w=0; while [ ! -e /sys/class/net/lan1 ] && [ $w -lt 30 ]; do sleep 1; w=$((w + 1)); done
 log "waited ${w}s for the switch ports; interfaces: $(ls /sys/class/net | tr '\n' ' ')"
 for i in eth0 eth1; do ip link set "$i" up 2>/dev/null; done
 sleep 2

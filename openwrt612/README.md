@@ -11,7 +11,7 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
   `luci-proto-wireguard`, `tc-tiny`, `wpad`, `wifi-scripts`, `iw`, `iwinfo`, `wireless-regdb`), image 8's finalize/boot
   guard/rescue, image 8's tools with updated SDK helpers (modem programs, Cellular page, telstra-at/-gpio, telstra-data/-modem/-antenna),
   and the 6.12 parts in `openwrt612/files/`:
-  * `02_network`: model name (`Telstra 5G Modem 2 (Arcadyan AW1000 Ultra)`), LAN = lan0-lan4, `wanb` = eth0 (WAN socket, DHCP, metric 20); `wan` = 5G (proto telstra, metric 10)
+  * `02_network`: model name (`Telstra 5G Modem 2 (Arcadyan AW1000 Ultra)`), LAN = lan1-lan4, `wanb` = eth0 (WAN socket, DHCP, metric 20); `wan` = 5G (proto telstra, metric 10)
   * `91-telstra-mac`: the router's own MACs (nvcfg lan_mac → br-lan, wan_mac → eth0)
   * `93-telstra-firewall`: keeps Software Flow Offload disabled by default (avoids raw-IP `ccmni1` UDP gaming jitter; toggleable in LuCI)
   * `99-telstra-hardening.conf`: `vm.mmap_rnd_bits=24`, `BBR`, 4 MiB socket buffers, `netdev_max_backlog=4096`
@@ -213,3 +213,13 @@ registration. Check `ifstatus wan` after reconnection.
 Use only with the matching kernel containing the DPMAIF MMIO dump fix.
 Do not copy the commands to older firmware. Stopping the modem on an older
 kernel can reboot the router.
+
+### Ethernet port names on Meteor2
+
+The four sockets labelled LAN 1 through LAN 4 are MT7531 ports 0 through 3.
+Port 4 has no socket. Port 6 remains the CPU link to eth1. The separate
+2.5 GbE socket is eth0. Upgrade the kernel/DTB and root filesystem together.
+The previous five-port default bridge is migrated automatically. For custom
+VLANs, bridge membership or per-port rules, translate the old lan0 through
+lan3 to lan1 through lan4 respectively before switching over. The old lan4
+was unused.
