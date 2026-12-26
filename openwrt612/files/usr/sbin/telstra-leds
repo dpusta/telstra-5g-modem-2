@@ -3,18 +3,23 @@
 # The LIGHT button turns them all off and on (/tmp/telstra/leds_off, telstra-buttons).
 # signal: green = signal >= 72 % (stays green until it drops below 65 %), yellow (green + red) = below that, red = not connected or the modem could not be read twice
 #   in a row. Signal % = the stronger of the 4G and 5G cells, from RSRP: -125 dBm = 0 %, -75 dBm = 100 % (as on the Cellular page).
-# 5g: on while the modem reports 5G (EN-DC registration or a measured 5G cell). The modem is asked every 15 s, read-only.
+# 5g: on while the modem reports 5G (EN-DC registration or a measured 5G cell). The modem is asked every 9 cycles (about 45 s), read-only.
 L=/sys/class/leds; on() { [ -w "$L/$1/brightness" ] && echo 255 > "$L/$1/brightness"; }; off() { [ -w "$L/$1/brightness" ] && echo 0 > "$L/$1/brightness"; }
 sig() { case "$1" in green) on signal:green; off signal:red;; yellow) on signal:green; on signal:red;; *) off signal:green; on signal:red;; esac; }
-for i in 5g:signal phone:green phone:red signal:green status:red wifi:red; do off $i; done; on status:green; on signal:red
+for i in 5g:signal phone:green phone:red signal:green status:red wifi:red; do off $i; done
 n=0; bad=0; col=red
 while :; do
+	if [ -e /tmp/telstra/leds_off ]; then for i in internet:single wifi:green status:green phone:green 5g:signal signal:red phone:red signal:green status:red wifi:red; do off $i; done; n=0; sleep 2; continue; fi
 	if [ "$(ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.up 2>/dev/null)" = true ]; then on internet:single; up=1
 	else off internet:single; up=0; fi
-	if [ -e /tmp/telstra/leds_off ]; then for i in internet:single wifi:green status:green phone:green 5g:signal signal:red phone:red signal:green status:red wifi:red; do off $i; done; sleep 2; continue; fi
 	on status:green
-	w=0; for i in /sys/class/ieee80211/phy*/device/net/*; do [ -r "$i/flags" ] && [ $(( $(cat "$i/flags") & 1 )) = 1 ] && w=1; done
-	pidof hostapd > /dev/null || w=0
+	w=0
+	for ap in $(ubus -t 2 list 'hostapd.*' 2>/dev/null); do
+		if [ "$(ubus -t 2 call "$ap" get_status 2>/dev/null | jsonfilter -e '@.status' 2>/dev/null)" = ENABLED ]; then
+			w=1
+			break
+		fi
+	done
 	[ $w = 1 ] && on wifi:green || off wifi:green
 	if [ $up = 0 ]; then col=red; off 5g:signal
 	elif [ $((n % 9)) = 0 ]; then
