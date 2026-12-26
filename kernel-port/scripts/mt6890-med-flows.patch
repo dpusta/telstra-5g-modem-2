@@ -1,0 +1,64 @@
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.h
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
+@@ -302,6 +302,7 @@
+ 	u8 type;
+ 	s8 wed_index;
+ 	u8 ppe_index;
++	bool uses_med;
+ 	u16 hash;
+ 	union {
+ 		struct mtk_foe_entry data;
+--- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+@@ -591,26 +591,27 @@
+ 	}
+ 
+ 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
+ 	if (!entry) {
+ 		if (wed_index >= 0)
+ 			mtk_wed_flow_remove(wed_index);
+ 		return -ENOMEM;
+ 	}
+ 
+ 	entry->cookie = f->cookie;
+ 	memcpy(&entry->data, &foe, sizeof(entry->data));
+ 	entry->wed_index = wed_index;
+ 	entry->ppe_index = ppe_index;
++	entry->uses_med = from_med || to_med;
+ 
+ 	err = mtk_foe_entry_commit(eth->ppe[entry->ppe_index], entry);
+ 	if (err < 0)
+ 		goto free;
+ 
+ 	err = rhashtable_insert_fast(&eth->flow_table, &entry->node,
+ 				     mtk_flow_ht_params);
+ 	if (err < 0)
+ 		goto clear;
+ 	if (eth->soc->mt6890_ppe)
+ 		list_add(&entry->rule_list, &eth->ppe_rules);
+ 
+ 	return 0;
+@@ -902,20 +903,22 @@
+ 
+ void med_flush_flows(void)
+ {
+ 	struct mtk_flow_entry *entry, *next;
+ 	struct mtk_eth *eth;
+ 
+ 	mutex_lock(&med_lock);
+ 	eth = rcu_dereference_protected(med_eth, lockdep_is_held(&med_lock));
+ 	if (eth) {
+ 		mutex_lock(&mtk_flow_offload_mutex);
+ 		list_for_each_entry_safe(entry, next, &eth->ppe_rules, rule_list) {
+ 			struct flow_cls_offload cls = { .cookie = entry->cookie };
+ 
+-			mtk_flow_offload_destroy(eth, &cls);
++			/* A channel restart leaves unrelated FE paths intact. */
++			if (entry->uses_med)
++				mtk_flow_offload_destroy(eth, &cls);
+ 		}
+ 		mutex_unlock(&mtk_flow_offload_mutex);
+ 	}
+ 	mutex_unlock(&med_lock);
+ }
+ #endif

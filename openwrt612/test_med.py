@@ -21,6 +21,49 @@ class Med(unittest.TestCase):
                             '-', '-o', binary], input=source, text=True, check=True)
             subprocess.run([binary], check=True)
 
+    def test_med_flush_keeps_unrelated_flows(self):
+        delta = (SCRIPTS / 'mt6890-med-flows.patch').read_text()
+        offload = '\n'.join(line[1:] for line in delta.splitlines()
+                            if line.startswith((' ', '+')))
+        start = 'void med_flush_flows(void)'
+        flush = start + offload.split(start, 1)[1].split('\n}', 1)[0] + '\n}'
+        tag = next(line for line in offload.splitlines() if 'entry->uses_med =' in line)
+        self.run_c(r"""
+#include <assert.h>
+#include <stdbool.h>
+struct mtk_flow_entry { unsigned cookie; bool uses_med; };
+struct mtk_eth { struct mtk_flow_entry ppe_rules[4]; };
+struct flow_cls_offload { unsigned cookie; };
+static struct mtk_eth *med_eth;
+static int locks, destroyed;
+#define mutex_lock(p) (++locks)
+#define mutex_unlock(p) (--locks)
+#define rcu_dereference_protected(ptr, ...) (ptr)
+#define list_for_each_entry_safe(pos, next, head, field) \
+    for (pos = *(head), next = pos + 1; pos < *(head) + 4; pos = next, next = pos < *(head) + 4 ? pos + 1 : pos)
+static void mtk_flow_offload_destroy(struct mtk_eth *eth, struct flow_cls_offload *f)
+{
+    assert(locks == 2 && eth == med_eth);
+    destroyed |= 1 << f->cookie;
+}
+""" + flush + """
+int main(void)
+{
+    struct mtk_eth eth = {0};
+    med_flush_flows();
+    assert(!destroyed && !locks);
+    med_eth = &eth;
+    for (int i = 0; i < 4; ++i) {
+        struct mtk_flow_entry *entry = &eth.ppe_rules[i];
+        bool from_med = i & 1, to_med = i & 2;
+        entry->cookie = i;
+""" + tag + """
+    }
+    med_flush_flows();
+    assert(destroyed == 0xe && !locks);
+}
+""")
+
     def test_ring_layout(self):
         source = """
 #include <stdint.h>
