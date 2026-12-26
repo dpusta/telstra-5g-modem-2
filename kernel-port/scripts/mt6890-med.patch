@@ -1,0 +1,1310 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
+@@ -1106,10 +1106,11 @@
+ 	 * (platform/mediatek/common/medmcu) looks this node up and only then
+ 	 * stages the MEDMCU firmware and the medhw-gc0/1/2 microcode for the
+ 	 * NETSYS datapath (stock boot log: "load medmcu", MEDMCU-reserved at
+-	 * 0x9ff00000); with the earlier minimal stub it skipped the load. No
+-	 * 6.12 driver binds it. */
++	 * 0x9ff00000); with the earlier minimal stub it skipped the load. The optional
++	 * MED transport binds it on the OpenWrt profile. */
+ 	medmcu@15f00000 {
+ 		compatible = "mediatek,medmcu";
++		mediatek,med-lab;
+ 		status = "okay";
+ 		reg = <0x00 0x15d00000 0x00 0x20000>, <0x00 0x15f24000 0x00 0x1000>,
+ 		      <0x00 0x15f21000 0x00 0x1000>, <0x00 0x15f30000 0x00 0x1000>,
+--- a/drivers/misc/mediatek/Kconfig
++++ b/drivers/misc/mediatek/Kconfig
+@@ -11,3 +11,8 @@
+ source "drivers/misc/mediatek/eccci/Kconfig"
+ 
+ endmenu
++
++config MTK_TINYSYS_MEDMCU_SUPPORT
++	bool "Experimental MT6890 MED transport"
++	depends on MTK_ECCCI_DRIVER=y && NET_MEDIATEK_SOC=y && ARM64
++	default n
+--- a/drivers/misc/mediatek/Makefile
++++ b/drivers/misc/mediatek/Makefile
+@@ -14,3 +14,4 @@
+ obj-$(CONFIG_MTK_CCCI_DEVICES)	+= ccci_util/
+ obj-$(CONFIG_MTK_NET_CCMNI)	+= ccmni/
+ obj-$(CONFIG_MTK_ECCCI_DRIVER)	+= eccci/
++obj-$(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT) += medmcu/
+--- a/drivers/misc/mediatek/ccmni/ccmni.c
++++ b/drivers/misc/mediatek/ccmni/ccmni.c
+@@ -782,6 +782,10 @@
+ 	return 0;
+ }
+ 
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++#include <linux/mt6890_med.h>
++#endif
+ static int ccmni_close(struct net_device *dev)
+ {
+ 	struct ccmni_instance *ccmni =
+@@ -803,6 +807,11 @@
+ 		atomic_set(&ccmni_tmp->usage, usage_cnt);
+ 	}
+ 
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++	if (med_channel(dev) == 1)
++		med_flush_flows();
++#endif
+ 	netif_tx_disable(dev);
+ 
+ 	if (unlikely(ccmni_ctl->ccci_ops->md_ability & MODEM_CAP_NAPI))
+@@ -1346,7 +1355,15 @@
+ 	return 0;
+ }
+ 
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++#include <linux/mt6890_med.h>
++#endif
+ static const struct net_device_ops ccmni_netdev_ops = {
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++	.ndo_setup_tc = med_setup_tc,
++#endif
++
+ 	.ndo_open		= ccmni_open,
+ 	.ndo_stop		= ccmni_close,
+ 	.ndo_start_xmit	= ccmni_start_xmit,
+@@ -1673,6 +1690,11 @@
+ 	dev->addr_len = ETH_ALEN; /* ethernet header size */
+ 	dev->priv_destructor = free_netdev;
+ 	dev->netdev_ops = &ccmni_netdev_ops;
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++	dev->features |= NETIF_F_HW_TC;
++	dev->hw_features |= NETIF_F_HW_TC;
++#endif
++
+ 	dev->ethtool_ops = &ethtool_ops;
+ 	eth_hw_addr_random(dev);
+ }
+@@ -2368,3 +2390,16 @@
+ MODULE_AUTHOR("MTK CCCI");
+ MODULE_DESCRIPTION("CCCI ccmni driver v0.1");
+ MODULE_LICENSE("GPL");
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++int med_channel(const struct net_device *dev)
++{
++	struct ccmni_instance *c;
++
++	if (!dev || dev->netdev_ops != &ccmni_netdev_ops ||
++	    !net_eq(dev_net(dev), &init_net))
++		return -1;
++	c = netdev_priv(dev);
++	return c->index;
++}
++#endif
+--- a/drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c
++++ b/drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c
+@@ -111,6 +111,10 @@
+ 
+ #if defined(_DPMAIF_MED_SUPPORT_) && defined(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT)
+ #include "medmcu_ipi_pin.h"
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++#include <linux/mt6890_med.h>
++#endif
++
+ #include <linux/mutex.h>
+ #include <linux/notifier.h>
+ #endif
+@@ -2221,6 +2225,7 @@
+ 	struct lhif_header *lhif_h; /* for uplayer: port/ccmni */
+ 	struct ccci_header ccci_h; /* for collect debug info. */
+ 
++	med_consume(dpmaif_ctrl->dpmaif_naddr_medhw_ssr1_base, rxq->pit_dp, rxq->cur_chn_idx);
+ 	if (rxq->pit_dp) {
+ #if defined(CONFIG_HW_NAT) && defined(_DPMAIF_MED_SUPPORT_)
+ 		if (ppe_hook_rx_modem) {
+@@ -2785,7 +2790,7 @@
+ 	dpmaif_ctrl->traffic_info.rx_done_isr_cnt[0]++;
+ #endif
+ }
+-EXPORT_SYMBOL_GPL(dpmaif_ipi_rx_request);
++
+ 
+ static BLOCKING_NOTIFIER_HEAD(scp_A_notifier_list);
+ 
+@@ -4380,10 +4385,28 @@
+ #endif
+ 	unsigned int reg_value;
+ 
+-	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_PWRON)
++	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_PWRON) {
++#ifdef _DPMAIF_MED_SUPPORT_
++		/* PWRON alone can survive a failed MED handshake or STOP. */
++		if (!med_running())
++			return -EIO;
++#endif
+ 		return 0;
+-	else if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN)
+-		dpmaif_late_init(hif_id);
++	}
++#ifdef _DPMAIF_MED_SUPPORT_
++	ret = med_wait_ready();
++	if (ret)
++		return ret;
++	ipi_ret = mtk_ipi_register(&scp_ipidev, IPI_IN_MED_CCCI,
++				   dpmaif_ipi_rx_request, NULL, msg_med_ccci);
++	if (ipi_ret)
++		return ipi_ret;
++#endif
++	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN) {
++		ret = dpmaif_late_init(hif_id);
++		if (ret)
++			return ret;
++	}
+ #ifdef DPMAIF_DEBUG_LOG
+ 	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:start\n");
+ #endif
+@@ -4519,11 +4542,11 @@
+ 	dpmaif_ctrl->dpmaif_state = HIFDPMAIF_STATE_PWRON;
+ 
+ #if defined(_DPMAIF_MED_SUPPORT_) && defined(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT)
+-	ipi_ret = mtk_ipi_register(&scp_ipidev, IPI_IN_MED_CCCI,
+-		(void *)dpmaif_ipi_rx_request, NULL, msg_med_ccci);
+-	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:start, register ipi:%d\n", ipi_ret);
+-
+-	/*Blocking call notify for dpmaif start*/
++	ret = med_start();
++	if (ret) {
++		dpmaif_disable_irq(dpmaif_ctrl);
++		return ret;
++	}
+ 	ccci_dpmaif_notify(CCCI_DPMAIF_EVENT_READY);
+ #endif
+ 
+@@ -4910,6 +4933,11 @@
+ 	CCCI_DEBUG_LOG(-1, TAG, "dpmaif:stop\n");
+ 	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:stop\n");
+ #endif
++	#ifdef _DPMAIF_MED_SUPPORT_
++	if (med_stop())
++		return -EIO; /* keep DMA mapped when ownership is unknown */
++	ccci_dpmaif_notify(CCCI_DPMAIF_EVENT_STOP);
++#endif
+ 	dpmaif_disable_irq(dpmaif_ctrl);
+ 
+ 	dpmaif_ctrl->dpmaif_state = HIFDPMAIF_STATE_PWROFF;
+@@ -4924,27 +4952,6 @@
+ 	/* stop debug mechnism */
+ #if DPMAIF_TRAFFIC_MONITOR_INTERVAL
+ 	del_timer(&dpmaif_ctrl->traffic_monitor);
+-#endif
+-
+-	/* Need to Wait Medmcu ack before reset hw*/
+-#ifdef _DPMAIF_MED_SUPPORT_
+-	//to-do
+-	/*a. send notification to Medmcu for stoping accessing hw*/
+-	atomic_set(&med_mcu_ack_flag, 0);
+-	ccci_dpmaif_notify(CCCI_DPMAIF_EVENT_STOP);
+-	CCCI_NORMAL_LOG(-1, TAG, "dpmaif:waiting medmcu ack\n");
+-
+-	/*b. try to receive ack. Before receiving ack, use a while loop to block here*/
+-	while (1) {
+-		if (atomic_read(&med_mcu_ack_flag) == 1) {
+-			break;
+-		}
+-	}
+-	atomic_set(&med_mcu_ack_flag, 0);
+-	CCCI_NORMAL_LOG(-1, TAG, "dpmaif:medmcu acked\n");
+-	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:medmcu acked\n");
+-
+-	/*c. after receive ack, continue the following reset hw logic*/
+ #endif
+ 
+ 	/* 3. todo: reset IP */
+--- /dev/null
++++ b/drivers/misc/mediatek/medmcu/Makefile
+@@ -0,0 +1 @@
++obj-y := transport.o
+--- /dev/null
++++ b/drivers/misc/mediatek/medmcu/include/medmcu_ipi_pin.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#pragma once
++#include <linux/notifier.h>
++#define IPI_IN_MED_CCCI 12
++struct med_ipi;
++extern struct med_ipi scp_ipidev;
++typedef void (*med_callback)(int, void *, unsigned int);
++int mtk_ipi_register(struct med_ipi *, int, med_callback, void *, u32 *);
++void scp_A_register_notify(struct notifier_block *);
++int med_wait_ready(void);
++int med_start(void);
++int med_stop(void);
+--- /dev/null
++++ b/drivers/misc/mediatek/medmcu/med_desc.h
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef MT6890_MED_DESC_H
++#define MT6890_MED_DESC_H
++#define MED_MDMA_PORT 10
++static inline int med_minfo(unsigned int channel, unsigned int type, u16 *word)
++{
++	if (!word || channel > 255 || type > 7)
++		return -EINVAL;
++	*word = 0x8000 | (type << 12) | (channel << 4);
++	return 0;
++}
++struct med_host {
++	u16 entry, bid;
++	u8 host, reason, last, pit_count, pit_low, host_count;
++};
++static inline struct med_host med_decode(__le32 first, __le32 second)
++{
++	u32 a = le32_to_cpu(first), b = le32_to_cpu(second);
++
++	return (struct med_host) {
++		.entry = a & 32767, .host = (a >> 15) & 1,
++		.reason = (a >> 16) & 31, .last = (a >> 21) & 1,
++		.pit_count = (a >> 22) & 31, .pit_low = a >> 27,
++		.host_count = b & 63, .bid = b >> 16,
++	};
++}
++#endif
+--- /dev/null
++++ b/drivers/misc/mediatek/medmcu/med_layout.h
+@@ -0,0 +1,60 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef MT6890_MED_LAYOUT_H
++#define MT6890_MED_LAYOUT_H
++/* RV33_A AP->MED: ID 11 on mailbox 2. All addresses are physical. */
++enum med_area {
++	MED_LOG, MED_TX, MED_RX, MED_RX_DUP, MED_HNAT, MED_HOST,
++	MED_PIT_NAT, MED_PIT, MED_DRB0, MED_DRB1, MED_AREAS
++};
++static const u32 med_sizes[MED_AREAS] = {
++	0x180000, 0x5eec0, 0x20d00, 0x20d00, 0x38720, 0xb4a0,
++	0x2a940, 0x80f80, 0x10680, 0x8340
++};
++struct med_init {
++	__le32 id;
++	struct { __le32 base, len; } ring[8];
++	__le32 reserved;
++};
++
++static inline int med_build_init(u64 base, u64 size, struct med_init *out)
++{
++	static const u8 order[8] = { MED_TX, MED_RX, MED_HNAT, MED_HOST,
++				     MED_PIT_NAT, MED_PIT, MED_DRB0, MED_RX_DUP };
++	u32 addr[MED_AREAS];
++	u64 used = 0;
++	unsigned int i;
++	struct med_init msg = {};
++
++	if (!out || size != 0x328700 || base < 0x60000000 ||
++	    base > 0x70000000 - size || (base & 0xffffff))
++		return -EINVAL;
++	for (i = 0; i < MED_AREAS; i++) {
++		addr[i] = base + used;
++		used += med_sizes[i];
++	}
++	if (used != size)
++		return -EINVAL;
++	for (i = 0; i < 8; i++) {
++		u8 idx = order[i];
++		u32 len = med_sizes[idx];
++
++		if (idx == MED_DRB0)
++			len += med_sizes[MED_DRB1];
++		msg.ring[i].base = cpu_to_le32(addr[idx]);
++		msg.ring[i].len = cpu_to_le32(len);
++	}
++	*out = msg;
++	return 0;
++}
++/* RV33_A mt6890/platform/boot.S writes 0x30 at SRAM+0x44 even
++ * with the 22-word table. Never use that tag as a copy length. */
++#define MED_INFO_WORDS 22
++static inline bool med_loader_valid(const u32 *info, u64 first, u64 last)
++{
++	u32 addr = info[0], size = info[1];
++
++	return (info[16] == 0x30 || info[16] == MED_INFO_WORDS * sizeof(u32)) &&
++	       size >= 4 + MED_INFO_WORDS * sizeof(u32) && size <= 0x20000 &&
++	       addr >= first && (u64)addr + size - 1 <= last;
++}
++#endif
+--- /dev/null
++++ b/drivers/misc/mediatek/medmcu/transport.c
+@@ -0,0 +1,435 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* MT6890 dedicated AP to RV33 transport. One MED per SoC. */
++#include <linux/mt6890_med.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/iopoll.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/of_address.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include "include/medmcu_ipi_pin.h"
++#include "med_layout.h"
++#include "med_desc.h"
++
++phys_addr_t gMedmcuDrb0PhyBase, gMedmcuDrb1PhyBase;
++phys_addr_t gMedmcuPitPhyBase, gMedmcuPitNatPhyBase;
++u64 gMedmcuDrb0Size, gMedmcuDrb1Size, gMedmcuPitSize, gMedmcuPitNatSize;
++void __iomem *medmcu_pit_nat_base_virt;
++struct med_ipi {
++	void __iomem *sram, *core1, *loader;
++	u32 info[MED_INFO_WORDS];
++	void __iomem *core, *ram, *fe, *box[3], *clr[3], *set;
++	struct med_init msg;
++	med_callback rx;
++	u32 *payload;
++	phys_addr_t base;
++};
++struct med_ipi scp_ipidev;
++static DECLARE_COMPLETION(ready);
++static DECLARE_COMPLETION(stopped);
++static BLOCKING_NOTIFIER_HEAD(notifiers);
++static DEFINE_MUTEX(transition);
++enum phase { OFF, BOOTING, READY, RUNNING, STOPPING, HALTED, FAILED };
++static atomic_t phase = ATOMIC_INIT(OFF);
++static_assert(sizeof(struct med_init) == 72);
++
++void scp_A_register_notify(struct notifier_block *nb)
++{
++	blocking_notifier_chain_register(&notifiers, nb);
++}
++
++int mtk_ipi_register(struct med_ipi *ip, int id, med_callback cb, void *data, u32 *buf)
++{
++	if (ip != &scp_ipidev || id != IPI_IN_MED_CCCI || !cb || !buf || data)
++		return -EINVAL;
++	if (atomic_read(&phase) != READY)
++		return -EAGAIN;
++	ip->payload = buf;
++	smp_store_release(&ip->rx, cb);
++	return 0;
++}
++
++static void med_fault_work(struct work_struct *work)
++{
++	med_flush_flows();
++}
++static DECLARE_WORK(flush_med, med_fault_work);
++
++static irqreturn_t med_ready_irq(int irq, void *arg)
++{
++	struct med_ipi *ip = arg;
++	u32 mask = readl(ip->clr[1]);
++	u32 size;
++
++	if (!mask)
++		return IRQ_NONE;
++	size = readl(ip->box[1] + 10 * 8);
++	writel(mask, ip->clr[1]);
++	if (mask & BIT(5)) {
++		atomic_set(&phase, FAILED);
++		schedule_work(&flush_med);
++		complete(&ready);
++	} else if (mask & BIT(10)) {
++		atomic_cmpxchg(&phase, BOOTING, size == 0x20000 ? READY : FAILED);
++		complete(&ready);
++	}
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t med_irq(int irq, void *arg)
++{
++	struct med_ipi *ip = arg;
++	u32 mask = readl(ip->clr[2]);
++	med_callback cb = smp_load_acquire(&ip->rx);
++
++	if (!mask)
++		return IRQ_NONE;
++	if ((mask & BIT(10)) && cb)
++		memcpy_fromio(ip->payload, ip->box[2] + 80, 8);
++	writel(mask, ip->clr[2]);
++	if ((mask & BIT(10)) && cb && atomic_read(&phase) == RUNNING)
++		cb(IPI_IN_MED_CCCI, ip->payload, 8);
++	if ((mask & BIT(11)) && atomic_read(&phase) == STOPPING)
++		complete(&stopped);
++	return IRQ_HANDLED;
++}
++
++static int med_send(struct med_ipi *ip, int pin, const void *buf, size_t len)
++{
++	u32 val;
++
++	if (readl_poll_timeout(ip->set, val, !(val & BIT(pin)), 10, 10000))
++		return -ETIMEDOUT;
++	memcpy_toio(ip->box[2] + pin * 8, buf, len);
++	wmb();
++	writel(BIT(pin), ip->set);
++	return readl_poll_timeout(ip->set, val, !(val & BIT(pin)), 10, 100000);
++}
++
++int med_wait_ready(void)
++{
++	int state = atomic_read(&phase);
++
++	if (state == READY)
++		return 0;
++	if (state != BOOTING)
++		return -ENODEV;
++	if (!wait_for_completion_timeout(&ready, msecs_to_jiffies(3000))) {
++		atomic_cmpxchg(&phase, BOOTING, FAILED);
++		return -ETIMEDOUT;
++	}
++	return atomic_read(&phase) == READY ? 0 : -EIO;
++}
++
++int med_start(void)
++{
++	struct med_ipi *ip = &scp_ipidev;
++	int err = -EBUSY;
++
++	mutex_lock(&transition);
++	if (ip->rx && atomic_cmpxchg(&phase, READY, RUNNING) == READY) {
++		err = med_send(ip, 0, &ip->msg, sizeof(ip->msg));
++		/* A watchdog IRQ can signal failure before the mailbox clears. */
++		if (!err && atomic_read(&phase) != RUNNING)
++			err = -EIO;
++		if (err) {
++			atomic_set(&phase, FAILED);
++			med_flush_flows();
++		}
++	}
++	mutex_unlock(&transition);
++	return err;
++}
++
++static bool med_boot_initial(struct med_ipi *ip, u32 base, u32 size)
++{
++	if (atomic_cmpxchg(&phase, OFF, BOOTING) != OFF)
++		return false;
++	writel(base, ip->core + 0x44);
++	writel(size, ip->core + 0x48);
++	writel(1, ip->core);
++	return true;
++}
++
++/* Firmware and boot metadata were staged by LK. Do not copy data from
++ * addresses outside the dedicated, no-map firmware block. */
++static int map_loader(struct platform_device *pdev, struct med_ipi *ip)
++{
++	struct device_node *np;
++	struct resource r;
++	u32 addr, size;
++	int err;
++
++	ip->sram = devm_platform_ioremap_resource_byname(pdev, "scp_sram_base");
++	ip->core1 = devm_platform_ioremap_resource_byname(pdev, "scp_cfgreg_core1");
++	if (IS_ERR(ip->sram) || IS_ERR(ip->core1))
++		return -ENODEV;
++	np = of_find_node_by_path("/reserved-memory/mblock-19-MEDMCU-reserved");
++	if (!np)
++		return -ENODEV;
++	err = of_property_read_bool(np, "no-map") ?
++		of_address_to_resource(np, 0, &r) : -EINVAL;
++	of_node_put(np);
++	if (err)
++		return err;
++	memcpy_fromio(ip->info, ip->sram + 4, sizeof(ip->info));
++	addr = ip->info[0];
++	size = ip->info[1];
++	if (!med_loader_valid(ip->info, r.start, r.end))
++		return dev_err_probe(&pdev->dev, -EINVAL,
++				     "invalid MED loader address=%#x len=%#x tag=%#x\n",
++				     addr, size, ip->info[16]);
++	ip->loader = devm_ioremap_wc(&pdev->dev, addr, size);
++	return ip->loader ? 0 : -ENOMEM;
++}
++
++static int med_reload(struct med_ipi *ip)
++{
++	u32 val, i;
++
++	if (readl_poll_timeout(ip->core + 0x70, val, val & BIT(1), 1000, 1000000) ||
++	    readl_poll_timeout(ip->core1 + 0x70, val, val & BIT(1), 1000, 1000000))
++		return -ETIMEDOUT;
++	writel(1, ip->core + 4);
++	writel(1, ip->core1 + 4);
++	writel(1, ip->core + 0x54);
++	writel(1, ip->core1 + 0x54);
++	memset_io(ip->sram, 0, 0x20000);
++	for (i = 0; i < ip->info[1]; i++)
++		writeb(readb(ip->loader + i), ip->sram + i);
++	memcpy_toio(ip->sram + 4, ip->info, sizeof(ip->info));
++	reinit_completion(&ready);
++	if (atomic_cmpxchg(&phase, HALTED, BOOTING) != HALTED)
++		return -EIO;
++	wmb();
++	writel(1, ip->core);
++	return med_wait_ready();
++}
++
++int med_stop(void)
++{
++	u32 dummy = 0;
++	int err = -EIO;
++
++	mutex_lock(&transition);
++	reinit_completion(&stopped);
++	if (atomic_cmpxchg(&phase, RUNNING, STOPPING) != RUNNING)
++		goto out;
++	med_flush_flows();
++	err = med_send(&scp_ipidev, 9, &dummy, sizeof(dummy));
++	if (!err && !wait_for_completion_timeout(&stopped, msecs_to_jiffies(1000)))
++		err = -ETIMEDOUT;
++	if (atomic_cmpxchg(&phase, STOPPING, err ? FAILED : HALTED) != STOPPING)
++		err = -EIO;
++	if (!err)
++		err = med_reload(&scp_ipidev);
++	if (err)
++		atomic_set(&phase, FAILED);
++	else
++		blocking_notifier_call_chain(&notifiers, 2, NULL);
++out:
++	mutex_unlock(&transition);
++	return err;
++}
++
++/* RX packets belong to MED, not Linux skbs. Keep coherent storage for the
++ * lifetime of the built-in controller. No releasing buffers on lost ACK. */
++static int setup_dma(struct device *dev, struct med_ipi *ip)
++{
++	void __iomem *fe = ip->fe;
++	u32 tx = le32_to_cpu(ip->msg.ring[0].base);
++	u32 rx = le32_to_cpu(ip->msg.ring[1].base);
++	u32 n = med_sizes[MED_HNAT] / 8;
++	int i;
++	u32 val;
++
++	if (readl_poll_timeout(fe + 0x4204, val, !(val & 0xf), 10, 10000))
++		return -EBUSY;
++	if (dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32)))
++		return -ENODEV;
++	for (i = 0; i < 4200; i++) {
++		void __iomem *slot = ip->ram + (rx - ip->base) + 32 * i;
++		dma_addr_t dma;
++
++		if (!dmam_alloc_coherent(dev, 1536, &dma, GFP_KERNEL))
++			return -ENOMEM;
++		writel(lower_32_bits(dma), slot);
++		writel(1536 << 8, slot + 4);
++	}
++	for (i = 0; i < 12150; i++) {
++		void __iomem *slot = ip->ram + (tx - ip->base) + 32 * i;
++
++		writel(BIT(31) | BIT(30), slot + 4);
++		writel(4 << 16, slot + 16);
++	}
++	wmb();
++	writel(le32_to_cpu(ip->msg.ring[2].base), fe + 0x4500);
++	writel(n, fe + 0x4504);
++	writel(0x40002004, fe + 0x4604);
++	writel(n - 1, fe + 0x4508);
++	writel(BIT(31), fe + 0x4628);
++	writel(readl(fe + 0x124) | BIT(3) | BIT(28) | BIT(12) | (1380 << 17), fe + 0x124);
++	writel(rx, fe + 0x4100);
++	writel(4200, fe + 0x4104);
++	writel(4199, fe + 0x4108);
++	writel(BIT(16), fe + 0x4208);
++	writel(BIT(16), fe + 0x4250);
++	writel(BIT(16), fe + 0x4228);
++	writel(tx, fe + 0x4000);
++	writel(12150, fe + 0x4004);
++	writel(0, fe + 0x4008);
++	writel(BIT(0), fe + 0x4208);
++	writel(0x10404825, fe + 0x4204);
++	return 0;
++}
++static irqreturn_t wdt_irq(int irq, void *arg)
++{
++	struct med_ipi *ip = arg;
++	u32 a = readl(ip->core + 0x30), b = readl(ip->core1 + 0x30);
++
++	if (!(a | b))
++		return IRQ_NONE;
++	atomic_set(&phase, FAILED);
++	disable_irq_nosync(irq);
++	schedule_work(&flush_med);
++	complete(&ready);
++	complete(&stopped);
++	pr_err("med: watchdog fault, DMA ownership quarantined until reboot\n");
++	return IRQ_HANDLED;
++}
++
++static int med_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct med_ipi *ip = &scp_ipidev;
++	struct device_node *np;
++	struct reserved_mem *r;
++	int ret, i;
++
++	/* Lab kernel only. A DT with resources alone does not grant DMA ownership. */
++	if (!of_property_read_bool(dev->of_node, "mediatek,med-lab"))
++		return -ENODEV;
++	/* FE clocks and PPE initialization must precede shared DMA setup. */
++	if (!med_eth_ready())
++		return dev_err_probe(dev, -EPROBE_DEFER, "waiting for MT6890 Ethernet\n");
++
++	np = of_find_compatible_node(NULL, NULL, "mediatek,reserve-memory-medmcu_share");
++	if (!np)
++		return -ENODEV;
++	r = of_reserved_mem_lookup(np);
++	ret = of_property_read_bool(np, "no-map") && r ?
++		med_build_init(r->base, r->size, &ip->msg) : -EINVAL;
++	of_node_put(np);
++	if (ret)
++		return ret;
++	ip->base = r->base;
++	ip->ram = devm_ioremap_wc(dev, r->base, r->size);
++	ip->core = devm_platform_ioremap_resource_byname(pdev, "scp_cfgreg_core0");
++	ip->set = devm_platform_ioremap_resource_byname(pdev, "mbox2_set");
++	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6890-eth");
++	if (!np)
++		return -ENODEV;
++	{
++		struct resource fe;
++
++		ret = of_address_to_resource(np, 0, &fe);
++		if (!ret && resource_size(&fe) >= 0x462c)
++			ip->fe = devm_ioremap(dev, fe.start, resource_size(&fe));
++	}
++	of_node_put(np);
++	if (!ip->ram || !ip->fe || IS_ERR(ip->core) || IS_ERR(ip->set))
++		return -ENODEV;
++	ret = map_loader(pdev, ip);
++	if (ret)
++		return ret;
++	i = platform_get_irq_byname(pdev, "mbox0");
++	if (i < 0)
++		return i;
++	ret = devm_request_irq(dev, i, wdt_irq, 0, "mt6890-med-wdt", ip);
++	if (ret)
++		return ret;
++	for (i = 1; i <= 2; i++) {
++		char key[20];
++		int irq;
++
++		snprintf(key, sizeof(key), "mbox%d_base", i);
++		ip->box[i] = devm_platform_ioremap_resource_byname(pdev, key);
++		snprintf(key, sizeof(key), "mbox%d_clr", i);
++		ip->clr[i] = devm_platform_ioremap_resource_byname(pdev, key);
++		if (IS_ERR(ip->box[i]) || IS_ERR(ip->clr[i]))
++			return -ENODEV;
++		snprintf(key, sizeof(key), "mbox%d", i);
++		irq = platform_get_irq_byname(pdev, key);
++		if (irq < 0)
++			return irq;
++		ret = devm_request_irq(dev, irq, i == 1 ? med_ready_irq : med_irq,
++				       0, "mt6890-med", ip);
++		if (ret)
++			return ret;
++	}
++	gMedmcuDrb0PhyBase = le32_to_cpu(ip->msg.ring[6].base);
++	gMedmcuDrb0Size = med_sizes[MED_DRB0];
++	gMedmcuDrb1PhyBase = gMedmcuDrb0PhyBase + gMedmcuDrb0Size;
++	gMedmcuDrb1Size = med_sizes[MED_DRB1];
++	gMedmcuPitPhyBase = le32_to_cpu(ip->msg.ring[5].base);
++	gMedmcuPitSize = med_sizes[MED_PIT];
++	gMedmcuPitNatPhyBase = le32_to_cpu(ip->msg.ring[4].base);
++	gMedmcuPitNatSize = med_sizes[MED_PIT_NAT];
++	medmcu_pit_nat_base_virt = ip->ram + (gMedmcuPitNatPhyBase - r->base);
++	memset_io(ip->ram, 0, r->size);
++	ret = setup_dma(dev, ip);
++	if (ret)
++		return ret;
++	/* IRQs are live throughout setup_dma(). Keep a fault latched.
++	 * The FE already owns the DMA buffers, so stay bound even on
++	 * failure. Returning a probe error would free those buffers.
++	 */
++	if (!med_boot_initial(ip, r->base, r->size))
++		dev_err(dev, "MED startup fault, DMA retained until reboot\n");
++	return 0;
++}
++static const struct of_device_id med_ids[] = {
++	{ .compatible = "mediatek,medmcu" }, {}
++};
++static struct platform_driver med_driver = {
++	.probe = med_probe,
++	.driver = { .name = "mt6890-med", .of_match_table = med_ids,
++		    .suppress_bind_attrs = true },
++};
++builtin_platform_driver(med_driver);
++
++bool med_running(void)
++{
++	return atomic_read(&phase) == RUNNING;
++}
++
++/* Consume exactly one HNAT record per completed PIT, even on a drop. */
++void med_consume(void __iomem *base, bool drop, u8 channel)
++{
++	struct med_ipi *ip = &scp_ipidev;
++	void __iomem *slot;
++	struct med_host h;
++	u32 rd, wr, val;
++
++	if (!med_running())
++		return;
++	rd = readl(base + 0x94) & 0x3ffff;
++	wr = readl(base + 0x90) & 0x3ffff;
++	if (rd >= med_sizes[MED_HOST] / 8 || wr >= med_sizes[MED_HOST] / 8 ||
++	    rd == wr)
++		goto fault;
++	slot = ip->ram + (le32_to_cpu(ip->msg.ring[3].base) - ip->base) + 8 * rd;
++	dma_rmb();
++	h = med_decode(cpu_to_le32(readl(slot)), cpu_to_le32(readl(slot + 4)));
++	writel(BIT(31) | 1, base + 0xb4);
++	if (readl_poll_timeout_atomic(base + 0xb4, val, !(val & BIT(31)), 1, 100))
++		goto fault;
++	if (!drop && channel == 1 && h.reason == 0xf)
++		med_ppe_check(h.entry);
++	return;
++fault:
++	atomic_cmpxchg(&phase, RUNNING, FAILED);
++	schedule_work(&flush_med);
++	pr_err_ratelimited("med: invalid HNAT ring or stuck consumer\n");
++}
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
+@@ -29,6 +29,10 @@
+ #include <net/page_pool/helpers.h>
+ 
+ #include "mtk_eth_soc.h"
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++#include <linux/mt6890_med.h>
++#endif
++
+ #include "mtk_wed.h"
+ 
+ static int mtk_msg_level = -1;
+@@ -3570,7 +3574,7 @@
+ 			} else if (ppe_num >= 3 && target_mac->id == 2) {
+ 				target_mac->ppe_idx = 2;
+ 				gdm_config = soc->reg_map->gdma_to_ppe[2];
+-			} else if (ppe_num >= 2 && target_mac->id == 1) {
++			} else if (!soc->mt6890_ppe && ppe_num >= 2 && target_mac->id == 1) {
+ 				target_mac->ppe_idx = 1;
+ 				gdm_config = soc->reg_map->gdma_to_ppe[1];
+ 			} else {
+@@ -5282,6 +5286,11 @@
+ 	}
+ 
+ 	platform_set_drvdata(pdev, eth);
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++	if (eth->soc->mt6890_ppe)
++		med_set_eth(eth);
++#endif
++
+ 	if (!eth->soc->qdma_v2)	/* MT6890: no DMA hang monitor, as the vendor (apply.py 15) */
+ 		schedule_delayed_work(&eth->reset.monitor_work,
+ 				      MTK_DMA_MONITOR_TIMEOUT);
+@@ -5321,6 +5330,11 @@
+ 	struct mtk_mac *mac;
+ 	int i;
+ 
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++	if (eth->soc->mt6890_ppe)
++		med_set_eth(NULL);
++#endif
+ 	/* stop all devices to make sure that dma is properly shut down */
+ 	for (i = 0; i < MTK_MAX_DEVS; i++) {
+ 		if (!eth->netdev[i])
+@@ -5612,7 +5626,8 @@
+ 	.qdma_v2 = true,
+ 	.mt6890_ppe = true,
+ 	.offload_version = 2,
+-	.ppe_num = 1,
++	/* Both GDMA ports use PPE0. MED sends MDMA ingress to PPE1. */
++	.ppe_num = IS_ENABLED(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT) ? 2 : 1,
+ 	.hash_offset = 4,
+ 	.foe_entry_size = 96,
+ 	.tx = {
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.c
+@@ -784,7 +784,7 @@
+ 		found = true;
+ 	}
+ 
+-	if (found)
++	if (found || !skb)
+ 		goto out;
+ 
+ 	eh = eth_hdr(skb);
+@@ -1099,7 +1099,8 @@
+ 
+ 	ppe_w32(ppe, MTK_PPE_DEFAULT_CPU_PORT, 0);
+ 
+-	if (mtk_is_netsys_v2_or_greater(ppe->eth)) {
++	if (mtk_is_netsys_v2_or_greater(ppe->eth) ||
++	    (ppe->eth->soc->mt6890_ppe && ppe == ppe->eth->ppe[1])) {
+ 		ppe_w32(ppe, MTK_PPE_DEFAULT_CPU_PORT1, 0xcb777);
+ 		ppe_w32(ppe, MTK_PPE_SBW_CTRL, 0x7f);
+ 	}
+--- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+@@ -107,6 +107,8 @@
+ 	if (err)
+ 		return err;
+ 
++	if (!stack.num_paths)
++		return -ENOENT;
+ 	path = &stack.path[stack.num_paths - 1];
+ 	if (path->type != DEV_PATH_MTK_WDMA)
+ 		return -1;
+@@ -264,6 +266,10 @@
+ 	return false;
+ }
+ 
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++#include <linux/mt6890_med.h>
++#endif
+ static int
+ mtk_flow_offload_replace(struct mtk_eth *eth, struct flow_cls_offload *f,
+ 			 int ppe_index)
+@@ -275,7 +281,8 @@
+ 	struct mtk_foe_entry foe;
+ 	struct mtk_flow_entry *entry;
+ 	int offload_type = 0;
+-	int wed_index = -1;
++	int wed_index = -1, wed_in = -1, wed_out = -1;
++	bool from_med = false, to_med = false;
+ 	u16 addr_type = 0;
+ 	u8 l4proto = 0;
+ 	int err = 0;
+@@ -291,12 +298,20 @@
+ 		if (eth->soc->mt6890_ppe) {
+ 			rcu_read_lock();
+ 			idev = dev_get_by_index_rcu(&init_net, match.key->ingress_ifindex);
+-			if (idev && idev != eth->netdev[0] &&
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++			from_med = idev && med_channel(idev) == 1 && med_running() && netif_running(idev);
++#endif
++			if (idev && !from_med && idev != eth->netdev[0] &&
+ 			    (mtk_flow_get_dsa_port(&idev) < 0 || idev != eth->netdev[1]))
+ 				idev = NULL;
+ 			rcu_read_unlock();
+-			if (!idev)
+-				return -EOPNOTSUPP;
++			if (!idev) {
++				wed_in = mt6890_wed_ap_index(eth, match.key->ingress_ifindex,
++							     true);
++				if (wed_in < 0)
++					return -EOPNOTSUPP;
++			}
+ 		}
+ 		if (mtk_is_netsys_v2_or_greater(eth)) {
+ 			idev = __dev_get_by_index(&init_net, match.key->ingress_ifindex);
+@@ -335,9 +350,7 @@
+ 		return -EOPNOTSUPP;
+ 	}
+ 
+-	/* Only plain routed IPv4 between GMAC1 and the MT7531 user ports.
+-	 * Never treat an unrelated flowtable member as Ethernet ingress.
+-	 */
++	/* Only routed, untagged IPv4 TCP/UDP on validated endpoints. */
+ 	if (eth->soc->mt6890_ppe &&
+ 	    (addr_type != FLOW_DISSECTOR_KEY_IPV4_ADDRS ||
+ 	     (l4proto != IPPROTO_TCP && l4proto != IPPROTO_UDP) ||
+@@ -418,6 +431,41 @@
+ 		}
+ 	}
+ 
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++	to_med = eth->soc->mt6890_ppe && med_channel(odev) == 1 &&
++		 med_running() && netif_running(odev);
++	if (to_med) {
++		static const u8 mdma_mac[ETH_ALEN] = { 0, 0, 0, 1, 0, 0 };
++
++		if (from_med || (wed_in < 0 && idev != eth->netdev[1]))
++			return -EOPNOTSUPP;
++		if (wed_in >= 0) {
++			ppe_index = wed_in;
++			wed_index = wed_in;
++		}
++		ether_addr_copy(data.eth.h_source, mdma_mac);
++		ether_addr_copy(data.eth.h_dest, mdma_mac);
++	}
++	if (from_med) {
++		struct net_device *out = odev;
++
++		if (!eth->ppe[1])
++			return -EOPNOTSUPP;
++		ppe_index = 1;
++
++		if (!out)
++			return -EOPNOTSUPP;
++		if (mtk_flow_get_dsa_port(&out) < 0 || out != eth->netdev[1]) {
++			wed_out = mt6890_wed_ap_index(eth, odev->ifindex, false);
++			if (wed_out < 0)
++				return -EOPNOTSUPP;
++		}
++	}
++#endif
++	if (wed_in >= 0 && !to_med)
++		return -EOPNOTSUPP;
++
+ 	if (!is_valid_ether_addr(data.eth.h_source) ||
+ 	    !is_valid_ether_addr(data.eth.h_dest))
+ 		return -EINVAL;
+@@ -513,17 +561,28 @@
+ 		/* wired to Wi-Fi through WED, or between the wired networks */
+ 		if (!out)
+ 			return -EOPNOTSUPP;
+-		if (mtk_flow_get_wdma_info(out, data.eth.h_dest, &info) &&
++		if (!to_med && !from_med && mtk_flow_get_wdma_info(out, data.eth.h_dest, &info) &&
+ 		    ((idev == eth->netdev[1] && out != eth->netdev[0]) ||
+ 		     (idev == eth->netdev[0] &&
+ 		      (mtk_flow_get_dsa_port(&out) < 0 || out != eth->netdev[1]))))
+ 			return -EOPNOTSUPP;
+ 	}
+ 
+-	err = mtk_flow_set_output_device(eth, &foe, odev, data.eth.h_dest,
+-					 &wed_index);
++	if (to_med) {
++		foe.ipv4.ib2 &= ~(MTK_FOE_IB2_PORT_MG | MTK_FOE_IB2_PORT_AG);
++		foe.ipv4.ib2 |= FIELD_PREP(MTK_FOE_IB2_PORT_AG, 4);
++		foe.ipv4.l2.winfo = 0;
++		foe.ipv4.l2.minfo = BIT(15) | BIT(4); /* network type 0, CCCI 1 */
++		err = mtk_foe_entry_set_pse_port(eth, &foe, 10);
++	} else {
++		err = mtk_flow_set_output_device(eth, &foe, odev, data.eth.h_dest,
++						&wed_index);
++	}
+ 	if (err)
+ 		return err;
++
++	if (from_med && wed_out != wed_index)
++		return -EOPNOTSUPP;
+ 
+ 	if (wed_index >= 0) {
+ 		err = mtk_wed_flow_add(wed_index);
+@@ -784,7 +843,79 @@
+ {
+ 	if (!eth->ppe[id] || !eth->ppe[id]->foe_table)
+ 		return 0;
++	/* Both engines share the cookie table and rule list. */
++	if (eth->soc->mt6890_ppe && id)
++		return 0;
+ 	if (eth->soc->mt6890_ppe)
+ 		INIT_LIST_HEAD(&eth->ppe_rules);
+ 	return rhashtable_init(&eth->flow_table, &mtk_flow_ht_params);
+ }
++
++#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
++static struct mtk_eth __rcu *med_eth;
++static DEFINE_MUTEX(med_lock);
++
++bool med_eth_ready(void)
++{
++	bool ready;
++
++	mutex_lock(&med_lock);
++	ready = !!rcu_access_pointer(med_eth);
++	mutex_unlock(&med_lock);
++	return ready;
++}
++
++void med_set_eth(struct mtk_eth *eth)
++{
++	mutex_lock(&med_lock);
++	rcu_assign_pointer(med_eth, eth);
++	mutex_unlock(&med_lock);
++	if (!eth)
++		synchronize_rcu();
++}
++
++void med_ppe_check(u16 hash)
++{
++	struct mtk_eth *eth;
++
++	rcu_read_lock();
++	eth = rcu_dereference(med_eth);
++	if (eth && eth->ppe_users && hash < MTK_PPE_ENTRIES)
++		mtk_ppe_check_skb(eth->ppe[1], NULL, hash);
++	rcu_read_unlock();
++}
++
++int med_setup_tc(struct net_device *dev, enum tc_setup_type type, void *data)
++{
++	struct mtk_eth *eth;
++	int err = -EOPNOTSUPP;
++
++	if (type != TC_SETUP_FT || med_channel(dev) != 1)
++		return err;
++	mutex_lock(&med_lock);
++	eth = rcu_dereference_protected(med_eth, lockdep_is_held(&med_lock));
++	if (eth && eth->netdev[0])
++		err = mtk_eth_setup_tc(eth->netdev[0], type, data);
++	mutex_unlock(&med_lock);
++	return err;
++}
++
++void med_flush_flows(void)
++{
++	struct mtk_flow_entry *entry, *next;
++	struct mtk_eth *eth;
++
++	mutex_lock(&med_lock);
++	eth = rcu_dereference_protected(med_eth, lockdep_is_held(&med_lock));
++	if (eth) {
++		mutex_lock(&mtk_flow_offload_mutex);
++		list_for_each_entry_safe(entry, next, &eth->ppe_rules, rule_list) {
++			struct flow_cls_offload cls = { .cookie = entry->cookie };
++
++			mtk_flow_offload_destroy(eth, &cls);
++		}
++		mutex_unlock(&mtk_flow_offload_mutex);
++	}
++	mutex_unlock(&med_lock);
++}
++#endif
+--- a/drivers/net/ethernet/mediatek/mtk_wed.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed.c
+@@ -16,6 +16,7 @@
+ #include <linux/soc/mediatek/mtk_wed.h>
+ #include <net/flow_offload.h>
+ #include <net/pkt_cls.h>
++#include <net/cfg80211.h>
+ #include "mtk_eth_soc.h"
+ #include "mtk_wed.h"
+ #include "mtk_ppe.h"
+@@ -2097,12 +2098,24 @@
+ 	struct mtk_eth *eth = dev->hw->eth;
+ 	struct ethhdr *eh;
+ 
+-	/* MT6890 has only one PPE. Never index it by the second radio. */
+-	if (!skb || dev->hw->mt6890)
++	if (!skb)
+ 		return;
+ 
+ 	if (reason != MTK_PPE_CPU_REASON_HIT_UNBIND_RATE_REACHED)
+ 		return;
++
++	/* MT6890 routes WDMA0 to PPE0 and WDMA1 to PPE1. Only
++	 * match existing IPv4 rules. Never parse an RX frame as a bridge key.
++	 */
++	if (dev->hw->mt6890) {
++		unsigned int index = dev->hw->index;
++
++		if (index < 2 && index < eth->soc->ppe_num &&
++		    READ_ONCE(eth->ppe_users) && mtk_wed_get_rx_capa(dev) &&
++		    hash < MTK_PPE_ENTRIES)
++			mtk_ppe_check_skb(eth->ppe[index], NULL, hash);
++		return;
++	}
+ 
+ 	skb_set_mac_header(skb, 0);
+ 	eh = eth_hdr(skb);
+@@ -2783,6 +2796,53 @@
+ 	wed_w32(dev, MTK_WED_INT_MASK, mask);
+ }
+ 
++/* Resolve the AP by its PCI parent, independent of phy enumeration.
++ * Never sleep inside the RCU section used to look up the interface.
++ */
++int mt6890_wed_ap_index(struct mtk_eth *eth, int ifindex, bool rx)
++{
++#if IS_ENABLED(CONFIG_CFG80211)
++	struct device *parent = NULL;
++	struct net_device *ndev;
++	struct wireless_dev *wdev;
++	int i, index = -EOPNOTSUPP;
++
++	rcu_read_lock();
++	ndev = dev_get_by_index_rcu(&init_net, ifindex);
++	wdev = ndev ? ndev->ieee80211_ptr : NULL;
++	if (wdev && wdev->iftype == NL80211_IFTYPE_AP && netif_running(ndev))
++		parent = get_device(wiphy_dev(wdev->wiphy));
++	rcu_read_unlock();
++	if (!parent)
++		return -EOPNOTSUPP;
++
++	mutex_lock(&hw_lock);
++	for (i = 0; i < 2 && i < eth->soc->ppe_num; i++) {
++		struct mtk_wed_hw *hw = hw_list[i];
++		struct mtk_wed_device *wed;
++
++		if (!hw || !hw->mt6890 || hw->eth != eth || !eth->ppe[i])
++			continue;
++		wed = hw->wed_dev;
++		if (!wed || !READ_ONCE(wed->running) ||
++		    wed->wlan.bus_type != MTK_WED_BUS_PCIE ||
++		    !wed->wlan.pci_dev || &wed->wlan.pci_dev->dev != parent ||
++		    wed->wdma_idx != i)
++			continue;
++		if (rx && (!mtk_wed_get_rx_capa(wed) ||
++			   !test_bit(i, &mt6890_wo_active) || mt6890_wo_broken))
++			break;
++		index = i;
++		break;
++	}
++	mutex_unlock(&hw_lock);
++	put_device(parent);
++	return index;
++#else
++	return -EOPNOTSUPP;
++#endif
++}
++
+ int mtk_wed_flow_add(int index)
+ {
+ 	struct mtk_wed_hw *hw = hw_list[index];
+@@ -2919,7 +2979,7 @@
+ {
+ 	struct mtk_wed_hw *hw = wed->hw;
+ 
+-	/* MT6890: flows are only offloaded towards Wi-Fi, by the wired ports */
++	/* MT6890 uses the shared Ethernet/CCMNI flowtable callback. */
+ 	if (mtk_wed_is_v1(hw) || hw->mt6890)
+ 		return -EOPNOTSUPP;
+ 
+--- a/drivers/net/ethernet/mediatek/mtk_wed.h
++++ b/drivers/net/ethernet/mediatek/mtk_wed.h
+@@ -190,6 +190,7 @@
+ 		    void __iomem *wdma, phys_addr_t wdma_phy,
+ 		    int index);
+ void mtk_wed_exit(void);
++int mt6890_wed_ap_index(struct mtk_eth *eth, int ifindex, bool rx);
+ int mtk_wed_flow_add(int index);
+ void mtk_wed_flow_remove(int index);
+ void mtk_wed_fe_reset(void);
+@@ -205,6 +206,11 @@
+ mtk_wed_exit(void)
+ {
+ }
++static inline int mt6890_wed_ap_index(struct mtk_eth *eth, int ifindex, bool rx)
++{
++	return -EOPNOTSUPP;
++}
++
+ static inline int mtk_wed_flow_add(int index)
+ {
+ 	return -EINVAL;
+--- a/drivers/net/wireless/mediatek/mt76/mt7915/init.c
++++ b/drivers/net/wireless/mediatek/mt76/mt7915/init.c
+@@ -403,12 +403,13 @@
+ 
+ 	ieee80211_hw_set(hw, HAS_RATE_CONTROL);
+ 	ieee80211_hw_set(hw, SUPPORTS_TX_ENCAP_OFFLOAD);
+-	/* On the MT6890 WED path, translated RX retries can
+-	 * reach the host twice. Preserve the 802.11 sequence and retry
+-	 * bits for mac80211. Keep TX encapsulation and WED forwarding.
++	/* MT6890 needs translated 802.3 frames for RX PPE lookup.
++	 * Keep 802.11 retry/sequence processing for TX-only WED.
+ 	 */
+ #ifdef CONFIG_NET_MEDIATEK_SOC_WED
+-	if (!mtk_wed_device_active(&mdev->mmio.wed) || !mtk_wed_sw_reorder(&mdev->mmio.wed))
++	if (!mtk_wed_device_active(&mdev->mmio.wed) ||
++	    !mtk_wed_sw_reorder(&mdev->mmio.wed) ||
++	    mtk_wed_get_rx_capa(&mdev->mmio.wed))
+ #endif
+ 		ieee80211_hw_set(hw, SUPPORTS_RX_DECAP_OFFLOAD);
+ 	ieee80211_hw_set(hw, SUPPORTS_MULTI_BSSID);
+--- a/drivers/net/wireless/mediatek/mt76/mt7915/mcu.c
++++ b/drivers/net/wireless/mediatek/mt76/mt7915/mcu.c
+@@ -644,12 +644,30 @@
+ 				 sizeof(req), true);
+ }
+ 
++/* MT6890 WO needs the device and BSS records before it can route
++ * translated RX frames to WDMA. Without them it sends everything to
++ * the host, even after a successful STA_REC update.
++ */
++static int mt7915_mcu_wo_update(struct mt7915_dev *dev, int cmd,
++				void *data, int len)
++{
++#ifdef CONFIG_NET_MEDIATEK_SOC_WED
++	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
++
++	if (mtk_wed_device_active(wed) && mtk_wed_sw_reorder(wed) &&
++	    mtk_wed_get_rx_capa(wed))
++		return mtk_wed_device_update_msg(wed, cmd, data, len);
++#endif
++	return 0;
++}
++
+ int mt7915_mcu_add_bss_info(struct mt7915_phy *phy,
+ 			    struct ieee80211_vif *vif, int enable)
+ {
+ 	struct mt7915_vif *mvif = (struct mt7915_vif *)vif->drv_priv;
+ 	struct mt7915_dev *dev = phy->dev;
+ 	struct sk_buff *skb;
++	int ret;
+ 
+ 	if (mvif->mt76.omac_idx >= REPEATER_BSSID_START) {
+ 		mt7915_mcu_muar_config(phy, vif, false, enable);
+@@ -685,6 +703,13 @@
+ 			mt76_connac_mcu_bss_ext_tlv(skb, &mvif->mt76);
+ 	}
+ out:
++	ret = mt7915_mcu_wo_update(dev, MTK_WED_WO_CMD_BSS_INFO,
++				   skb->data, skb->len);
++	if (ret) {
++		dev_kfree_skb(skb);
++		return ret;
++	}
++
+ 	return mt76_mcu_skb_send_msg(&dev->mt76, skb,
+ 				     MCU_EXT_CMD(BSS_INFO_UPDATE), true);
+ }
+@@ -1790,11 +1815,17 @@
+ 			.band_idx = mvif->mt76.band_idx,
+ 		},
+ 	};
++	int ret;
+ 
+ 	if (mvif->mt76.omac_idx >= REPEATER_BSSID_START)
+ 		return mt7915_mcu_muar_config(phy, vif, false, enable);
+ 
+ 	memcpy(data.tlv.omac_addr, vif->addr, ETH_ALEN);
++	ret = mt7915_mcu_wo_update(dev, MTK_WED_WO_CMD_DEV_INFO,
++				   &data, sizeof(data));
++	if (ret)
++		return ret;
++
+ 	return mt76_mcu_send_msg(&dev->mt76, MCU_EXT_CMD(DEV_INFO_UPDATE),
+ 				 &data, sizeof(data), true);
+ }
+--- /dev/null
++++ b/include/linux/mt6890_med.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#pragma once
++#include <linux/netdevice.h>
++struct mtk_eth;
++int med_channel(const struct net_device *dev);
++bool med_running(void);
++bool med_eth_ready(void);
++void med_set_eth(struct mtk_eth *eth);
++int med_setup_tc(struct net_device *dev, enum tc_setup_type type, void *data);
++void med_ppe_check(u16 hash);
++void med_consume(void __iomem *base, bool drop, u8 channel);
++void med_flush_flows(void);
+--- a/net/netfilter/nft_flow_offload.c
++++ b/net/netfilter/nft_flow_offload.c
+@@ -104,6 +104,14 @@
+ 	for (i = 0; i < stack->num_paths; i++) {
+ 		path = &stack->path[i];
+ 		switch (path->type) {
++		case DEV_PATH_MTK_WDMA:
++			/* Keep the AP as the flowtable ingress for the reverse
++			 * direction and as the WDMA redirect target for this one.
++			 */
++			info->indev = path->dev;
++			if (is_zero_ether_addr(info->h_source))
++				ether_addr_copy(info->h_source, path->dev->dev_addr);
++			break;
+ 		case DEV_PATH_ETHERNET:
+ 		case DEV_PATH_DSA:
+ 		case DEV_PATH_VLAN:
