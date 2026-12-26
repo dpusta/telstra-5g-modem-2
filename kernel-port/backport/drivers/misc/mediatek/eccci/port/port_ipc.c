@@ -11,6 +11,7 @@
 #include <linux/kthread.h>
 #include <linux/poll.h>
 #include <linux/bitops.h>
+#include <linux/overflow.h>
 #include "mt-plat/mtk_ccci_common.h"
 #include "ccci_config.h"
 #include "ccci_core.h"
@@ -466,15 +467,15 @@ struct port_ops ipc_port_ops = {
 
 int send_new_time_to_md(int md_id, int tz)
 {
-	struct ipc_ilm in_ilm;
-	char local_param[sizeof(struct local_para) + 16];
-	unsigned int timeinfo[4];
-	struct timeval tv = { 0 };
+	struct ipc_ilm in_ilm = {};
+	u32 timeinfo[4];
+	DEFINE_RAW_FLEX(struct local_para, param, data, sizeof(timeinfo));
+	struct timespec64 tv;
 
-	do_gettimeofday(&tv);
+	ktime_get_real_ts64(&tv);
 
-	timeinfo[0] = tv.tv_sec;
-	timeinfo[1] = sizeof(tv.tv_sec) > 4 ? tv.tv_sec >> 32 : 0;
+	timeinfo[0] = lower_32_bits(tv.tv_sec);
+	timeinfo[1] = upper_32_bits(tv.tv_sec);
 	timeinfo[2] = tz;
 	timeinfo[3] = sys_tz.tz_dsttime;
 
@@ -482,16 +483,15 @@ int send_new_time_to_md(int md_id, int tz)
 	in_ilm.dest_mod_id = MD_MOD_CCCIIPC;
 	in_ilm.sap_id = 0;
 	in_ilm.msg_id = IPC_MSG_ID_CCCIIPC_CLIB_TIME_REQ;
-	in_ilm.local_para_ptr = (struct local_para *)&local_param[0];
-	/* msg_len not only contain local_para_ptr->data,
-	 * but also contain 4 Bytes header itself
-	 */
-	in_ilm.local_para_ptr->msg_len = 20;
-	memcpy(in_ilm.local_para_ptr->data, timeinfo, 16);
+	/* Four-byte header followed by four little-endian words on MT6890. */
+	static_assert(sizeof(*param) == 4);
+	param->msg_len = sizeof(*param) + sizeof(timeinfo);
+	memcpy(param->data, timeinfo, sizeof(timeinfo));
+	in_ilm.local_para_ptr = param;
 
 	CCCI_DEBUG_LOG(md_id, IPC,
-		"Update time(R): [sec=0x%lx][timezone=0x%08x][des=0x%08x]\n",
-		tv.tv_sec, sys_tz.tz_minuteswest, sys_tz.tz_dsttime);
+		"Update time(R): [sec=0x%llx][timezone=0x%08x][des=0x%08x]\n",
+		(unsigned long long)tv.tv_sec, sys_tz.tz_minuteswest, sys_tz.tz_dsttime);
 	CCCI_DEBUG_LOG(md_id, IPC,
 		"Update time(A): [L:0x%08x][H:0x%08x][0x%08x][0x%08x]\n",
 		timeinfo[0], timeinfo[1], timeinfo[2], timeinfo[3]);
