@@ -103,6 +103,7 @@ ck "6.12 slot-A sysupgrade handler + official stage2/upgraded" 'grep -q "telstra
 ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib/firmware/regulatory.db.p7s ] && cmp -s $R/lib/firmware/regulatory.db $S/root/lib/firmware/regulatory.db'
 ck "automatic band selection starts by itself when switched on (rc.d link; the service checks band_steer)" '[ -L $R/etc/rc.d/S99telstra-bandsteer ] && grep -q "band_steer)\" = 1 \] || return 0" $R/etc/init.d/telstra-bandsteer'
 ck "modem tools and dialer helpers" '[ -x $R/usr/libexec/telstra/telstra-at ] && [ -x $R/usr/sbin/telstra-cli ] && [ -s $R/usr/libexec/telstra/session.sh ] && [ -s $R/usr/libexec/telstra/health.sh ] && [ -s $R/www/luci-static/resources/protocol/telstra.js ]'
+ck "LTE CA helpers" '[ -x $R/usr/sbin/telstra-ca ] && [ -x $R/usr/libexec/telstra/telstra-ca ] && [ -x $R/usr/libexec/telstra/set-ca ]'
 ck "band selection wrapper and helper" '[ -x $R/usr/sbin/telstra-bands ] && [ -x $R/usr/libexec/telstra/telstra-bands ]'
 ck "manual modem power control" '[ -x $R/usr/sbin/telstra-power ] && [ -x $R/usr/libexec/telstra/telstra-power ]'
 ck "LuCI package manager and APK feeds" '[ -x $R/usr/libexec/package-manager-call ] && [ -s $R/www/luci-static/resources/view/package-manager.js ] && [ -s $R/usr/share/luci/menu.d/luci-app-package-manager.json ] && [ -s $R/usr/share/rpcd/acl.d/luci-app-package-manager.json ] && [ -s $R/etc/apk/repositories.d/distfeeds.list ]'

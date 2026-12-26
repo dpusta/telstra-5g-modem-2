@@ -92,6 +92,21 @@ back immediately. Three explicit
 registration failures trigger recovery independently.
 A busy MIPC channel does not count as lost registration.
 
+### LTE carrier aggregation
+
+The Cellular page shows the profile read from the modem. Factory is the
+default, including when `network.wan.lte_ca` is absent. Extended skips the
+regional combination filter, while keeping RF capability checks enabled.
+It cannot guarantee any particular combination or speed. Changing profiles
+can interrupt service briefly. Keep another way to reach the router.
+
+Use the page or set `option lte_ca 'extended'` on the Telstra WAN interface
+and reload the network. To undo it, choose Factory or remove the option
+and reload. Check the actual setting with `telstra-ca` (no arguments).
+The dialer applies the setting before dialing. If verification fails it
+tries the factory profile and continues connecting. Check `logread` for
+warnings. The read-only AT interface is unchanged.
+
 After a crash or lockup, the kernel log of the last start is saved in
 `/root/crash-logs` (newest three, readable by root only). Read one with
 `zcat /root/crash-logs/1.gz`. After a software reset it is complete. After a
