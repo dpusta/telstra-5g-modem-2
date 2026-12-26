@@ -10,17 +10,17 @@ with both hardware-capable and software-only devices.
 @@ -135 +135 @@ static const struct mtk_reg_map mt6890_r
 -		[0]		= 0x4444,
 +		[0]		= 0x3333,
-@@ -3567 +3567 @@ static int mtk_open(struct net_device *d
+@@ -3571 +3571 @@ static int mtk_open(struct net_device *d
 -			if (!soc->offload_version) {
 +			if (!soc->offload_version || (soc->mt6890_ppe && !eth->ppe_users)) {
-@@ -5588 +5588,2 @@ static const struct mtk_soc_data mt6890_
+@@ -5592 +5592,2 @@ static const struct mtk_soc_data mt6890_
 -	 * SGMII paths this board uses; PPE offload is left off for bring-up.
 +	 * SGMII paths this board uses. PPE0 uses PSE port 3 and a hybrid
 +	 * format: four-way hashing, 96-byte stride, v1 fields, 14-bit time.
-@@ -5600 +5601 @@ static const struct mtk_soc_data mt6890_
+@@ -5604 +5605 @@ static const struct mtk_soc_data mt6890_
 -	.hw_features = NETIF_F_RXCSUM,	/* plain pipe, see apply.py 14 */
 +	.hw_features = NETIF_F_RXCSUM | NETIF_F_HW_TC,
-@@ -5604,0 +5606,5 @@ static const struct mtk_soc_data mt6890_
+@@ -5608,0 +5610,5 @@ static const struct mtk_soc_data mt6890_
 +	.mt6890_ppe = true,
 +	.offload_version = 2,
 +	.ppe_num = 1,
@@ -30,10 +30,10 @@ with both hardware-capable and software-only devices.
 +++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.h
 @@ -1179,0 +1180 @@ struct mtk_soc_data {
 +	bool		mt6890_ppe;
-@@ -1308,0 +1310,2 @@ struct mtk_eth {
+@@ -1309,0 +1311,2 @@ struct mtk_eth {
 +	unsigned int			ppe_users;
 +	struct list_head		ppe_rules;
-@@ -1382,0 +1386,2 @@ static inline u32 mtk_get_ib1_ts_mask(st
+@@ -1383,0 +1387,2 @@ static inline u32 mtk_get_ib1_ts_mask(st
 +	if (eth->soc->mt6890_ppe)
 +		return GENMASK(13, 0);
 --- a/drivers/net/ethernet/mediatek/mtk_ppe.c
