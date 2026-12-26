@@ -8,6 +8,21 @@ mkdir -p /k/linux
 # current time on what it rewrites: with -a (times kept) a file put back to pristine looked older than its object,
 # so make reused the object built from the patched version (owrt8 kept the 3 s watchdog of the stage markers).
 rsync -rlD --checksum "$P"/ /k/linux/
+# rsync restores existing kernel files but leaves files created from /dev/null.
+# Reset only these generated sources, including when switching MED off. Keep
+# the object cache and all unrelated files in the incremental build tree.
+reset_med_sources() {
+    local src=$1 tree=$2 path
+    for path in drivers/misc/mediatek/medmcu/{Makefile,include/medmcu_ipi_pin.h,med_desc.h,med_layout.h,transport.c} \
+                include/linux/mt6890_med.h; do
+        if [ -e "$src/$path" ]; then
+            echo "unexpected MED file in pristine sources: $path" >&2
+            return 1
+        fi
+        rm -f -- "$tree/$path"
+    done
+}
+reset_med_sources "$P" /k/linux
 cp -r /p/backport/. /k/linux/
 python3 /p/scripts/apply.py
 if [ "${PROFILE:-}" = openwrt ]; then
