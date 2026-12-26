@@ -172,6 +172,11 @@ static void fsm_routine_exception(struct ccci_fsm_ctl *ctl,
 
 	/* 2. check EE reason */
 	switch (reason) {
+	case EXCEPTION_START_FAILED:
+		/* No handshake was attempted. MD1 may still be gated, even
+		 * when boot status from a previous run looks valid. */
+		CCCI_ERROR_LOG(ctl->md_id, FSM, "MD start failed before HS1\n");
+		break;
 	case EXCEPTION_HS1_TIMEOUT:
 		CCCI_ERROR_LOG(ctl->md_id, FSM,
 			"MD_BOOT_HS1_FAIL!\n");
@@ -305,8 +310,11 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 	ccci_md_pre_start(ctl->md_id);
 	fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS1);
 	ret = ccci_md_start(ctl->md_id);
-	if (ret)
-		goto fail;
+	if (ret) {
+		fsm_routine_exception(ctl, NULL, EXCEPTION_START_FAILED);
+		fsm_finish_command(ctl, cmd, -1);
+		return;
+	}
 	ctl->boot_count++;
 	count = 0;
 	hs_timeout = BOOT_TIMEOUT;
@@ -371,7 +379,6 @@ static void fsm_routine_start(struct ccci_fsm_ctl *ctl,
 		msleep(EVENT_POLL_INTEVAL);
 	}
 	/* 4. check result, finish command */
-fail:
 	if (hs1_got)
 		fsm_routine_exception(ctl, NULL, EXCEPTION_HS2_TIMEOUT);
 	else

@@ -191,8 +191,8 @@ int md_cd_get_modem_hw_info(struct platform_device *dev_ptr,
 	// So it needs ccci to turn on MD again to let SPM get/put status sync
 	// and already make sure MD has no problem when power on MD twice
 	retval = pm_runtime_get_sync(&dev_ptr->dev);
-	if (retval)
-		CCCI_BOOTUP_LOG(dev_cfg->index, TAG,
+	if (retval < 0)
+		CCCI_ERROR_LOG(dev_cfg->index, TAG,
 			"md mtcmos pm getfail: ret = %d\n", retval);
 
 	CCCI_BOOTUP_LOG(dev_cfg->index, TAG, "md mtcmos pm get done\n");
@@ -553,14 +553,24 @@ static int mtk_ccci_cfg_srclken_o1_on(struct ccci_modem *md)
 	return 0;
 }
 
+int meteor2_prepare_md_rails(void);
+
 int md_cd_power_on(struct ccci_modem *md)
 {
 	int ret = 0;
+	int pm_ret;
 	unsigned int reg_value;
 
 	/* step 1: PMIC setting */
 	CCCI_NOTICE_LOG(md->index, TAG, "vmd1_pmic_setting_on");
-	vmd1_pmic_setting_on();
+	ret = md_cd_check_md_power_off(md);
+	if (ret)
+		return ret;
+	ret = meteor2_prepare_md_rails();
+	if (ret) {
+		CCCI_ERROR_LOG(md->index, TAG, "MD1 rail preparation failed: %d\n", ret);
+		return ret;
+	}
 
 	/* step 2: MD srcclkena setting */
 	reg_value = ccci_read32(infra_ao_base, INFRA_AO_MD_SRCCLKENA);
@@ -577,8 +587,14 @@ int md_cd_power_on(struct ccci_modem *md)
 	case MD_SYS1:
 		CCCI_BOOTUP_LOG(md->index, TAG, "enable md sys clk\n");
 		/* ret = clk_prepare_enable(clk_table[0].clk_ref); */
-		pm_runtime_get_sync(&md->plat_dev->dev);
-		CCCI_BOOTUP_LOG(md->index, TAG, "enable md sys clk done,ret = %d\n", ret);
+		pm_ret = pm_runtime_get_sync(&md->plat_dev->dev);
+		/* A positive return means the device was already active. */
+		if (pm_ret < 0) {
+			pm_runtime_put_noidle(&md->plat_dev->dev);
+			CCCI_ERROR_LOG(md->index, TAG, "MD1 runtime resume failed: %d\n", pm_ret);
+			return pm_ret;
+		}
+		CCCI_BOOTUP_LOG(md->index, TAG, "enable md sys clk done,ret = %d\n", pm_ret);
 		/* kicker_pbm_by_md(KR_MD1, true); */
 		/*/ CCCI_BOOTUP_LOG(md->index, TAG, "Call end kicker_pbm_by_md(0,true)\n"); */
 	break;
@@ -612,6 +628,9 @@ int md_cd_let_md_go(struct ccci_modem *md)
 	CCCI_BOOTUP_LOG(md->index, TAG,
 			"MD: boot_ret=%lu, boot_status_0=%lu, boot_status_1=%lu\n",
 			res.a0, res.a1, res.a2);
+	if (res.a0)
+		CCCI_ERROR_LOG(md->index, TAG, "MD1 boot SMC returned %lu (%lx/%lx)\n",
+			       res.a0, res.a1, res.a2);
 	md_pccom_verifty(5);
 	return 0;
 }
@@ -620,6 +639,7 @@ int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 {
 	/* struct md_sys1_info *md_info = (struct md_sys1_info *)md->private_data; */
 	int ret = 0;
+	int pm_ret;
 	unsigned int reg_value;
 
 #ifdef FEATURE_INFORM_NFC_VSIM_CHANGE
@@ -629,7 +649,9 @@ int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 	/* power off MD_INFRA and MODEM_TOP */
 	switch (md->index) {
 	case MD_SYS1:
-		pm_runtime_put_sync(&md->plat_dev->dev);
+		pm_ret = pm_runtime_put_sync(&md->plat_dev->dev);
+		if (pm_ret < 0)
+			CCCI_ERROR_LOG(md->index, TAG, "MD1 runtime suspend failed: %d\n", pm_ret);
 		CCCI_BOOTUP_LOG(md->index, TAG, "power off md1\n");
 		reg_value = ccci_read32(infra_ao_base, INFRA_AO_MD_SRCCLKENA);
 		reg_value &= ~(0xFF);
@@ -652,36 +674,29 @@ int md_cd_power_off(struct ccci_modem *md, unsigned int timeout)
 	return ret;
 }
 
-int md_cd_check_md_power_off(struct ccci_modem *md) {
-	int ret = -1;  // return 0 for normal, -1 when timeout
+int md_cd_check_md_power_off(struct ccci_modem *md)
+{
+	/* The sleep controller is already mapped by md_cd_get_modem_hw_info.
+	 * Re-mapping on every poll leaked up to 500 mappings per timeout.
+	 */
+	void __iomem *base = md->hw_info->spm_sleep_base;
+	u32 val;
+	int i;
 
-	int cnt = 500; /*MD power off timeout is 5s*/
-	int time_once = 10;
-	static void __iomem *scpsys_base, *pwr_sta;
-	unsigned int md_power_state;
-	u32 val = 0;
+	if (!base)
+		return -ENODEV;
 
-	while (cnt > 0) {
-
-			scpsys_base = ioremap(MD_SPM_BASE, PAGE_SIZE);
-			pwr_sta = scpsys_base + MTCMOS_STA;
-			val = readl(pwr_sta);
+	for (i = 0; i < 500; i++) {
+		val = readl(base + MTCMOS_STA);
+		if (!(val & MD_POWER_STATE_MASK)) {
 			CCCI_NORMAL_LOG(md->index, TAG,
-					"SPM_BASE_MTCOMOS_STATE reg_value=0x%X\n", val);
-
-			md_power_state =  val & MD_POWER_STATE_MASK;
-			if (md_power_state) {
-				CCCI_NORMAL_LOG(md->index, TAG,
-						"poll md power state=0x%X reg=0x%X cnt:%d\n",
-						md_power_state, val, cnt);
-			} else {
-				ret = 0;
-				break;
-			}
-			msleep(time_once);
-			cnt--;
+					"MD1 off: MTCMOS=%#x poll=%d\n", val, i);
+			return 0;
+		}
+		msleep(10);
 	}
-	return ret;
+	CCCI_ERROR_LOG(md->index, TAG, "MD1 power-off timeout: MTCMOS=%#x\n", val);
+	return -ETIMEDOUT;
 }
 
 int ccci_modem_remove(struct platform_device *dev)
