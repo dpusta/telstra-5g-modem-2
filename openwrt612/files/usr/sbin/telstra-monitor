@@ -1,12 +1,25 @@
 #!/bin/sh
 # Ends (so that the connection is set up again) if the modem stops, the interface goes away, the network is lost for a
-# while, or the idle link loses previously proven reachability or local connectivity for two checks.
+# while, or the idle link loses previously proven reachability for two checks.
+# After the first usable address, also check local carrier and addresses every 10 seconds.
 # Also turns the modem off if its protected data ever changes.
 . /usr/libexec/telstra/health.sh
-I=$1; family=${2:-ipv4v6}; lost=0; n=0; dead=0; rx0=''
+I=$1; family=${2:-ipv4v6}; lost=0; local_loss=0; had_link=0; n=0; dead=0; rx0=''
 probe_seen=${3:-0}; probe_target=${4:-}
 while sleep 10; do
 	[ "$(/usr/sbin/telstra-state)" = 4 ] && [ -e "/sys/class/net/$I" ] || { echo "modem or interface stopped"; exit 1; }
+	# A SIM swap can leave netifd up on the old ccmni device. Once
+	# addresses have settled, debounce local loss independently of ICMP.
+	if telstra_link_lost "$I" "$family"; then
+		if [ "$had_link" = 1 ]; then
+			local_loss=$((local_loss + 1))
+			[ "$local_loss" -lt 2 ] || { echo "mobile carrier or address lost"; exit 1; }
+		fi
+	else
+		# A failed query breaks the streak but cannot establish a link.
+		[ "$?" = 1 ] && had_link=1
+		local_loss=0
+	fi
 	n=$((n + 1))
 	[ $((n % 6)) = 0 ] || continue
 	/usr/sbin/telstra-sigs | cmp -s - /tmp/telstra/sigs || { echo "protected data changed: modem turned off"; /etc/init.d/telstra-modem stop; exit 1; }
