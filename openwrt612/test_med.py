@@ -127,3 +127,62 @@ int main(void)
     assert(!med_boot_initial(&ip, 1, 2) && phase == READY && writes == 3);
 }
 """)
+
+    def test_fe_handoff(self):
+        func = 'static int med_prepare_fe'
+        code = func + additions('mtk_ppe_offload.c').split(func, 1)[1].split('\n}', 1)[0] + '\n}'
+        self.run_c("""
+#include <stdbool.h>
+#include <assert.h>
+#include <errno.h>
+typedef unsigned u32;
+struct mtk_eth { bool med_owns_dma, pse_initialized; unsigned state, dma_refcnt; };
+enum { MTK_RESETTING, RST_GL_PSE, MTK_RST_GL };
+static unsigned polls, busy, writes;
+#define test_bit(bit,p) (*(p) & (1u << (bit)))
+#define refcount_read(p) (*(p))
+#define readl_poll_timeout(addr,v,ok,...) ((v) = (++polls == busy) ? 8 : 0, !(ok))
+static void mtk_w32(struct mtk_eth *eth, u32 v, u32 reg)
+{
+    assert(!eth->med_owns_dma && !eth->dma_refcnt);
+    assert(reg == MTK_RST_GL && v == (writes ? 0 : RST_GL_PSE));
+    writes++;
+}
+""" + code + """
+int main(void)
+{
+    struct mtk_eth e = { .state = 1 };
+    assert(med_prepare_fe(&e) == -EBUSY && !polls && !writes);
+    e.state = 0;
+    busy = 1;
+    assert(med_prepare_fe(&e) == -EBUSY && !writes && !e.med_owns_dma);
+    e.dma_refcnt = 1;
+    assert(med_prepare_fe(&e) == -EBUSY && !writes && !e.med_owns_dma);
+    e.dma_refcnt = 0;
+    busy = polls + 2;
+    assert(med_prepare_fe(&e) == -EBUSY && writes == 2 && !e.med_owns_dma);
+    assert(!med_prepare_fe(&e) && writes == 2 && e.med_owns_dma);
+    assert(med_prepare_fe(&e) == -EBUSY && writes == 2);
+    e = (struct mtk_eth){ .dma_refcnt = 1, .pse_initialized = true };
+    assert(!med_prepare_fe(&e) && writes == 2 && e.med_owns_dma);
+    e = (struct mtk_eth){0};
+    writes = 0;
+    assert(!med_prepare_fe(&e) && writes == 2 && e.med_owns_dma);
+}
+""")
+
+    def test_fe_publication_order(self):
+        tr = additions('medmcu/transport.c')
+        setup = tr.split('static int setup_dma(', 1)[1].split('\n}', 1)[0]
+        self.assertNotIn('of_find_compatible_node', tr)
+        self.assertIn('of_parse_phandle(dev->of_node, "memory-region", 0)', tr)
+        before, after = setup.split('return PTR_ERR(fe);')
+        self.assertLess(before.index('dmam_alloc_coherent'), before.index('med_claim_fe'))
+        self.assertNotIn('writel(', before)
+        self.assertNotIn('memset_io(', before)
+        self.assertNotIn('return -', after)
+        probe = tr.split('static int med_probe(', 1)[1]
+        self.assertLess(probe.index('setup_dma('), probe.index('gMedmcuDrb0PhyBase ='))
+        soc = additions('mtk_eth_soc.c')
+        self.assertIn('soc->qdma_v2 && !eth->med_owns_dma', soc)
+        self.assertIn('if (eth->med_owns_dma)', soc)

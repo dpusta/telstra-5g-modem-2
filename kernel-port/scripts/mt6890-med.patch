@@ -1,6 +1,15 @@
 --- a/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
-@@ -1106,10 +1106,11 @@
+@@ -127,7 +127,7 @@
+ 		#size-cells = <2>;
+ 		ranges;
+ 
+-		reserve-memory-medmcu_share {
++		med_share: reserve-memory-medmcu_share {
+ 			compatible = "mediatek,reserve-memory-medmcu_share";
+ 			no-map;
+ 			size = <0x00 0x328700>;
+@@ -1106,10 +1106,13 @@
  	 * (platform/mediatek/common/medmcu) looks this node up and only then
  	 * stages the MEDMCU firmware and the medhw-gc0/1/2 microcode for the
  	 * NETSYS datapath (stock boot log: "load medmcu", MEDMCU-reserved at
@@ -11,6 +20,8 @@
  	medmcu@15f00000 {
  		compatible = "mediatek,medmcu";
 +		mediatek,med-lab;
++		memory-region = <&med_share>;
++		mediatek,ethernet = <&eth>;
  		status = "okay";
  		reg = <0x00 0x15d00000 0x00 0x20000>, <0x00 0x15f24000 0x00 0x1000>,
  		      <0x00 0x15f21000 0x00 0x1000>, <0x00 0x15f30000 0x00 0x1000>,
@@ -335,7 +346,7 @@
 +#endif
 --- /dev/null
 +++ b/drivers/misc/mediatek/medmcu/transport.c
-@@ -0,0 +1,435 @@
+@@ -0,0 +1,433 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* MT6890 dedicated AP to RV33 transport. One MED per SoC. */
 +#include <linux/mt6890_med.h>
@@ -357,7 +368,7 @@
 +struct med_ipi {
 +	void __iomem *sram, *core1, *loader;
 +	u32 info[MED_INFO_WORDS];
-+	void __iomem *core, *ram, *fe, *box[3], *clr[3], *set;
++	void __iomem *core, *ram, *box[3], *clr[3], *set;
 +	struct med_init msg;
 +	med_callback rx;
 +	u32 *payload;
@@ -573,28 +584,37 @@
 +
 +/* RX packets belong to MED, not Linux skbs. Keep coherent storage for the
 + * lifetime of the built-in controller. No releasing buffers on lost ACK. */
-+static int setup_dma(struct device *dev, struct med_ipi *ip)
++static int setup_dma(struct device *dev, struct med_ipi *ip, size_t size)
 +{
-+	void __iomem *fe = ip->fe;
 +	u32 tx = le32_to_cpu(ip->msg.ring[0].base);
 +	u32 rx = le32_to_cpu(ip->msg.ring[1].base);
 +	u32 n = med_sizes[MED_HNAT] / 8;
++	void __iomem *fe;
++	dma_addr_t *buffers;
 +	int i;
-+	u32 val;
 +
-+	if (readl_poll_timeout(fe + 0x4204, val, !(val & 0xf), 10, 10000))
-+		return -EBUSY;
 +	if (dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32)))
 +		return -ENODEV;
++	buffers = devm_kcalloc(dev, 4200, sizeof(*buffers), GFP_KERNEL);
++	if (!buffers)
++		return -ENOMEM;
++	for (i = 0; i < 4200; i++)
++		if (!dmam_alloc_coherent(dev, 1536, &buffers[i], GFP_KERNEL))
++			return -ENOMEM;
++	if (atomic_read(&phase) != OFF)
++		return -EIO;
++	fe = med_claim_fe(dev);
++	if (IS_ERR(fe))
++		return PTR_ERR(fe);
++	/* No fallible work after the lease. Keep buffers even on MED WDT. */
++	memset_io(ip->ram, 0, size);
 +	for (i = 0; i < 4200; i++) {
 +		void __iomem *slot = ip->ram + (rx - ip->base) + 32 * i;
-+		dma_addr_t dma;
 +
-+		if (!dmam_alloc_coherent(dev, 1536, &dma, GFP_KERNEL))
-+			return -ENOMEM;
-+		writel(lower_32_bits(dma), slot);
++		writel(lower_32_bits(buffers[i]), slot);
 +		writel(1536 << 8, slot + 4);
 +	}
++	devm_kfree(dev, buffers);
 +	for (i = 0; i < 12150; i++) {
 +		void __iomem *slot = ip->ram + (tx - ip->base) + 32 * i;
 +
@@ -652,11 +672,12 @@
 +	if (!med_eth_ready())
 +		return dev_err_probe(dev, -EPROBE_DEFER, "waiting for MT6890 Ethernet\n");
 +
-+	np = of_find_compatible_node(NULL, NULL, "mediatek,reserve-memory-medmcu_share");
++	np = of_parse_phandle(dev->of_node, "memory-region", 0);
 +	if (!np)
 +		return -ENODEV;
 +	r = of_reserved_mem_lookup(np);
-+	ret = of_property_read_bool(np, "no-map") && r ?
++	ret = of_device_is_compatible(np, "mediatek,reserve-memory-medmcu_share") &&
++	      of_property_read_bool(np, "no-map") && r ?
 +		med_build_init(r->base, r->size, &ip->msg) : -EINVAL;
 +	of_node_put(np);
 +	if (ret)
@@ -665,18 +686,7 @@
 +	ip->ram = devm_ioremap_wc(dev, r->base, r->size);
 +	ip->core = devm_platform_ioremap_resource_byname(pdev, "scp_cfgreg_core0");
 +	ip->set = devm_platform_ioremap_resource_byname(pdev, "mbox2_set");
-+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6890-eth");
-+	if (!np)
-+		return -ENODEV;
-+	{
-+		struct resource fe;
-+
-+		ret = of_address_to_resource(np, 0, &fe);
-+		if (!ret && resource_size(&fe) >= 0x462c)
-+			ip->fe = devm_ioremap(dev, fe.start, resource_size(&fe));
-+	}
-+	of_node_put(np);
-+	if (!ip->ram || !ip->fe || IS_ERR(ip->core) || IS_ERR(ip->set))
++	if (!ip->ram || IS_ERR(ip->core) || IS_ERR(ip->set))
 +		return -ENODEV;
 +	ret = map_loader(pdev, ip);
 +	if (ret)
@@ -706,6 +716,9 @@
 +		if (ret)
 +			return ret;
 +	}
++	ret = setup_dma(dev, ip, r->size);
++	if (ret)
++		return ret;
 +	gMedmcuDrb0PhyBase = le32_to_cpu(ip->msg.ring[6].base);
 +	gMedmcuDrb0Size = med_sizes[MED_DRB0];
 +	gMedmcuDrb1PhyBase = gMedmcuDrb0PhyBase + gMedmcuDrb0Size;
@@ -715,10 +728,6 @@
 +	gMedmcuPitNatPhyBase = le32_to_cpu(ip->msg.ring[4].base);
 +	gMedmcuPitNatSize = med_sizes[MED_PIT_NAT];
 +	medmcu_pit_nat_base_virt = ip->ram + (gMedmcuPitNatPhyBase - r->base);
-+	memset_io(ip->ram, 0, r->size);
-+	ret = setup_dma(dev, ip);
-+	if (ret)
-+		return ret;
 +	/* IRQs are live throughout setup_dma(). Keep a fault latched.
 +	 * The FE already owns the DMA buffers, so stay bound even on
 +	 * failure. Returning a probe error would free those buffers.
@@ -793,7 +802,33 @@
  				target_mac->ppe_idx = 1;
  				gdm_config = soc->reg_map->gdma_to_ppe[1];
  			} else {
-@@ -5282,6 +5286,11 @@
+@@ -3579,9 +3583,10 @@
+ 			}
+ 			mtk_gdm_config(eth, target_mac->id, gdm_config);
+ 		}
+-		if (soc->qdma_v2) {	/* MT6890: "Reset and enable PSE", as the vendor (apply.py 15) */
++		if (soc->qdma_v2 && !eth->med_owns_dma) {
+ 			mtk_w32(eth, RST_GL_PSE, MTK_RST_GL);
+ 			mtk_w32(eth, 0, MTK_RST_GL);
++			eth->pse_initialized = true;
+ 		}
+ 
+ 		mtu = mtk_max_gmac_mtu(eth);
+@@ -4370,6 +4375,13 @@
+ 	int i;
+ 
+ 	rtnl_lock();
++	if (eth->med_owns_dma) {
++		dev_err_ratelimited(eth->dev,
++				    "MED owns DMA, cannot reset the frame engine until reboot\n");
++		rtnl_unlock();
++		return;
++	}
++	eth->pse_initialized = false;
+ 	set_bit(MTK_RESETTING, &eth->state);
+ 
+ 	mtk_prepare_for_reset(eth);
+@@ -5282,6 +5294,11 @@
  	}
  
  	platform_set_drvdata(pdev, eth);
@@ -805,7 +840,7 @@
  	if (!eth->soc->qdma_v2)	/* MT6890: no DMA hang monitor, as the vendor (apply.py 15) */
  		schedule_delayed_work(&eth->reset.monitor_work,
  				      MTK_DMA_MONITOR_TIMEOUT);
-@@ -5321,6 +5330,11 @@
+@@ -5321,6 +5338,11 @@
  	struct mtk_mac *mac;
  	int i;
  
@@ -817,7 +852,7 @@
  	/* stop all devices to make sure that dma is properly shut down */
  	for (i = 0; i < MTK_MAX_DEVS; i++) {
  		if (!eth->netdev[i])
-@@ -5612,7 +5626,8 @@
+@@ -5612,7 +5634,8 @@
  	.qdma_v2 = true,
  	.mt6890_ppe = true,
  	.offload_version = 2,
@@ -827,6 +862,26 @@
  	.hash_offset = 4,
  	.foe_entry_size = 96,
  	.tx = {
+@@ -5653,6 +5676,7 @@
+ 	.driver = {
+ 		.name = "mtk_soc_eth",
+ 		.of_match_table = of_mtk_match,
++		.suppress_bind_attrs = IS_ENABLED(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT),
+ 	},
+ };
+ 
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.h
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.h
+@@ -1320,6 +1320,9 @@
+ 		u8 qdma_hang_count;
+ 		u8 adma_hang_count;
+ 	} reset;
++	/* MT6890: protected by RTNL, valid until the next hardware reset. */
++	bool med_owns_dma;
++	bool pse_initialized;
+ };
+ 
+ /* struct mtk_mac -	the structure that holds the info about the MACs of the
 --- a/drivers/net/ethernet/mediatek/mtk_ppe.c
 +++ b/drivers/net/ethernet/mediatek/mtk_ppe.c
 @@ -784,7 +784,7 @@
@@ -859,18 +914,21 @@
  	path = &stack.path[stack.num_paths - 1];
  	if (path->type != DEV_PATH_MTK_WDMA)
  		return -1;
-@@ -264,6 +266,10 @@
+@@ -264,6 +266,13 @@
  	return false;
  }
  
 +
 +#ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
 +#include <linux/mt6890_med.h>
++#include <linux/iopoll.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
 +#endif
  static int
  mtk_flow_offload_replace(struct mtk_eth *eth, struct flow_cls_offload *f,
  			 int ppe_index)
-@@ -275,7 +281,8 @@
+@@ -275,7 +284,8 @@
  	struct mtk_foe_entry foe;
  	struct mtk_flow_entry *entry;
  	int offload_type = 0;
@@ -880,7 +938,7 @@
  	u16 addr_type = 0;
  	u8 l4proto = 0;
  	int err = 0;
-@@ -291,12 +298,20 @@
+@@ -291,12 +301,20 @@
  		if (eth->soc->mt6890_ppe) {
  			rcu_read_lock();
  			idev = dev_get_by_index_rcu(&init_net, match.key->ingress_ifindex);
@@ -904,7 +962,7 @@
  		}
  		if (mtk_is_netsys_v2_or_greater(eth)) {
  			idev = __dev_get_by_index(&init_net, match.key->ingress_ifindex);
-@@ -335,9 +350,7 @@
+@@ -335,9 +353,7 @@
  		return -EOPNOTSUPP;
  	}
  
@@ -915,7 +973,7 @@
  	if (eth->soc->mt6890_ppe &&
  	    (addr_type != FLOW_DISSECTOR_KEY_IPV4_ADDRS ||
  	     (l4proto != IPPROTO_TCP && l4proto != IPPROTO_UDP) ||
-@@ -418,6 +431,41 @@
+@@ -418,6 +434,41 @@
  		}
  	}
  
@@ -957,7 +1015,7 @@
  	if (!is_valid_ether_addr(data.eth.h_source) ||
  	    !is_valid_ether_addr(data.eth.h_dest))
  		return -EINVAL;
-@@ -513,17 +561,28 @@
+@@ -513,17 +564,28 @@
  		/* wired to Wi-Fi through WED, or between the wired networks */
  		if (!out)
  			return -EOPNOTSUPP;
@@ -989,7 +1047,7 @@
  
  	if (wed_index >= 0) {
  		err = mtk_wed_flow_add(wed_index);
-@@ -784,7 +843,79 @@
+@@ -784,7 +846,132 @@
  {
  	if (!eth->ppe[id] || !eth->ppe[id]->foe_table)
  		return 0;
@@ -1013,6 +1071,59 @@
 +	ready = !!rcu_access_pointer(med_eth);
 +	mutex_unlock(&med_lock);
 +	return ready;
++}
++
++/* The built-in MED cannot revoke a published DMA address. Serialize the
++ * last fallible operations against netdev open and reset. The caller has
++ * already allocated every buffer and cannot fail after this returns a base.
++ */
++static int med_prepare_fe(struct mtk_eth *eth)
++{
++	u32 val;
++
++	if (eth->med_owns_dma || test_bit(MTK_RESETTING, &eth->state))
++		return -EBUSY;
++	if (readl_poll_timeout(eth->base + 0x4204, val, !(val & 0xf), 10, 10000))
++		return -EBUSY;
++	if (!eth->pse_initialized) {
++		if (refcount_read(&eth->dma_refcnt))
++			return -EBUSY;
++		/* Do the first-open PSE reset before handing MDMA to MED. */
++		mtk_w32(eth, RST_GL_PSE, MTK_RST_GL);
++		mtk_w32(eth, 0, MTK_RST_GL);
++		eth->pse_initialized = true;
++		if (readl_poll_timeout(eth->base + 0x4204, val, !(val & 0xf), 10, 10000))
++			return -EBUSY;
++	}
++	eth->med_owns_dma = true;
++	return 0;
++}
++
++void __iomem *med_claim_fe(struct device *consumer)
++{
++	struct device_node *np;
++	struct mtk_eth *eth;
++	struct resource *res;
++	void __iomem *base = ERR_PTR(-ENODEV);
++	int ret;
++
++	np = of_parse_phandle(consumer->of_node, "mediatek,ethernet", 0);
++	if (!np)
++		return base;
++	rtnl_lock();
++	mutex_lock(&med_lock);
++	eth = rcu_dereference_protected(med_eth, lockdep_is_held(&med_lock));
++	if (eth && eth->dev->of_node == np) {
++		res = platform_get_resource(to_platform_device(eth->dev), IORESOURCE_MEM, 0);
++		if (res && resource_size(res) >= 0x462c) {
++			ret = med_prepare_fe(eth);
++			base = ret ? ERR_PTR(ret) : eth->base;
++		}
++	}
++	mutex_unlock(&med_lock);
++	rtnl_unlock();
++	of_node_put(np);
++	return base;
 +}
 +
 +void med_set_eth(struct mtk_eth *eth)
@@ -1278,7 +1389,7 @@
  }
 --- /dev/null
 +++ b/include/linux/mt6890_med.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,13 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#pragma once
 +#include <linux/netdevice.h>
@@ -1286,6 +1397,7 @@
 +int med_channel(const struct net_device *dev);
 +bool med_running(void);
 +bool med_eth_ready(void);
++void __iomem *med_claim_fe(struct device *consumer);
 +void med_set_eth(struct mtk_eth *eth);
 +int med_setup_tc(struct net_device *dev, enum tc_setup_type type, void *data);
 +void med_ppe_check(u16 hash);
