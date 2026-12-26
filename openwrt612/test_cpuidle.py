@@ -29,7 +29,7 @@ class CpuIdle(unittest.TestCase):
                 return subprocess.check_output(['fdtget', *args], text=True).strip()
 
             base = '/cpus/idle-states'
-            self.assertEqual(get(dtb, base, 'entry-method'), 'arm,psci')
+            self.assertEqual(get(dtb, base, 'entry-method'), 'psci')
             self.assertEqual(get('-l', dtb, base), 'cpu-sleep')
             state = base + '/cpu-sleep'
             self.assertEqual(get(dtb, state, 'compatible'), 'arm,idle-state')

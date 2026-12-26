@@ -23,7 +23,7 @@
 	};
 
 	soc {
-		phy@11e30000 {
+		t-phy@11e30000 {
 			compatible = "mediatek,generic-tphy-v2";
 			#address-cells = <2>;
 			#size-cells = <2>;
