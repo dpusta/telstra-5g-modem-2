@@ -12,6 +12,33 @@ iw reg reload 2>/dev/null
 first=""; uci -q get wireless.radio0 > /dev/null || first=1
 F=/tmp/telstra-fw; mkdir -p $F/mediatek
 cp /mnt/vendor/nvcfg/e2p-5g $F/mediatek/meteor2-eeprom-0000.bin && cp /mnt/vendor/nvcfg/e2p-2g $F/mediatek/meteor2-eeprom-0001.bin || { log "Wi-Fi not started: calibration not copied"; exit 0; }
+# Two different boards had the same MT7915 template addresses. Only replace
+# those exact values, in the RAM copies. The per-band factory addresses
+# also double as WAN/LAN, so set the local bit to keep the BSSIDs distinct.
+wifi_mac() {
+	local mac
+	mac=$(cat "$1" 2>/dev/null | tr A-F a-f)
+	[ "${#mac}" = 17 ] && echo "$mac" | grep -Eq '^[0-9a-f][048c](:[0-9a-f]{2}){5}$' &&
+		[ "$mac" != 00:00:00:00:00:00 ] && echo "$mac"
+}
+fix_template() {
+	local file="$1" mac="$2" octets expected
+	[ "$(hexdump -n 10 -e '10/1 "%02x"' "$file")" = "15790000000c432646$3" ] || return 0
+	# Split only the validated six octets. Keep NUL bytes out of shell variables.
+	local IFS=:
+	set -- $mac
+	octets=$(printf '\\0%03o' "$((0x$1 | 2))" "0x$2" "0x$3" "0x$4" "0x$5" "0x$6")
+	expected=$(printf '%02x' "$((0x$1 | 2))" "0x$2" "0x$3" "0x$4" "0x$5" "0x$6")
+	printf '%b' "$octets" | dd of="$file" bs=1 seek=4 conv=notrunc 2>/dev/null || return 1
+	[ "$(hexdump -s 4 -n 6 -e '6/1 "%02x"' "$file")" = "$expected" ]
+}
+mac5=$(wifi_mac /mnt/vendor/nvcfg/wifi_5g_mac)
+mac2=$(wifi_mac /mnt/vendor/nvcfg/wifi_24g_mac)
+if [ -n "$mac5" ] && [ -n "$mac2" ] && [ "$mac5" != "$mac2" ]; then
+	fix_template "$F/mediatek/meteor2-eeprom-0000.bin" "$mac5" 55 &&
+		fix_template "$F/mediatek/meteor2-eeprom-0001.bin" "$mac2" 22 ||
+		{ log "Wi-Fi not started: failed to update RAM EEPROM addresses"; exit 0; }
+fi
 printf %s $F > /sys/module/firmware_class/parameters/path
 K=/lib/modules/$(uname -r)
 wed=0
