@@ -58,6 +58,36 @@ The package includes pppd and its PPPoE plugin. The test concentrator is
 not shipped. A local client/server session over a virtual Ethernet pair
 verified negotiation, IPv4 addressing and traffic in both directions.
 
+## Optional storage on Meteor2
+
+The image leaves the stock `user_data` partition locked. An optional
+[init script](../integrations/user-data/telstra-user) can expose its
+`openwrt-user` directory at `/mnt/user` for root. This is separate from
+the overlay and does not increase the space for installed packages.
+
+**Back up p50 first.** Only use this with a trusted, healthy stock filesystem.
+It makes the entire partition writable at the block level while running.
+Ext4 can replay its journal and update metadata. The two systems share
+free space, so leave room for stock updates. Stock resets can erase these
+files. Do not combine this with fstab or other automounters for p50.
+
+For Linux 6.12, copy the script to `/etc/init.d/telstra-user` on the router.
+Run these commands as root to try it for this boot:
+
+```sh
+chmod 755 /etc/init.d/telstra-user
+/etc/init.d/telstra-user start && df -h /mnt/user
+```
+
+The service checks the board, the startup storage checks, the known p50
+layout and ext4 type. It requires an empty mount point and a root-owned
+mode 0700 directory on p50 (created if missing). It never formats p50.
+If the checks fail, inspect the layout and mounts before proceeding.
+
+Use `/etc/init.d/telstra-user enable` for subsequent boots. To undo, disable
+the service, close files and run `/etc/init.d/telstra-user stop`. Check that
+`blockdev --getro /dev/mmcblk0p50` prints 1. Stopping leaves the files intact.
+
 ## Mobile interface
 
 In LuCI open Network → Interfaces → wan → Edit. Existing APN and roaming settings
