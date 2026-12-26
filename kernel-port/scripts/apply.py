@@ -190,9 +190,10 @@ if "sgmii_phy_regmap" not in txt:
     a = "\tstruct phylink_pcs\t\t*sgmii_pcs[MTK_MAX_DEVS];"
     if a not in txt: sys.exit(f"{ETHH}: sgmii_pcs anchor not found")
     txt = txt.replace(a, a + """
-\tstruct regmap\t\t\t*sgmii_phy_regmap[MTK_MAX_DEVS];""")
+\tstruct regmap\t\t\t*sgmii_phy_regmap[MTK_MAX_DEVS];
+\tphy_interface_t\t\t\tsgmii_phy_mode[MTK_MAX_DEVS];""")
     i = txt.rfind("#endif")
-    txt = txt[:i] + ("void mtk_sgmii_phy_mt6890_config(struct mtk_eth *eth, int id,\n"
+    txt = txt[:i] + ("int mtk_sgmii_phy_mt6890_config(struct mtk_eth *eth, int id,\n"
                      "\t\t\t\t phy_interface_t interface);\n"
                      "void mtk_hw_init_mt6890(struct mtk_eth *eth);\n\n") + txt[i:]
     write(ETHH, txt)
@@ -212,9 +213,9 @@ if "mediatek,sgmiisys_phy" not in txt:
 \t\tnp = of_parse_phandle(eth->dev->of_node, "mediatek,sgmiisys_phy", i);
 \t\tif (np) {
 \t\t\teth->sgmii_phy_regmap[i] = syscon_node_to_regmap(np);
-\t\t\tif (IS_ERR(eth->sgmii_phy_regmap[i]))
-\t\t\t\teth->sgmii_phy_regmap[i] = NULL;
 \t\t\tof_node_put(np);
+\t\t\tif (IS_ERR(eth->sgmii_phy_regmap[i]))
+\t\t\t\treturn PTR_ERR(eth->sgmii_phy_regmap[i]);
 \t\t}
 \t}""")
     # analog init: in mtk_mac_finish(), i.e. after the PCS is configured and
@@ -228,8 +229,12 @@ if "mediatek,sgmiisys_phy" not in txt:
     txt = txt.replace(a, """\t/* MT6890: SerDes analog init, then connect the GMAC (vendor order);
 \t * no-op without mediatek,sgmiisys_phy in DT */
 \tif (interface == PHY_INTERFACE_MODE_SGMII ||
-\t    phy_interface_mode_is_8023z(interface))
-\t\tmtk_sgmii_phy_mt6890_config(eth, mac->id, interface);
+\t    phy_interface_mode_is_8023z(interface)) {
+\t\tint ret = mtk_sgmii_phy_mt6890_config(eth, mac->id, interface);
+
+\t\tif (ret)
+\t\t\treturn ret;
+\t}
 
 """ + a)
     # first reset: PPE only, as the vendor kernel (its FE reset is commented out): LK powers NETSYS and sets up the MED

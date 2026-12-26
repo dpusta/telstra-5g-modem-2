@@ -29,69 +29,76 @@
 
 #include "mtk_eth_soc.h"
 
-static void mt6890_sgmii_phy_gen1(struct regmap *rphy)
+/* Abort the vendor sequence at the first failed register access. */
+#define PHY_STEP(op) do { \
+	int ret = (op); \
+	if (ret) \
+		return ret; \
+} while (0)
+
+static int mt6890_sgmii_phy_gen1(struct regmap *rphy)
 {
 
 	//0xb44[3] = 1'b0
-	regmap_update_bits(rphy, 0xb44, BIT(3), (~(1<<3)) & 0xffffffff);
+	PHY_STEP(regmap_update_bits(rphy, 0xb44, BIT(3), (~(1<<3)) & 0xffffffff));
 	//0x720[15] = 1'b1
-	regmap_update_bits(rphy, 0x720, BIT(15), BIT(15));
+	PHY_STEP(regmap_update_bits(rphy, 0x720, BIT(15), BIT(15)));
 	//0xc00[13:12] = 2'h2
-	regmap_update_bits(rphy, 0xc00, GENMASK(13, 12), 0x2 << 12);
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, GENMASK(13, 12), 0x2 << 12));
 	//0xc00[17:16]=2'h2
-	regmap_update_bits(rphy, 0xc00, GENMASK(17, 16), 0x2 << 16);
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, GENMASK(17, 16), 0x2 << 16));
 	//0xa00[10]=1'b1
-	regmap_update_bits(rphy, 0xa00, BIT(10), BIT(10));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(10), BIT(10)));
 	//0xa00[16] = 1'b1
-	regmap_update_bits(rphy, 0xa00, BIT(16), BIT(16));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(16), BIT(16)));
 	//0xc28[31:0]=32'hc04ec4ec
 	//0xc2c[31:0]=32'hc04ec4ec
 	//0xc30[31:0]=32'hc04ec4ec
 	//0xc34[31:0]=32'hc04ec4ec
-	regmap_update_bits(rphy, 0xc28, GENMASK(31, 0), 0xc04ec4ec);
-	regmap_update_bits(rphy, 0xc2c, GENMASK(31, 0), 0xc04ec4ec);
-	regmap_update_bits(rphy, 0xc30, GENMASK(31, 0), 0xc04ec4ec);
-	regmap_update_bits(rphy, 0xc34, GENMASK(31, 0), 0xc04ec4ec);
+	PHY_STEP(regmap_update_bits(rphy, 0xc28, GENMASK(31, 0), 0xc04ec4ec));
+	PHY_STEP(regmap_update_bits(rphy, 0xc2c, GENMASK(31, 0), 0xc04ec4ec));
+	PHY_STEP(regmap_update_bits(rphy, 0xc30, GENMASK(31, 0), 0xc04ec4ec));
+	PHY_STEP(regmap_update_bits(rphy, 0xc34, GENMASK(31, 0), 0xc04ec4ec));
 	//0xc38[31:16]=16'h0221
 	//0xc3c[15:0]=16'h0221
 	//0xc3c[31:16]=16'h0221
 	//0xc40[15:0]=16'h0221
-	regmap_update_bits(rphy, 0xc38, GENMASK(31, 16), (0x0221) << 16);
-	regmap_update_bits(rphy, 0xc3c, GENMASK(15, 0), 0x0221);
-	regmap_update_bits(rphy, 0xc3c, GENMASK(31, 16), (0x0221) << 16);
-	regmap_update_bits(rphy, 0xc40, GENMASK(15, 0), 0x0221);
+	PHY_STEP(regmap_update_bits(rphy, 0xc38, GENMASK(31, 16), (0x0221) << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc3c, GENMASK(15, 0), 0x0221));
+	PHY_STEP(regmap_update_bits(rphy, 0xc3c, GENMASK(31, 16), (0x0221) << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc40, GENMASK(15, 0), 0x0221));
 	//0xc44[15:0]=16'h0213
 	//0xc44[31:16]=16'h0213
 	//0xc48[15:0]=16'h0213
 	//0xc48[31:16]=16'h0213
-	regmap_update_bits(rphy, 0xc44, GENMASK(15, 0), 0x0213);
-	regmap_update_bits(rphy, 0xc44, GENMASK(31, 16), (0x0213) << 16);
-	regmap_update_bits(rphy, 0xc48, GENMASK(15, 0), 0x0213);
-	regmap_update_bits(rphy, 0xc48, GENMASK(31, 16), (0x0213) << 16);
+	PHY_STEP(regmap_update_bits(rphy, 0xc44, GENMASK(15, 0), 0x0213));
+	PHY_STEP(regmap_update_bits(rphy, 0xc44, GENMASK(31, 16), (0x0213) << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc48, GENMASK(15, 0), 0x0213));
+	PHY_STEP(regmap_update_bits(rphy, 0xc48, GENMASK(31, 16), (0x0213) << 16));
 	//0x97c[27:24]=4'h1
 	//0x97c[31:28]=4'h1
-	regmap_update_bits(rphy, 0x97c, GENMASK(27, 24), 0x1 << 24);
-	regmap_update_bits(rphy, 0x97c, GENMASK(31, 28), 0x1 << 28);
+	PHY_STEP(regmap_update_bits(rphy, 0x97c, GENMASK(27, 24), 0x1 << 24));
+	PHY_STEP(regmap_update_bits(rphy, 0x97c, GENMASK(31, 28), 0x1 << 28));
 	//0xc04[0]=1'h1
 	//0xc04[1]=1'h1
 	//0xc04[2]=1'h1
-	regmap_update_bits(rphy, 0xc04, BIT(0), BIT(0));
-	regmap_update_bits(rphy, 0xc04, BIT(1), BIT(1));
-	regmap_update_bits(rphy, 0xc04, BIT(2), BIT(2));
+	PHY_STEP(regmap_update_bits(rphy, 0xc04, BIT(0), BIT(0)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc04, BIT(1), BIT(1)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc04, BIT(2), BIT(2)));
 	//0xc00[20]=1'h1
 	//0xc00[21]=1'h0
 	//0xc00[22]=1'h0
-	regmap_update_bits(rphy, 0xc00, BIT(20), BIT(20));
-	regmap_update_bits(rphy, 0xc00, BIT(21), (~(1<<21)) & 0xffffffff);
-	regmap_update_bits(rphy, 0xc00, BIT(22), (~(1<<22)) & 0xffffffff);
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, BIT(20), BIT(20)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, BIT(21), (~(1<<21)) & 0xffffffff));
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, BIT(22), (~(1<<22)) & 0xffffffff));
 	//0xc64[28]=1'h1
 	//0xc64[29]=1'h1
 	//0xc64[30]=1'h1
 	//0xc64[31]=1'h1
-	regmap_update_bits(rphy, 0xc64, BIT(28), BIT(28));
-	regmap_update_bits(rphy, 0xc64, BIT(29), BIT(29));
-	regmap_update_bits(rphy, 0xc64, BIT(30), BIT(30));
-	regmap_update_bits(rphy, 0xc64, BIT(31), BIT(31));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(28), BIT(28)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(29), BIT(29)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(30), BIT(30)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(31), BIT(31)));
 	/*
 	0xc80[0]=1'h1
 	0xc80[2]=1'h1
@@ -103,37 +110,37 @@ static void mt6890_sgmii_phy_gen1(struct regmap *rphy)
 	0xc80[21:20]=2'h2
 	0xc80[27:26]=2'h0
 	0xc80[30:29]=2'h0*/
-	regmap_update_bits(rphy, 0xc80, BIT(0), BIT(0));
-	regmap_update_bits(rphy, 0xc80, BIT(2), BIT(2));
-	regmap_update_bits(rphy, 0xc80, BIT(4), BIT(4));
-	regmap_update_bits(rphy, 0xc80, BIT(6), BIT(6));
-	regmap_update_bits(rphy, 0xc80, GENMASK(12, 11), 0x2 << 11);
-	regmap_update_bits(rphy, 0xc80, GENMASK(15, 14), 0x2 << 14);
-	regmap_update_bits(rphy, 0xc80, GENMASK(18, 17), 0x2 << 17);
-	regmap_update_bits(rphy, 0xc80, GENMASK(21, 20), 0x2 << 20);
-	regmap_update_bits(rphy, 0xc80, GENMASK(27, 26), 0x0 << 26);
-	regmap_update_bits(rphy, 0xc80, GENMASK(30, 29), 0x0 << 29);
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(0), BIT(0)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(2), BIT(2)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(4), BIT(4)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(6), BIT(6)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(12, 11), 0x2 << 11));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(15, 14), 0x2 << 14));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(18, 17), 0x2 << 17));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(21, 20), 0x2 << 20));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(27, 26), 0x0 << 26));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(30, 29), 0x0 << 29));
 	//0xc84[1:0]=2'h0
 	//0xc84[4:3]=2'h0
-	regmap_update_bits(rphy, 0xc84, GENMASK(1, 0), 0x0);
-	regmap_update_bits(rphy, 0xc84, GENMASK(4, 3), 0x0 <<3);
+	PHY_STEP(regmap_update_bits(rphy, 0xc84, GENMASK(1, 0), 0x0));
+	PHY_STEP(regmap_update_bits(rphy, 0xc84, GENMASK(4, 3), 0x0 <<3));
 	//0x928[31]=1'h1
 	//0x928[30]=1'h1
-	regmap_update_bits(rphy, 0x928, BIT(31), BIT(31));
-	regmap_update_bits(rphy, 0x928, BIT(30), BIT(30));
+	PHY_STEP(regmap_update_bits(rphy, 0x928, BIT(31), BIT(31)));
+	PHY_STEP(regmap_update_bits(rphy, 0x928, BIT(30), BIT(30)));
 	/*
 	0xa78[4:0]=5'h04
 	0xa78[10:6]=5'h01
 	0xa78[16:12]=5'h04
 	0xa78[22:18]=5'h04
 	0xa78[28:24]=5'h01*/
-	regmap_update_bits(rphy, 0xa78, GENMASK(4, 0), 0x4);
-	regmap_update_bits(rphy, 0xa78, GENMASK(10, 6), 0x1 << 6);
-	regmap_update_bits(rphy, 0xa78, GENMASK(16, 12), 0x4 << 12);
-	regmap_update_bits(rphy, 0xa78, GENMASK(22, 18), 0x4 << 18);
-	regmap_update_bits(rphy, 0xa78, GENMASK(28, 24), 0x1 << 24);
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(4, 0), 0x4));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(10, 6), 0x1 << 6));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(16, 12), 0x4 << 12));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(22, 18), 0x4 << 18));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(28, 24), 0x1 << 24));
 	//0xa7c[4:0] = 0x04
-	regmap_update_bits(rphy, 0xa7c, GENMASK(4, 0), 0x4);
+	PHY_STEP(regmap_update_bits(rphy, 0xa7c, GENMASK(4, 0), 0x4));
 	//0xc88[7:4] = 0
 	//0xc88[11:8]= 0
 	//0xc88[15:12] = 0
@@ -141,132 +148,134 @@ static void mt6890_sgmii_phy_gen1(struct regmap *rphy)
 	//0xc88[25:23]=3'h4
 	//0xc88[28:26]=3'h4
 	//0xc88[31:29]=3'h4
-	regmap_update_bits(rphy, 0xc88, GENMASK(7, 4), 0x0 << 4);
-	regmap_update_bits(rphy, 0xc88, GENMASK(11, 8), 0x0 << 8);
-	regmap_update_bits(rphy, 0xc88, GENMASK(15, 12), 0x0 << 12);
-	regmap_update_bits(rphy, 0xc88, GENMASK(19, 16), 0x0 << 16);
-	regmap_update_bits(rphy, 0xc88, GENMASK(25, 23), 0x4 << 23);
-	regmap_update_bits(rphy, 0xc88, GENMASK(28, 26), 0x4 << 26);
-	regmap_update_bits(rphy, 0xc88, GENMASK(31, 29), 0x4 << 29);
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(7, 4), 0x0 << 4));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(11, 8), 0x0 << 8));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(15, 12), 0x0 << 12));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(19, 16), 0x0 << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(25, 23), 0x4 << 23));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(28, 26), 0x4 << 26));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(31, 29), 0x4 << 29));
 	//0xc8c[2:0]=3'h4
-	regmap_update_bits(rphy, 0xc8c, GENMASK(2, 0), 0x4);
+	PHY_STEP(regmap_update_bits(rphy, 0xc8c, GENMASK(2, 0), 0x4));
 	//0xb20[31:28]=4'h3
-	regmap_update_bits(rphy, 0xb20, GENMASK(31, 28), 0x3 << 28);
+	PHY_STEP(regmap_update_bits(rphy, 0xb20, GENMASK(31, 28), 0x3 << 28));
 	//0x9e8[19:15]=5'h14
 	//0x9e8[14]=1'h1
 	//0x9e8[25:21]=5'h00
 	//0x9e8[20]=1'h1
-	regmap_update_bits(rphy, 0x9e8, GENMASK(19, 15), 0x14 << 15);
-	regmap_update_bits(rphy, 0x9e8, BIT(14), BIT(14));
-	regmap_update_bits(rphy, 0x9e8, GENMASK(25, 21), 0x0 << 21);
-	regmap_update_bits(rphy, 0x9e8, BIT(20), BIT(20));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, GENMASK(19, 15), 0x14 << 15));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, BIT(14), BIT(14)));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, GENMASK(25, 21), 0x0 << 21));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, BIT(20), BIT(20)));
 	//0x948[29:24]=6'h3f
-	regmap_update_bits(rphy, 0x948, GENMASK(29, 24), 0x3f << 24);
+	PHY_STEP(regmap_update_bits(rphy, 0x948, GENMASK(29, 24), 0x3f << 24));
 	//0x994[18:16]=3'h0
-	regmap_update_bits(rphy, 0x994, GENMASK(18, 16), 0x0 << 16);
+	PHY_STEP(regmap_update_bits(rphy, 0x994, GENMASK(18, 16), 0x0 << 16));
 	//0x938[15]=1'h1
-	regmap_update_bits(rphy, 0x938, BIT(15), BIT(15));
+	PHY_STEP(regmap_update_bits(rphy, 0x938, BIT(15), BIT(15)));
 	//0x940[30]=1'h1
-	regmap_update_bits(rphy, 0x940, BIT(30), BIT(30));
+	PHY_STEP(regmap_update_bits(rphy, 0x940, BIT(30), BIT(30)));
 	//0x960[24:15]=10'h0
-	regmap_update_bits(rphy, 0x960, GENMASK(24, 15), 0x0 << 15);
+	PHY_STEP(regmap_update_bits(rphy, 0x960, GENMASK(24, 15), 0x0 << 15));
 	//0x720[13]=1'h1
-	regmap_update_bits(rphy, 0x720, BIT(13), BIT(13));
+	PHY_STEP(regmap_update_bits(rphy, 0x720, BIT(13), BIT(13)));
 	//0x810[24]=1'h1
-	regmap_update_bits(rphy, 0x810, BIT(24), BIT(24));
+	PHY_STEP(regmap_update_bits(rphy, 0x810, BIT(24), BIT(24)));
 	//usleep_range(200, 100);
 	//0x940[11]=1'h1
-	regmap_update_bits(rphy, 0x940, BIT(11), BIT(11));
+	PHY_STEP(regmap_update_bits(rphy, 0x940, BIT(11), BIT(11)));
 	//usleep_range(200, 100);
 	//0xa00[6]=1'h1
 	//0xa00[5]=1'h1
-	regmap_update_bits(rphy, 0xa00, BIT(6), BIT(6));
-	regmap_update_bits(rphy, 0xa00, BIT(5), BIT(5));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(6), BIT(6)));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(5), BIT(5)));
 	//usleep_range(200, 100);
 	//0x720[13]=1'h0
-	regmap_update_bits(rphy, 0x720, BIT(13), (~(1<<13)) & 0xffffffff);
+	PHY_STEP(regmap_update_bits(rphy, 0x720, BIT(13), (~(1<<13)) & 0xffffffff));
 	//usleep_range(200, 100);
 	//0x934[20]=1'h1
-	regmap_update_bits(rphy, 0x934, BIT(20), 0x1 << 20);
+	PHY_STEP(regmap_update_bits(rphy, 0x934, BIT(20), 0x1 << 20));
+
+	return 0;
 }
 
-static void mt6890_sgmii_phy_gen2(struct regmap *rphy)
+static int mt6890_sgmii_phy_gen2(struct regmap *rphy)
 {
 	unsigned int val;
 
 	//0xb44[3] = 1'b0
-	regmap_update_bits(rphy, 0xb44, BIT(3), (~(1<<3)) & 0xffffffff);
+	PHY_STEP(regmap_update_bits(rphy, 0xb44, BIT(3), (~(1<<3)) & 0xffffffff));
 	//0x720[15] = 1'b1
 	//regmap_update_bits(rphy, 0x720, BIT(15), 1);
-	regmap_read(rphy, 0x720, &val);
+	PHY_STEP(regmap_read(rphy, 0x720, &val));
 	val &= ~BIT(15);
 	val |= BIT(15);
-	regmap_write(rphy, 0x720, val);
+	PHY_STEP(regmap_write(rphy, 0x720, val));
 	//0xc00[13:12] = 2'h2
 	//0xc00[17:16] = 2'h2
-	regmap_read(rphy, 0xc00, &val);
+	PHY_STEP(regmap_read(rphy, 0xc00, &val));
 	//regmap_update_bits(rphy, 0xc00, GENMASK(13, 12), 0x2);
 	//regmap_update_bits(rphy, 0xc00, GENMASK(17, 16), 0x2);
-	regmap_read(rphy, 0xc00, &val);
+	PHY_STEP(regmap_read(rphy, 0xc00, &val));
 	val &= ~GENMASK(13, 12);
 	val |= (0x2 << 12);
-	regmap_write(rphy, 0xc00, val);
-	regmap_read(rphy, 0xc00, &val);
+	PHY_STEP(regmap_write(rphy, 0xc00, val));
+	PHY_STEP(regmap_read(rphy, 0xc00, &val));
 	val &= ~GENMASK(17, 16);
 	val |= (0x2 << 16);
-	regmap_write(rphy, 0xc00, val);
+	PHY_STEP(regmap_write(rphy, 0xc00, val));
 	//0xa00[10]=1'b1
 	//0xa00[16]=1'b1
-	regmap_update_bits(rphy, 0xa00, BIT(10), BIT(10));
-	regmap_update_bits(rphy, 0xa00, BIT(16), BIT(16));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(10), BIT(10)));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(16), BIT(16)));
 	//0xc28[31:0]=32'hf0627627
 	//0xc2c[31:0]=32'hf0627627
 	//0xc30[31:0]=32'hf0627627
 	//0xc34[31:0]=32'hf0627627
-	regmap_update_bits(rphy, 0xc28, GENMASK(31, 0), 0xf0627627);
-	regmap_update_bits(rphy, 0xc2c, GENMASK(31, 0), 0xf0627627);
-	regmap_update_bits(rphy, 0xc30, GENMASK(31, 0), 0xf0627627);
-	regmap_update_bits(rphy, 0xc34, GENMASK(31, 0), 0xf0627627);
+	PHY_STEP(regmap_update_bits(rphy, 0xc28, GENMASK(31, 0), 0xf0627627));
+	PHY_STEP(regmap_update_bits(rphy, 0xc2c, GENMASK(31, 0), 0xf0627627));
+	PHY_STEP(regmap_update_bits(rphy, 0xc30, GENMASK(31, 0), 0xf0627627));
+	PHY_STEP(regmap_update_bits(rphy, 0xc34, GENMASK(31, 0), 0xf0627627));
 	//0xc38[31:16]=16'h02aa
 	//0xc3c[15:0]=16'h02aa
 	//0xc3c[31:16]=16'h02aa
 	//0xc40[15:0]=16'h02aa
-	regmap_update_bits(rphy, 0xc38, GENMASK(31, 16), 0x02aa << 16);
-	regmap_update_bits(rphy, 0xc3c, GENMASK(15, 0), 0x02aa);
-	regmap_update_bits(rphy, 0xc3c, GENMASK(31, 16), 0x02aa << 16);
-	regmap_update_bits(rphy, 0xc40, GENMASK(15, 0), 0x02aa);
+	PHY_STEP(regmap_update_bits(rphy, 0xc38, GENMASK(31, 16), 0x02aa << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc3c, GENMASK(15, 0), 0x02aa));
+	PHY_STEP(regmap_update_bits(rphy, 0xc3c, GENMASK(31, 16), 0x02aa << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc40, GENMASK(15, 0), 0x02aa));
 	//0xc44[15:0]= 16'h0297
 	//0xc44[31:16]=16'h0297
 	//0xc48[15:0]= 16'h0297
 	//0xc48[31:16]=16'h0297
-	regmap_update_bits(rphy, 0xc44, GENMASK(15, 0), 0x0297);
-	regmap_update_bits(rphy, 0xc44, GENMASK(31, 16), 0x0297<<16);
-	regmap_update_bits(rphy, 0xc48, GENMASK(15, 0), 0x0297);
-	regmap_update_bits(rphy, 0xc48, GENMASK(31, 16), 0x0297<<16);
+	PHY_STEP(regmap_update_bits(rphy, 0xc44, GENMASK(15, 0), 0x0297));
+	PHY_STEP(regmap_update_bits(rphy, 0xc44, GENMASK(31, 16), 0x0297<<16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc48, GENMASK(15, 0), 0x0297));
+	PHY_STEP(regmap_update_bits(rphy, 0xc48, GENMASK(31, 16), 0x0297<<16));
 	//0x97c[27:24]=4'h3
 	//0x97c[31:28]=4'h3
-	regmap_update_bits(rphy, 0x97c, GENMASK(27, 24), 0x3<<24);
-	regmap_update_bits(rphy, 0x97c, GENMASK(31, 28), 0x3<<28);
+	PHY_STEP(regmap_update_bits(rphy, 0x97c, GENMASK(27, 24), 0x3<<24));
+	PHY_STEP(regmap_update_bits(rphy, 0x97c, GENMASK(31, 28), 0x3<<28));
 	//0xc04[0]= 1'h1
 	//0xc04[1]= 1'h1
 	//0xc04[2]= 1'h1
-	regmap_update_bits(rphy, 0xc04, BIT(0), BIT(0));
-	regmap_update_bits(rphy, 0xc04, BIT(1), BIT(1));
-	regmap_update_bits(rphy, 0xc04, BIT(2), BIT(2));
+	PHY_STEP(regmap_update_bits(rphy, 0xc04, BIT(0), BIT(0)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc04, BIT(1), BIT(1)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc04, BIT(2), BIT(2)));
 	//0xc00[20]=1'h1
 	//0xc00[21]=1'h0
 	//0xc00[22]=1'h1
-	regmap_update_bits(rphy, 0xc00, BIT(20), BIT(20));
-	regmap_update_bits(rphy, 0xc00, BIT(21),(~(1<<21)) & 0xffffffff);
-	regmap_update_bits(rphy, 0xc00, BIT(22), BIT(22));
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, BIT(20), BIT(20)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, BIT(21),(~(1<<21)) & 0xffffffff));
+	PHY_STEP(regmap_update_bits(rphy, 0xc00, BIT(22), BIT(22)));
 	//0xc64[28]=1'h1
 	//0xc64[29]=1'h1
 	//0xc64[30]=1'h1
 	//0xc64[31]=1'h1
-	regmap_update_bits(rphy, 0xc64, BIT(28), BIT(28));
-	regmap_update_bits(rphy, 0xc64, BIT(29), BIT(29));
-	regmap_update_bits(rphy, 0xc64, BIT(30), BIT(30));
-	regmap_update_bits(rphy, 0xc64, BIT(31), BIT(31));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(28), BIT(28)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(29), BIT(29)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(30), BIT(30)));
+	PHY_STEP(regmap_update_bits(rphy, 0xc64, BIT(31), BIT(31)));
 	//0xc80[0]= 1'h0
 	//0xc80[2]= 1'h0
 	//0xc80[4]= 1'h0
@@ -277,32 +286,32 @@ static void mt6890_sgmii_phy_gen2(struct regmap *rphy)
 	//0xc80[21:20]=2'h1
 	//0xc80[27:26]=2'h1
 	//0xc80[30:29]=2'h1
-	regmap_update_bits(rphy, 0xc80, BIT(0), (~(1<<0)) & 0xffffffff);
-	regmap_update_bits(rphy, 0xc80, BIT(2), (~(1<<2)) & 0xffffffff);
-	regmap_update_bits(rphy, 0xc80, BIT(4), (~(1<<4)) & 0xffffffff);
-	regmap_update_bits(rphy, 0xc80, BIT(6), (~(1<<6)) & 0xffffffff);
-	regmap_update_bits(rphy, 0xc80, GENMASK(12, 11), 0x1 << 11);
-	regmap_update_bits(rphy, 0xc80, GENMASK(15, 14), 0x1 << 14);
-	regmap_update_bits(rphy, 0xc80, GENMASK(18, 17), 0x1<< 17);
-	regmap_update_bits(rphy, 0xc80, GENMASK(21, 20), 0x1 << 20);
-	regmap_update_bits(rphy, 0xc80, GENMASK(27, 26), 0x1<< 26);
-	regmap_update_bits(rphy, 0xc80, GENMASK(30, 29), 0x1<< 29);
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(0), (~(1<<0)) & 0xffffffff));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(2), (~(1<<2)) & 0xffffffff));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(4), (~(1<<4)) & 0xffffffff));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, BIT(6), (~(1<<6)) & 0xffffffff));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(12, 11), 0x1 << 11));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(15, 14), 0x1 << 14));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(18, 17), 0x1<< 17));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(21, 20), 0x1 << 20));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(27, 26), 0x1<< 26));
+	PHY_STEP(regmap_update_bits(rphy, 0xc80, GENMASK(30, 29), 0x1<< 29));
 	//0xc84[1:0]=  2'h1
 	//0xc84[4:3]=  2'h1
-	regmap_update_bits(rphy, 0xc84, GENMASK(1, 0), 0x1);
-	regmap_update_bits(rphy, 0xc84, GENMASK(4, 3), 0x1 <<3);
+	PHY_STEP(regmap_update_bits(rphy, 0xc84, GENMASK(1, 0), 0x1));
+	PHY_STEP(regmap_update_bits(rphy, 0xc84, GENMASK(4, 3), 0x1 <<3));
 	//0xa78[4:0]=  5'h09
 	//0xa78[10:6]= 5'h02
 	//0xa78[16:12]=5'h09
 	//0xa78[22:18]=5'h09
 	//0xa78[28:24]=5'h02
-	regmap_update_bits(rphy, 0xa78, GENMASK(4, 0), 0x9);
-	regmap_update_bits(rphy, 0xa78, GENMASK(10, 6), 0x2 << 6);
-	regmap_update_bits(rphy, 0xa78, GENMASK(16, 12), 0x9 <<12);
-	regmap_update_bits(rphy, 0xa78, GENMASK(22, 18), 0x9<<18);
-	regmap_update_bits(rphy, 0xa78, GENMASK(28, 24), 0x2<<24);
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(4, 0), 0x9));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(10, 6), 0x2 << 6));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(16, 12), 0x9 <<12));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(22, 18), 0x9<<18));
+	PHY_STEP(regmap_update_bits(rphy, 0xa78, GENMASK(28, 24), 0x2<<24));
 	//0xa7c[4:0]=  5'h09
-	regmap_update_bits(rphy, 0xa7c, GENMASK(4, 0), 0x9);
+	PHY_STEP(regmap_update_bits(rphy, 0xa7c, GENMASK(4, 0), 0x9));
 	//0xc88[7:4]=  4'h2
 	//0xc88[11:8]= 4'h2
 	//0xc88[15:12]=4'h2
@@ -310,56 +319,60 @@ static void mt6890_sgmii_phy_gen2(struct regmap *rphy)
 	//0xc88[25:23]=3'h3
 	//0xc88[28:26]=3'h3
 	//0xc88[31:29]=3'h3
-	regmap_update_bits(rphy, 0xc88, GENMASK(7, 4), 0x2 << 4);
-	regmap_update_bits(rphy, 0xc88, GENMASK(11, 8), 0x2 << 8);
-	regmap_update_bits(rphy, 0xc88, GENMASK(15, 12), 0x2 << 12);
-	regmap_update_bits(rphy, 0xc88, GENMASK(19, 16), 0x2 << 16);
-	regmap_update_bits(rphy, 0xc88, GENMASK(25, 23), 0x3 << 23);
-	regmap_update_bits(rphy, 0xc88, GENMASK(28, 26), 0x3 << 26);
-	regmap_update_bits(rphy, 0xc88, GENMASK(31, 29), 0x3 << 29);
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(7, 4), 0x2 << 4));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(11, 8), 0x2 << 8));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(15, 12), 0x2 << 12));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(19, 16), 0x2 << 16));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(25, 23), 0x3 << 23));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(28, 26), 0x3 << 26));
+	PHY_STEP(regmap_update_bits(rphy, 0xc88, GENMASK(31, 29), 0x3 << 29));
 	//0xc8c[2:0]=3'h3
-	regmap_update_bits(rphy, 0xc8c, GENMASK(2, 0), 0x3);
+	PHY_STEP(regmap_update_bits(rphy, 0xc8c, GENMASK(2, 0), 0x3));
 	//0xb20[31:28]=4'h1
-	regmap_update_bits(rphy, 0xb20, GENMASK(31, 28), 0x1 << 28);
+	PHY_STEP(regmap_update_bits(rphy, 0xb20, GENMASK(31, 28), 0x1 << 28));
 	//0x9e8[19:15]=5'h15
 	//0x9e8[14]=1'h1
 	//0x9e8[25:21]=5'h10
 	//0x9e8[20]=1'h1
-	regmap_update_bits(rphy, 0x9e8, GENMASK(19, 15), 0x15 <<15);
-	regmap_update_bits(rphy, 0x9e8, BIT(14), BIT(14));
-	regmap_update_bits(rphy, 0x9e8, GENMASK(25, 21), 0x10 << 21);
-	regmap_update_bits(rphy, 0x9e8, BIT(20), BIT(20));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, GENMASK(19, 15), 0x15 <<15));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, BIT(14), BIT(14)));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, GENMASK(25, 21), 0x10 << 21));
+	PHY_STEP(regmap_update_bits(rphy, 0x9e8, BIT(20), BIT(20)));
 	//0x9ec[23:20]=4'h6
 	//0x9ec[30:26]=5'h19
-	regmap_update_bits(rphy, 0x9ec, GENMASK(23, 20), 0x6 << 20);
-	regmap_update_bits(rphy, 0x9ec, GENMASK(30, 26), 0x19 << 26);
+	PHY_STEP(regmap_update_bits(rphy, 0x9ec, GENMASK(23, 20), 0x6 << 20));
+	PHY_STEP(regmap_update_bits(rphy, 0x9ec, GENMASK(30, 26), 0x19 << 26));
 	//0x948[29:24]=6'h3f
-	regmap_update_bits(rphy, 0x948, GENMASK(29, 24), 0x3f << 24);
+	PHY_STEP(regmap_update_bits(rphy, 0x948, GENMASK(29, 24), 0x3f << 24));
 	//0x994[18:16]=3'h1
-	regmap_update_bits(rphy, 0x994, GENMASK(18, 16), 0x1 <<16);
+	PHY_STEP(regmap_update_bits(rphy, 0x994, GENMASK(18, 16), 0x1 <<16));
 	//0x938[15]=1'h1
-	regmap_update_bits(rphy, 0x938, BIT(15), BIT(15));
+	PHY_STEP(regmap_update_bits(rphy, 0x938, BIT(15), BIT(15)));
 	//0x940[30]=1'h1
-	regmap_update_bits(rphy, 0x940, BIT(30), BIT(30));
+	PHY_STEP(regmap_update_bits(rphy, 0x940, BIT(30), BIT(30)));
 	//0x720[13]=1'h1
-	regmap_update_bits(rphy, 0x720, BIT(13), BIT(13));
+	PHY_STEP(regmap_update_bits(rphy, 0x720, BIT(13), BIT(13)));
 	//0x810[24]=1'h1
-	regmap_update_bits(rphy, 0x810, BIT(24), BIT(24));
+	PHY_STEP(regmap_update_bits(rphy, 0x810, BIT(24), BIT(24)));
 	usleep_range(1000, 1100);
 	//0x940[11]=1'h1
-	regmap_update_bits(rphy, 0x940, BIT(11), BIT(11));
+	PHY_STEP(regmap_update_bits(rphy, 0x940, BIT(11), BIT(11)));
 	//0xa00[6]= 1'h1
 	//0xa00[5]= 1'h1
 	usleep_range(100, 110);
-	regmap_update_bits(rphy, 0xa00, BIT(6), BIT(6));
-	regmap_update_bits(rphy, 0xa00, BIT(5), BIT(5));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(6), BIT(6)));
+	PHY_STEP(regmap_update_bits(rphy, 0xa00, BIT(5), BIT(5)));
 	usleep_range(1000, 1100);
 	//0x720[13]=1'h0
-	regmap_update_bits(rphy, 0x720, BIT(13), (~(1<<13)) & 0xffffffff);
+	PHY_STEP(regmap_update_bits(rphy, 0x720, BIT(13), (~(1<<13)) & 0xffffffff));
 	usleep_range(1000, 1100);
 	//0x934[20= 1'h1
-	regmap_update_bits(rphy, 0x934, BIT(20), BIT(20));
+	PHY_STEP(regmap_update_bits(rphy, 0x934, BIT(20), BIT(20)));
+
+	return 0;
 }
+
+#undef PHY_STEP
 
 /* vendor SGMSYS registers used by the sequence below (not in pcs-mtk-lynxi) */
 #define MT6890_SGMSYS_RESERVED		0x24
@@ -374,54 +387,62 @@ static void mt6890_sgmii_phy_gen2(struct regmap *rphy)
  * mtk_sgmii_phy_gen1/2(). "gen2" is the vendor's 3.125 Gbaud (2500base-x)
  * set, "gen1" its 1.25 Gbaud (SGMII/1000base-x) set.
  */
-void mtk_sgmii_phy_mt6890_config(struct mtk_eth *eth, int id,
+int mtk_sgmii_phy_mt6890_config(struct mtk_eth *eth, int id,
 				 phy_interface_t interface)
 {
 	struct device_node *np;
 	struct regmap *rsys;
 	struct regmap *rphy;
 	unsigned int val;
-
-	static phy_interface_t done[MTK_MAX_DEVS];	/* PHY_INTERFACE_MODE_NA (0): not yet */
+	int ret;
 
 	if (id < 0 || id >= MTK_MAX_DEVS)
-		return;
+		return -EINVAL;
 	rphy = eth->sgmii_phy_regmap[id];
 	if (!rphy)
-		return;
+		return 0;
 	/*
 	 * Once per path and mode, as the vendor kernel: a second run on a link that is already up (phylink restarts it
 	 * whenever the interface goes down and up, e.g. OpenWrt's netifd or a MAC change) left the transmit direction to
 	 * the switch dead: QDMA queue 5 never completed again (6.12 bring-up, 2026-12-04).
 	 */
-	if (done[id] == interface) {
-		dev_info(eth->dev, "sgmii path %d: analog init for %s already done\n", id, phy_modes(interface));
-		return;
-	}
-	done[id] = interface;
+	if (eth->sgmii_phy_mode[id] == interface)
+		return 0;
 
 	np = of_parse_phandle(eth->dev->of_node, "mediatek,sgmiisys", id);
 	if (!np)
-		return;
+		return -ENODEV;
 	rsys = syscon_node_to_regmap(np);
 	of_node_put(np);
 	if (IS_ERR(rsys))
-		return;
+		return PTR_ERR(rsys);
 
-	/* first two steps of the vendor's gen1/gen2 */
-	regmap_write(rsys, MT6890_SGMSYS_RESERVED, 0x1000fa);
-	regmap_read(rsys, MT6890_SGMSYS_QPHY_PWR_CTRL, &val);
-	regmap_write(rsys, MT6890_SGMSYS_QPHY_PWR_CTRL,
-		     val & ~MT6890_SGMII_PHYA_PWD);
+	/* After a partial mode change neither the old nor the new mode is valid. */
+	eth->sgmii_phy_mode[id] = PHY_INTERFACE_MODE_NA;
+	ret = regmap_write(rsys, MT6890_SGMSYS_RESERVED, 0x1000fa);
+	if (ret)
+		return ret;
+	ret = regmap_read(rsys, MT6890_SGMSYS_QPHY_PWR_CTRL, &val);
+	if (ret)
+		return ret;
+	ret = regmap_write(rsys, MT6890_SGMSYS_QPHY_PWR_CTRL,
+			   val & ~MT6890_SGMII_PHYA_PWD);
+	if (ret)
+		return ret;
 
 	if (interface == PHY_INTERFACE_MODE_2500BASEX)
-		mt6890_sgmii_phy_gen2(rphy);
+		ret = mt6890_sgmii_phy_gen2(rphy);
 	else
-		mt6890_sgmii_phy_gen1(rphy);
+		ret = mt6890_sgmii_phy_gen1(rphy);
+	if (ret)
+		return ret;
 
+	eth->sgmii_phy_mode[id] = interface;
 	dev_info(eth->dev, "sgmii path %d: analog init (%s) for %s\n", id,
 		 interface == PHY_INTERFACE_MODE_2500BASEX ? "gen2" : "gen1",
 		 phy_modes(interface));
+
+	return 0;
 }
 
 /*
