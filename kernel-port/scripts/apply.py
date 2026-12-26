@@ -1234,17 +1234,21 @@ if "apply.py 26" not in t:
          "	if (ret < 0)\n"
          "		return ret;\n\n"
          "	/* apply.py 26: the board's calibration, per PCI domain (meteor2) */\n"
-         "	if (!ret && dev_is_pci(dev->mt76.dev)) {\n"
+         "	if (!ret && dev_is_pci(dev->mt76.dev) && is_mt7915(&dev->mt76) &&\n"
+         "	    of_machine_is_compatible(\"telstra,meteor2\")) {\n"
          "		const struct firmware *fw = NULL;\n"
+         "		int domain = pci_domain_nr(to_pci_dev(dev->mt76.dev)->bus);\n"
+         "		u8 *eeprom = dev->mt76.eeprom.data;\n"
          "		char name[48];\n\n"
-         "		snprintf(name, sizeof(name), \"mediatek/meteor2-eeprom-%04x.bin\",\n"
-         "			 pci_domain_nr(to_pci_dev(dev->mt76.dev)->bus));\n"
-         "		if (!request_firmware_direct(&fw, name, dev->mt76.dev) && fw->size >= eeprom_size) {\n"
-         "			memcpy(dev->mt76.eeprom.data, fw->data, eeprom_size);\n"
+         "		snprintf(name, sizeof(name), \"mediatek/meteor2-eeprom-%04x.bin\", domain);\n"
+         "		if ((domain == 0 || domain == 1) &&\n"
+         "		    !request_firmware_direct(&fw, name, dev->mt76.dev) &&\n"
+         "		    fw->size >= eeprom_size) {\n"
+         "			memcpy(eeprom, fw->data, eeprom_size);\n"
          "			/* each chip's band, as the stock driver's profiles: pcie0 = 5 GHz, pcie1 = 2.4 GHz (the board's\n"
          "			 * EEPROMs leave it unset, which reads as dual band: OpenWrt then put both radios on 5 GHz) */\n"
-         "			u8p_replace_bits(&dev->mt76.eeprom.data[MT_EE_WIFI_CONF],\n"
-         "					 pci_domain_nr(to_pci_dev(dev->mt76.dev)->bus) ? MT_EE_BAND_SEL_2GHZ : MT_EE_BAND_SEL_5GHZ,\n"
+         "			u8p_replace_bits(&eeprom[MT_EE_WIFI_CONF],\n"
+         "					 domain ? MT_EE_BAND_SEL_2GHZ : MT_EE_BAND_SEL_5GHZ,\n"
          "					 MT_EE_WIFI_CONF0_BAND_SEL);\n"
          "			dev_info(dev->mt76.dev, \"EEPROM from %s\\n\", name);\n"
          "			ret = 1;\n"
@@ -1256,6 +1260,8 @@ if "apply.py 26" not in t:
          "	} else {\n")
     if "#include <linux/pci.h>" not in t:
         t = t.replace("#include <linux/firmware.h>\n", "#include <linux/firmware.h>\n#include <linux/pci.h>\n", 1)
+    if "#include <linux/of.h>" not in t:
+        t = t.replace("#include <linux/pci.h>\n", "#include <linux/of.h>\n#include <linux/pci.h>\n", 1)
     write(EE, t)
 
 # ---------------------------------------------------------------------------
