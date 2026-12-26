@@ -1,0 +1,32 @@
+#!/bin/sh
+# Restore an AP that netifd recreated while the LAN bridge stayed up.
+case "$1" in phy[01]-ap0) dev=$1 ;; *) exit 0 ;; esac
+idx=$(cat "/sys/class/net/$dev/ifindex") || exit 0
+# Wait for bridge membership without blocking the hotplug queue. A newer
+# interface with the same name will get its own event.
+for delay in 2 3 5 10 20 30; do
+	sleep "$delay"
+	[ "$(cat "/sys/class/net/$dev/ifindex")" = "$idx" ] || exit 0
+	[ -d "/sys/class/net/br-lan/brif/$dev" ] && break
+done
+[ -d "/sys/class/net/br-lan/brif/$dev" ] || exit 0
+live=$(nft list flowtable inet fw4 ft) || exit 0
+case "$live" in *\""$dev"\"*) exit 0 ;; esac
+case "$live" in *"flags offload"*) ;; *) exit 0 ;; esac
+# Only restore a device fw4 itself would include. Leave disabled flow
+# offload, custom flowtables and pending firewall edits alone.
+[ -z "$(uci -q changes firewall)" ] || exit 0
+plan=$(fw4 print) || exit 0
+printf '%s\n' "$plan" | awk -v dev="\"$dev\"" '
+	$1 == "flowtable" && $2 == "ft" { ft = 1; next }
+	ft && $1 == "}" { exit }
+	ft && $1 == "devices" && index($0, dev) { member = 1 }
+	ft && $1 == "flags" && $2 == "offload;" { hw = 1 }
+	END { exit !(member && hw) }
+' || exit 0
+[ "$(cat "/sys/class/net/$dev/ifindex")" = "$idx" ] || exit 0
+[ -d "/sys/class/net/br-lan/brif/$dev" ] || exit 0
+case "$live" in *counter*) counter='counter;' ;; *) counter= ;; esac
+# No hook or priority: this can only extend an existing flowtable.
+nft add flowtable inet fw4 ft "{ devices = { \"$dev\" }; $counter flags offload; }" ||
+	logger -t telstra-flow "Could not restore $dev in fw4 ft"
