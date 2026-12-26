@@ -2256,6 +2256,45 @@ static void ccmni_md_state_callback(int md_id, int ccmni_idx,
 	}
 }
 
+/* The driver and networking core account for distinct receive drops.
+ * Match the core part of dev_get_stats() without re-entering ndo_get_stats64.
+ */
+static unsigned long ccmni_core_rx_drops(struct net_device *dev)
+{
+	const struct net_device_core_stats __percpu *stats;
+	unsigned long drops = 0;
+	int cpu;
+
+	stats = READ_ONCE(dev->core_stats);
+	if (stats)
+		for_each_possible_cpu(cpu)
+			drops += READ_ONCE(per_cpu_ptr(stats, cpu)->rx_dropped);
+
+	return drops;
+}
+
+struct ccmni_qstats {
+	u64 packets;
+	u32 qlen, drops;
+};
+
+static struct ccmni_qstats ccmni_read_qstats(struct Qdisc __rcu **ptr)
+{
+	struct ccmni_qstats stats = {};
+	struct Qdisc *qdisc;
+
+	rcu_read_lock();
+	qdisc = rcu_dereference(*ptr);
+	if (qdisc) {
+		stats.packets = u64_stats_read(&qdisc->bstats.packets);
+		stats.qlen = READ_ONCE(qdisc->q.qlen);
+		stats.drops = READ_ONCE(qdisc->qstats.drops);
+	}
+	rcu_read_unlock();
+
+	return stats;
+}
+
 static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 {
 	struct ccmni_ctl_block *ctlb = ccmni_ctl_blk[md_id];
@@ -2264,8 +2303,7 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 	struct net_device *dev = NULL;
 	struct netdev_queue *dev_queue = NULL;
 	struct netdev_queue *ack_queue = NULL;
-	struct Qdisc *qdisc;
-	struct Qdisc *ack_qdisc;
+	struct ccmni_qstats data, ack;
 
 	if (ctlb == NULL)
 		return;
@@ -2284,16 +2322,13 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 	dev_queue = netdev_get_tx_queue(dev, 0);
 	if (ctlb->ccci_ops->md_ability & MODEM_CAP_CCMNI_MQ) {
 		ack_queue = netdev_get_tx_queue(dev, CCMNI_TXQ_FAST);
-		qdisc = dev_queue->qdisc;
-		ack_qdisc = ack_queue->qdisc;
-		/* stats.rx_dropped is dropped in ccmni,
-		 * dev->rx_dropped is dropped in net device layer
-		 */
+		data = ccmni_read_qstats(&dev_queue->qdisc);
+		ack = ccmni_read_qstats(&ack_queue->qdisc);
 		/* stats.tx_packets is count by ccmni, bstats.
 		 * packets is count by qdisc in net device layer
 		 */
 		CCMNI_DBG_MSG(md_id,
-			      "%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%d,%d), txq_len=(%d,%d), tx_drop=(%ld,%d,%d), rx_drop=(%ld,%ld), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx,0x%lx)\n",
+			      "%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%llu,%llu), txq_len=(%u,%u), tx_drop=(%ld,%u,%u), rx_drop=(%lu,%lu), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx,0x%lx)\n",
 				  dev->name,
 				  atomic_read(&ccmni->usage),
 				  atomic_read(&ccmni_tmp->usage),
@@ -2301,32 +2336,34 @@ static void ccmni_dump(int md_id, int ccmni_idx, unsigned int flag)
 			      dev->stats.rx_packets,
 				  dev->stats.rx_bytes,
 				  ccmni->rx_gro_cnt,
-			      dev->stats.tx_packets, qdisc->bstats.packets,
-				  ack_qdisc->bstats.packets,
-			      qdisc->q.qlen, ack_qdisc->q.qlen,
-			      dev->stats.tx_dropped, qdisc->qstats.drops,
-				  ack_qdisc->qstats.drops,
+			      dev->stats.tx_packets, data.packets,
+				  ack.packets,
+			      data.qlen, ack.qlen,
+			      dev->stats.tx_dropped, data.drops,
+				  ack.drops,
 			      dev->stats.rx_dropped,
-				  atomic_long_read(&dev->rx_dropped),
+				  ccmni_core_rx_drops(dev),
 			      ccmni->tx_busy_cnt[0], ccmni->tx_busy_cnt[1],
 			      dev->state, dev->flags, dev_queue->state,
 				  ack_queue->state);
-	} else
+	} else {
+		data = ccmni_read_qstats(&dev->qdisc);
 		CCMNI_DBG_MSG(md_id,
-			      "%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%ld), txq_len=%d, tx_drop=(%ld,%d), rx_drop=(%ld,%ld), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx)\n",
+			      "%s(%d,%d), irat_MD%d, rx=(%ld,%ld,%d), tx=(%ld,%ld), txq_len=%u, tx_drop=(%ld,%u), rx_drop=(%lu,%lu), tx_busy=(%ld,%ld), sta=(0x%lx,0x%x,0x%lx)\n",
 			      dev->name, atomic_read(&ccmni->usage),
 				  atomic_read(&ccmni_tmp->usage),
 						(ccmni->md_id + 1),
 			      dev->stats.rx_packets, dev->stats.rx_bytes,
 				  ccmni->rx_gro_cnt,
 			      dev->stats.tx_packets, dev->stats.tx_bytes,
-			      dev->qdisc->q.qlen, dev->stats.tx_dropped,
-				  dev->qdisc->qstats.drops,
+			      data.qlen, dev->stats.tx_dropped,
+				  data.drops,
 			      dev->stats.rx_dropped,
-				  atomic_long_read(&dev->rx_dropped),
+				  ccmni_core_rx_drops(dev),
 				  ccmni->tx_busy_cnt[0],
 			      ccmni->tx_busy_cnt[1], dev->state, dev->flags,
 				  dev_queue->state);
+	}
 }
 
 static void ccmni_dump_rx_status(int md_id, unsigned long long *status)

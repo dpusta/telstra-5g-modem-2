@@ -414,9 +414,7 @@ sub_all(f"{M}/ccmni/ccmni.c", "endfor_ifa(in_dev);", ";")
 sub_all(f"{M}/ccmni/ccmni.c", "#include <linux/netdevice.h>",
         "#include <linux/netdevice.h>\n#include <linux/ethtool.h>")
 
-# netdev rx_dropped moved into stats; ndo_tx_timeout gained queue_index
-sub_all(f"{M}/ccmni/ccmni.c", "atomic_long_read(&dev->rx_dropped)",
-        "dev->stats.rx_dropped")
+# ndo_tx_timeout gained queue_index
 sub_all(f"{M}/ccmni/ccmni.c",
         "static void ccmni_tx_timeout(struct net_device *dev)\n{",
         "static void ccmni_tx_timeout(struct net_device *dev, unsigned int txqueue)\n{")
