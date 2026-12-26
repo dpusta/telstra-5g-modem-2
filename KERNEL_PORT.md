@@ -900,6 +900,38 @@ bound, and both were removed when the table was deleted. TCP transfers
 also passed byte comparison. The test did not establish a higher peak
 throughput or validate operation at 2.5 Gbit/s.
 
+### Optional MT6890 cellular offload experiment
+
+The default build follows the wired and WED paths described below. To try the
+additional MED transport, pass `-e MT6890_MED=1` alongside `-e PROFILE=openwrt`
+to the kernel build container. This changes the DT, kernel and modules together.
+Use a matched set. The switch is build-time because it changes how DPMAIF
+shares buffers with MED even if flow offload is disabled. To revert the
+transport, boot a kernel built without this option and its matching modules.
+
+The experiment uses the MED firmware staged by the board's loader and the
+existing WO firmware extraction procedure. It adds no firmware files.
+Test with a wired management connection and a known working fallback.
+Enable hardware flow offloading in fw4 and use the one-boot WED RX option
+described below. Check `nft list flowtable inet fw4 ft` after association.
+The AP and ccmni1 must both be present. If an AP was missing during a radio
+restart, wait for association and reload the firewall before starting a new flow.
+
+For untagged routed IPv4 traffic, WDMA0 feeds PPE0 and WDMA1 feeds PPE1.
+The cellular egress is MDMA port 10 on CCMNI channel 1. Modem ingress uses
+PPE1. Other cellular channels, VLAN, PPPoE, IPv6 and bridged traffic are
+outside this test. Hardware forwarding can bypass CAKE and software counters.
+
+The WO processors need device and BSS updates as well as STA_REC. Without
+those updates, the RTQM R2H counter followed every frame even with translated
+headers. With the updates, R2Q and Q2N grew on both radios and the PPE
+bound flows to MDMA. This profile enables RX header translation in WED RX
+mode and retains host reorder processing. Check for duplicate delivery and
+loss under retries before enabling this in production.
+
+Run `python3 -m unittest discover -s openwrt612 -p 'test_med.py'` to test
+the mailbox layout, descriptor decoding and WO command gate on the host.
+
 ### Wi-Fi offload (WED), experimental and off by default
 
 `mt6890-wed.patch` lets the PPE send routed IPv4 TCP/UDP from a wired port
