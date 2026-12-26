@@ -59,7 +59,7 @@
 
 		/* MT6890 CPU-only suspend. Keep the shared cluster powered. */
 		idle-states {
-			entry-method = "arm,psci";
+			entry-method = "psci";
 
 			cpu_sleep: cpu-sleep {
 				compatible = "arm,idle-state";
@@ -737,8 +737,7 @@
 					status = "disabled";
 					reg = <3>;
 					phy-mode = "sgmii";
-					compatible = "ethernet-phy-id001c.c916",
-						     "ethernet-phy-ieee802.3-c22";
+					compatible = "ethernet-phy-id001c.c916";
 				};
 
 				phy8: ethernet-phy@8 {
@@ -1216,17 +1215,17 @@
 
 	gpio_keys: gpio_keys {
 		compatible = "gpio-keys";
-		button0 {
+		button-reset {
 			label = "RESET";
 			gpios = <&pio 7 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_RESTART>;
 		};
-		button1 {
+		button-light {
 			label = "LIGHT";
 			gpios = <&pio 20 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_LIGHTS_TOGGLE>;
 		};
-		button2 {
+		button-wps {
 			label = "WPS";
 			gpios = <&pio 10 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_WPS_BUTTON>;
