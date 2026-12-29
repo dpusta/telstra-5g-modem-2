@@ -129,6 +129,7 @@ ucidef_set_network_device_mac() { echo "$1 $2"; }
         self.assertEqual([(x['name'], x['macaddr']) for x in devices], [('br-lan', LAN), ('eth0', WAN)])
         self.assertEqual(db['firewall'][2]['o']['network'], ['wan', 'wan6', 'wan_6', 'wanb', 'wanb6'])
         self.assertEqual(db['firewall'][0]['o']['flow_offloading'], '0')
+        self.assertEqual(db['firewall'][0]['o']['flow_offloading_hw'], '0')
         self.assertEqual(self.upgrade(db), db)
 
     def test_upgrade_keeps_choices(self):
@@ -136,6 +137,7 @@ ucidef_set_network_device_mac() { echo "$1 $2"; }
         self.named(db, 'wan').update(apn='telstra.corp', roaming='1', metric='30')
         self.named(db, 'globals')['packet_steering'] = '1'
         db['firewall'][0]['o']['flow_offloading'] = '1'
+        db['firewall'][0]['o']['flow_offloading_hw'] = '1'
         db['firewall'][2]['o']['network'].remove('wanb')
         db['firewall'][1]['o']['network'].append('wanb')
         for s in db['network']:
