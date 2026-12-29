@@ -1,0 +1,14 @@
+--- a/drivers/net/ethernet/mediatek/mtk_wed.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed.c
+@@ -2767,3 +2767,8 @@ mtk_wed_irq_get(struct mtk_wed_device *dev, u32 mask)
+-	val = wed_r32(dev, MTK_WED_EXT_INT_STATUS);
+-	wed_w32(dev, MTK_WED_EXT_INT_STATUS, val);
+-	val &= ext_mask;
++	val = wed_r32(dev, MTK_WED_EXT_INT_STATUS);
++	/* On MT6890, WO acknowledges MID_RDY after scheduling its MIOD
++	 * worker. A host W1C here can lose its wakeup and fill the ring.
++	 */
++	if (dev->hw->mt6890 && mtk_wed_get_rx_capa(dev))
++		val &= ~MTK_WED_EXT_INT_STATUS_WPDMA_MID_RDY;
++	wed_w32(dev, MTK_WED_EXT_INT_STATUS, val);
++	val &= ext_mask;
