@@ -79,11 +79,21 @@ struct md_cooling_device {
 /* ---- md_cooling.c ---- */
 #define is_no_ims_node(np)	(strstr((np)->name, "no-ims") != NULL)
 
-static DEFINE_MUTEX(md_cdev_list_lock);
+struct mutt_platform_data {
+	unsigned long (*state_to_cooler_lv)(unsigned long state);
+	unsigned long max_lv;
+};
+
+struct mutt_driver_data {
+	unsigned long current_level;
+	struct mutex lock;
+	struct list_head devices;
+	struct platform_device *pdev;
+	const struct mutt_platform_data *pdata;
+};
+
 static DEFINE_MUTEX(md_cooling_lock);
-static LIST_HEAD(md_cdev_list);
 static enum md_status md_current_status;
-static unsigned int pa_num;
 
 static enum md_status get_md_status(void)
 {
@@ -126,32 +136,8 @@ static int send_throttle_msg(unsigned int msg)
 	return ret;
 }
 
-static struct md_cooling_device *get_md_cdev(enum md_cooling_type type, unsigned int pa_id)
-{
-	struct md_cooling_device *md_cdev;
-
-	mutex_lock(&md_cdev_list_lock);
-	list_for_each_entry(md_cdev, &md_cdev_list, node) {
-		if (md_cdev->type == type && md_cdev->pa_id == pa_id) {
-			mutex_unlock(&md_cdev_list_lock);
-			return md_cdev;
-		}
-	}
-	mutex_unlock(&md_cdev_list_lock);
-
-	return NULL;
-}
-
-static void update_pa_num(unsigned int id)
-{
-	mutex_lock(&md_cooling_lock);
-	if (!pa_num || id > pa_num - 1)
-		pa_num = id + 1;
-	mutex_unlock(&md_cooling_lock);
-}
-
 static int _md_cooling_register(struct device_node *np, enum md_cooling_type type, unsigned long max_level,
-				const struct thermal_cooling_device_ops *cooling_ops, void *data)
+				const struct thermal_cooling_device_ops *cooling_ops, struct mutt_driver_data *data)
 {
 	struct md_cooling_device *md_cdev;
 	struct thermal_cooling_device *cdev;
@@ -176,15 +162,13 @@ static int _md_cooling_register(struct device_node *np, enum md_cooling_type typ
 	cdev = thermal_of_cooling_device_register(np, md_cdev->name, md_cdev, cooling_ops);
 	if (IS_ERR(cdev)) {
 		kfree(md_cdev);
-		return -EINVAL;
+		return PTR_ERR(cdev);
 	}
 	md_cdev->cdev = cdev;
 
-	mutex_lock(&md_cdev_list_lock);
-	list_add(&md_cdev->node, &md_cdev_list);
-	mutex_unlock(&md_cdev_list_lock);
-
-	update_pa_num(md_cdev->pa_id);
+	mutex_lock(&data->lock);
+	list_add(&md_cdev->node, &data->devices);
+	mutex_unlock(&data->lock);
 
 	pr_info("md_cooling: register %s done, id=%d\n", md_cdev->name, md_cdev->pa_id);
 
@@ -192,7 +176,7 @@ static int _md_cooling_register(struct device_node *np, enum md_cooling_type typ
 }
 
 static int md_cooling_register(struct device_node *np, enum md_cooling_type type, unsigned long max_level,
-			       const struct thermal_cooling_device_ops *cooling_ops, void *data)
+			       const struct thermal_cooling_device_ops *cooling_ops, struct mutt_driver_data *data)
 {
 	struct device_node *child;
 	int ret = -EINVAL;
@@ -215,57 +199,46 @@ static int md_cooling_register(struct device_node *np, enum md_cooling_type type
 	return ret;
 }
 
-static void md_cooling_unregister(enum md_cooling_type type)
+static void md_cooling_unregister(struct mutt_driver_data *data)
 {
-	struct md_cooling_device *md_cdev, *n;
+	struct md_cooling_device *md_cdev, *next;
+	LIST_HEAD(retired);
 
-	mutex_lock(&md_cdev_list_lock);
-	list_for_each_entry_safe(md_cdev, n, &md_cdev_list, node) {
-		if (md_cdev->type == type) {
-			thermal_cooling_device_unregister(md_cdev->cdev);
-			list_del(&md_cdev->node);
-			kfree(md_cdev);
-		}
+	mutex_lock(&data->lock);
+	list_splice_init(&data->devices, &retired);
+	mutex_unlock(&data->lock);
+
+	/* Unregister may wait for a callback taking data->lock. */
+	list_for_each_entry_safe(md_cdev, next, &retired, node) {
+		thermal_cooling_device_unregister(md_cdev->cdev);
+		list_del(&md_cdev->node);
+		kfree(md_cdev);
 	}
-	mutex_unlock(&md_cdev_list_lock);
 }
 
-/* ---- md_cooling_mutt.c ---- */
-struct mutt_platform_data {
-	unsigned long (*state_to_cooler_lv)(unsigned long state);
-	unsigned long max_lv;
-};
-
-struct mutt_driver_data {
-	unsigned long current_level;
-	struct mutex lock;
-	struct platform_device *pdev;
-	const struct mutt_platform_data *pdata;
-};
-
-static unsigned long find_max_mutt_level(unsigned int id, unsigned long lv, unsigned long max)
+/* Caller holds data->lock. A PA has independent MUTT and no-IMS votes.
+ * Only replace the vote currently being updated, even on a single PA.
+ */
+static unsigned long find_max_mutt_level(struct md_cooling_device *request,
+					 unsigned long level, unsigned int *pa)
 {
-	struct md_cooling_device *md_cdev;
-	unsigned long final_lv = lv;
-	int i, n = pa_num;
+	struct mutt_driver_data *data = request->dev_data;
+	struct md_cooling_device *peer;
 
-	if (n == 1)
-		return final_lv;
+	*pa = request->pa_id;
+	list_for_each_entry(peer, &data->devices, node) {
+		unsigned long vote = peer->target_level;
 
-	for (i = 0; i < n; i++) {
-		if (i == id)
+		if (peer == request || !vote)
 			continue;
-
-		md_cdev = get_md_cdev(MD_COOLING_TYPE_NO_IMS, i);
-		if (md_cdev && md_cdev->target_level)
-			return max;
-
-		md_cdev = get_md_cdev(MD_COOLING_TYPE_MUTT, i);
-		if (md_cdev)
-			final_lv = max(final_lv, md_cdev->target_level);
+		if (peer->type == MD_COOLING_TYPE_NO_IMS)
+			vote = data->pdata->max_lv;
+		if (vote > level) {
+			level = vote;
+			*pa = peer->pa_id;
+		}
 	}
-
-	return final_lv;
+	return level;
 }
 
 static enum md_status state_to_md_status(unsigned long state, unsigned long max_lv)
@@ -291,7 +264,7 @@ static int md_cooling_mutt_get_cur_state(struct thermal_cooling_device *cdev, un
 {
 	struct md_cooling_device *md_cdev = cdev->devdata;
 
-	*state = md_cdev->target_level;
+	*state = READ_ONCE(md_cdev->target_level);
 	return 0;
 }
 
@@ -301,7 +274,7 @@ static int md_cooling_mutt_set_cur_state(struct thermal_cooling_device *cdev, un
 	struct mutt_driver_data *drv_data;
 	struct device *dev;
 	enum md_status status, new_status;
-	unsigned int msg;
+	unsigned int msg, pa;
 	unsigned long target_lv, final_lv;
 	int ret;
 
@@ -314,40 +287,34 @@ static int md_cooling_mutt_set_cur_state(struct thermal_cooling_device *cdev, un
 		return -EINVAL;
 	dev = &drv_data->pdev->dev;
 
-	if (md_cdev->target_level == state)
+	mutex_lock(&drv_data->lock);
+	if (md_cdev->target_level == state) {
+		mutex_unlock(&drv_data->lock);
 		return 0;
+	}
 
-	if (md_cdev->type == MD_COOLING_TYPE_NO_IMS)
-		target_lv = (state) ? (drv_data->pdata->max_lv) : (drv_data->pdata->max_lv - 1);
-	else
-		target_lv = state;
+	target_lv = (md_cdev->type == MD_COOLING_TYPE_NO_IMS && state) ?
+		drv_data->pdata->max_lv : state;
 
 	status = get_md_status();
 	if (is_md_off(status)) {
 		dev_info(dev, "skip mutt due to MD is off\n");
-		md_cdev->target_level = MD_COOLING_UNLIMITED_LV;
-		mutex_lock(&drv_data->lock);
+		WRITE_ONCE(md_cdev->target_level, MD_COOLING_UNLIMITED_LV);
 		drv_data->current_level = MD_COOLING_UNLIMITED_LV;
 		mutex_unlock(&drv_data->lock);
 		return 0;
 	}
 
-	mutex_lock(&drv_data->lock);
-	final_lv = find_max_mutt_level(md_cdev->pa_id, target_lv, drv_data->pdata->max_lv);
-	/*
-	 * target_lv < final_lv: the other cooler has a higher level.
-	 * target_lv == current_level: the same level was already set by the other cooler.
-	 * Ignore the request in both cases.
-	 */
-	if (target_lv < final_lv || target_lv == drv_data->current_level) {
-		md_cdev->target_level = state;
+	final_lv = find_max_mutt_level(md_cdev, target_lv, &pa);
+	if (final_lv == drv_data->current_level) {
+		WRITE_ONCE(md_cdev->target_level, state);
 		mutex_unlock(&drv_data->lock);
 		return 0;
 	}
 
 	msg = (final_lv == MD_COOLING_UNLIMITED_LV)
 		? TMC_COOLER_LV_DISABLE_MSG
-		: mutt_lv_to_tmc_msg(md_cdev->pa_id, drv_data->pdata->state_to_cooler_lv(final_lv));
+		: mutt_lv_to_tmc_msg(pa, drv_data->pdata->state_to_cooler_lv(final_lv));
 	ret = send_throttle_msg(msg);
 	if (ret) {
 		mutex_unlock(&drv_data->lock);
@@ -356,7 +323,7 @@ static int md_cooling_mutt_set_cur_state(struct thermal_cooling_device *cdev, un
 
 	new_status = state_to_md_status(final_lv, drv_data->pdata->max_lv);
 	set_md_status(new_status);
-	md_cdev->target_level = state;
+	WRITE_ONCE(md_cdev->target_level, state);
 	drv_data->current_level = final_lv;
 
 	if (new_status == MD_IMS_ONLY && !is_md_inactive(status))
@@ -419,6 +386,7 @@ static int md_cooling_mutt_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	mutex_init(&drv_data->lock);
+	INIT_LIST_HEAD(&drv_data->devices);
 	drv_data->current_level = MD_COOLING_UNLIMITED_LV;
 	drv_data->pdev = pdev;
 	drv_data->pdata = of_device_get_match_data(dev);
@@ -428,13 +396,14 @@ static int md_cooling_mutt_probe(struct platform_device *pdev)
 				  &md_cooling_mutt_ops, drv_data);
 	if (ret) {
 		dev_err(dev, "register mutt cdev failed!\n");
+		md_cooling_unregister(drv_data);
 		return ret;
 	}
 
 	ret = md_cooling_register(np, MD_COOLING_TYPE_NO_IMS, 1, &md_cooling_mutt_ops, drv_data);
 	if (ret) {
 		dev_err(dev, "register mutt_no_ims cdev failed!\n");
-		md_cooling_unregister(MD_COOLING_TYPE_MUTT);
+		md_cooling_unregister(drv_data);
 		return ret;
 	}
 
@@ -443,8 +412,7 @@ static int md_cooling_mutt_probe(struct platform_device *pdev)
 
 static void md_cooling_mutt_remove(struct platform_device *pdev)
 {
-	md_cooling_unregister(MD_COOLING_TYPE_NO_IMS);
-	md_cooling_unregister(MD_COOLING_TYPE_MUTT);
+	md_cooling_unregister(platform_get_drvdata(pdev));
 }
 
 static struct platform_driver md_cooling_mutt_driver = {
