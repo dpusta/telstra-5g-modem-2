@@ -78,7 +78,7 @@
  }
  
  static void fsm_routine_zombie(struct ccci_fsm_ctl *ctl)
-@@ -308,8 +310,11 @@
+@@ -308,10 +310,14 @@
  	spin_unlock_irqrestore(&ctl->event_lock, flags);
  	/* 3. action and poll event queue */
  	ccci_md_pre_start(ctl->md_id);
@@ -91,4 +91,7 @@
 +		ret = ccci_md_start(ctl->md_id);
  	if (ret) {
  		fsm_routine_exception(ctl, NULL, EXCEPTION_START_FAILED);
++		__pm_relax(ctl->wakelock);
  		fsm_finish_command(ctl, cmd, -1);
+ 		return;
+ 	}
