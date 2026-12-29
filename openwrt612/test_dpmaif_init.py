@@ -64,6 +64,41 @@ int main(void)
                            input=source, text=True, check=True)
             subprocess.run([exe], check=True)
 
+    def test_start_stops_after_failed_init(self):
+        start = SOURCE.index('int dpmaif_start(unsigned char hif_id)\n{')
+        head = SOURCE[start:SOURCE.index('ccci_hif_dpmaif_set_clk(1);', start)]
+        code = r"""
+#include <assert.h>
+#include <errno.h>
+#define CCCI_ERROR_LOG(...) ((void)0)
+enum { HIFDPMAIF_STATE_MIN, HIFDPMAIF_STATE_PWROFF, HIFDPMAIF_STATE_PWRON };
+struct dpmaif_rx_queue; struct dpmaif_tx_queue;
+static struct { int dpmaif_state; } ctrl, *dpmaif_ctrl = &ctrl;
+static int result, inits, clocks;
+static int dpmaif_late_init(unsigned char hif_id) { (void)hif_id; ++inits; return result; }
+""" + head + r"""
+    ++clocks;
+    (void)rxq; (void)txq; (void)i; (void)reg_value;
+    return ret;
+}
+int main(void)
+{
+    result = -ENOMEM;
+    assert(dpmaif_start(0) == -ENOMEM && inits == 1 && clocks == 0);
+    result = 0;
+    assert(dpmaif_start(0) == 0 && inits == 2 && clocks == 1);
+    ctrl.dpmaif_state = HIFDPMAIF_STATE_PWROFF;
+    assert(dpmaif_start(0) == 0 && inits == 2 && clocks == 2);
+    ctrl.dpmaif_state = HIFDPMAIF_STATE_PWRON;
+    assert(dpmaif_start(0) == 0 && inits == 2 && clocks == 2);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / 'start'
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-Wno-uninitialized',
+                            '-x', 'c', '-', '-o', exe], input=code, text=True, check=True)
+            subprocess.run([exe], check=True)
+
     def test_resource_publication(self):
         publish = SOURCE.index('dpmaif_ctrl = hif_ctrl;')
         self.assertLess(SOURCE.index('wakeup_source_unregister(hif_ctrl->rx_wakelock)'), publish)

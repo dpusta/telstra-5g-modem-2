@@ -186,7 +186,7 @@
  
  static BLOCKING_NOTIFIER_HEAD(scp_A_notifier_list);
  
-@@ -4380,10 +4385,28 @@
+@@ -4380,8 +4385,23 @@
  #endif
  	unsigned int reg_value;
  
@@ -198,8 +198,6 @@
 +			return -EIO;
 +#endif
  		return 0;
--	else if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN)
--		dpmaif_late_init(hif_id);
 +	}
 +#ifdef _DPMAIF_MED_SUPPORT_
 +	ret = med_wait_ready();
@@ -210,14 +208,9 @@
 +	if (ipi_ret)
 +		return ipi_ret;
 +#endif
-+	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN) {
-+		ret = dpmaif_late_init(hif_id);
-+		if (ret)
-+			return ret;
-+	}
- #ifdef DPMAIF_DEBUG_LOG
- 	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:start\n");
- #endif
+ 	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN) {
+ 		ret = dpmaif_late_init(hif_id);
+ 		if (ret) {
 @@ -4519,11 +4542,11 @@
  	dpmaif_ctrl->dpmaif_state = HIFDPMAIF_STATE_PWRON;
  
