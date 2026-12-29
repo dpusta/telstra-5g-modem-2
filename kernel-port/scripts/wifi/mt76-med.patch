@@ -1,6 +1,22 @@
 --- a/agg-rx.c
 +++ b/agg-rx.c
-@@ -241,6 +241,55 @@
+@@ -185,8 +185,14 @@
+ 	if (tid->stopped)
+ 		goto out;
+ 
++	seqno = status->seqno;
++	/* WO can forward arbitrarily many frames before native reception
++	 * resumes. Rebase once on handoff, never over queued native frames.
++	 */
++	if (tid->translated && !tid->nframes)
++		tid->head = seqno;
++	tid->translated = false;
+ 	head = tid->head;
+-	seqno = status->seqno;
+ 	size = tid->size;
+ 	sn_less = ieee80211_sn_less(seqno, head);
+ 
+@@ -241,6 +247,56 @@
  	spin_unlock_bh(&tid->lock);
  }
  
@@ -37,11 +53,12 @@
 +	i = status->seqno % ARRAY_SIZE(tid->seen);
 +	spin_lock_bh(&tid->lock);
 +	if (!tid->stopped) {
-+		dup = status->retry && tid->seen[i].sn == sn &&
-+		      !time_after32(now, tid->seen[i].time + HZ / 20);
++		dup = status->retry && tid->seen[i] == sn &&
++		      !time_after32(now, tid->seen_time[i] + HZ / 20);
 +		if (!dup) {
-+			tid->seen[i].sn = sn;
-+			tid->seen[i].time = now;
++			tid->seen[i] = sn;
++			tid->seen_time[i] = now;
++			tid->translated = true;
 +		}
 +	}
 +	spin_unlock_bh(&tid->lock);
@@ -71,19 +88,20 @@
  	}
 --- a/mt76.h
 +++ b/mt76.h
-@@ -483,6 +483,11 @@
+@@ -481,7 +481,11 @@
  
- 	u8 started:1, stopped:1, timer_pending:1;
+ 	u8 num;
  
-+	struct {
-+		u32 time;
-+		u16 sn;
-+	} seen[64];
+-	u8 started:1, stopped:1, timer_pending:1;
++	u8 started:1, stopped:1, timer_pending:1, translated:1;
 +
++	/* Avoid padding a timestamp/SN pair to eight bytes per MPDU. */
++	u32 seen_time[IEEE80211_MAX_AMPDU_BUF_HE];
++	u16 seen[IEEE80211_MAX_AMPDU_BUF_HE];
+ 
  	struct sk_buff *reorder_buf[];
  };
- 
-@@ -754,6 +759,7 @@
+@@ -754,6 +758,7 @@
  
  	u8 phy_idx:2;
  	u8 aggr:1;
@@ -91,7 +109,7 @@
  	u8 qos_ctl;
  	u16 seqno;
  
-@@ -1806,6 +1812,7 @@
+@@ -1806,6 +1811,7 @@
  		      struct napi_struct *napi);
  void mt76_rx_poll_complete(struct mt76_dev *dev, enum mt76_rxq_id q,
  			   struct napi_struct *napi);
