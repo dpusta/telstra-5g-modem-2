@@ -1,7 +1,16 @@
 #!/bin/sh
 set -eu
 if [ "${1:-}" = --wait ]; then
-    remaining=180
+    # Match the boot guard's window. It needs a continuous stretch of
+    # healthy LAN and SSH, which may start late or restart during boot.
+    remaining=600
+    if [ -r /etc/bootguard.deadline ]; then
+        deadline=$(cat /etc/bootguard.deadline) || deadline=
+        case "$deadline" in
+            ''|*[!0-9]*|0*|??????*) ;;
+            *) remaining=$deadline ;;
+        esac
+    fi
     while [ ! -f /tmp/bootguard.ok ] && [ "$remaining" -gt 0 ]; do
         sleep 2
         remaining=$((remaining - 2))

@@ -45,3 +45,28 @@ class TestGNSS(unittest.TestCase):
                 result = subprocess.run(['sh', '-c', 'sleep() { :; }\n' + mapped(wait)],
                                         capture_output=True, timeout=3)
                 self.assertEqual(result.returncode, 0 if dl and emi else 1)
+
+    def test_wait_for_late_confirmation(self):
+        loader = (GNSS / 'files/usr/sbin/fg360-gnss-load').read_text()
+        wait = loader.split('[ -d /sys/module/conninfra ]', 1)[0]
+        self.assertNotIn('insmod', wait)
+        wait = wait.replace('/etc/bootguard.deadline', './deadline')
+        wait = wait.replace('/tmp/bootguard.ok', './ok')
+        stub = """
+set -- --wait
+uname() { echo 6.12.122; }
+now=0
+sleep() {
+    now=$((now+$1))
+    echo "$now" >elapsed
+    if [ "$now" = 220 ]; then touch ok; fi
+}
+"""
+        for deadline, elapsed, rc in ((None, 220, 0), ('300', 220, 0),
+                                      ('100', 100, 1), ('bad', 220, 0)):
+            with self.subTest(deadline=deadline), tempfile.TemporaryDirectory() as d:
+                if deadline is not None:
+                    Path(d, 'deadline').write_text(deadline)
+                result = subprocess.run(['sh', '-c', stub + wait], cwd=d, timeout=5)
+                self.assertEqual(result.returncode, rc)
+                self.assertEqual(int(Path(d, 'elapsed').read_text()), elapsed)
