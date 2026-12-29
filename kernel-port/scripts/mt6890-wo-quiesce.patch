@@ -1,0 +1,363 @@
+--- a/drivers/net/ethernet/mediatek/mtk_wed.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed.c
+@@ -519,6 +519,7 @@
+ 	return NULL;
+ 
+ out:
++	hw->detaching = false;
+ 	hw->wed_dev = dev;
+ 	return hw;
+ }
+@@ -1159,15 +1160,18 @@
+ 	return false;
+ }
+ 
+-static void mt6890_wo_wait_idle(struct mtk_wed_device *dev)
++static bool mt6890_wo_wait_idle(struct mtk_wed_device *dev)
+ {
+ 	if (mtk_wed_poll_busy(dev, MTK_WED_WPDMA_RX_D_GLO_CFG,
+ 			      MTK_WED_WPDMA_RX_D_RX_DRV_BUSY) ||
+ 	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_RX_RRO_QM_BUSY) ||
+ 	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_RX_ROUTE_QM_BUSY) ||
+-	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_WED_RX_BM_BUSY))
++	    mtk_wed_poll_busy(dev, MTK_WED_CTRL, MTK_WED_CTRL_WED_RX_BM_BUSY)) {
+ 		dev_warn(dev->hw->dev, "WED%d receive path still busy\n",
+ 			 dev->hw->index);
++		return false;
++	}
++	return true;
+ }
+ 
+ /* After the last WO stopped: reset both processors and what they share, tell
+@@ -1194,14 +1198,17 @@
+ {
+ 	struct mtk_wed_hw *hw = dev->hw;
+ 	bool wo = hw->mt6890 && mtk_wed_get_rx_capa(dev) && hw->wed_wo;
++	bool stopped = true;
+ 
+ 	/* start it again only if both stopped cleanly */
+-	if (wo && !mt6890_wo_quiesce(dev))
+-		mt6890_wo_broken = true;
++	if (wo)
++		stopped = mt6890_wo_quiesce(dev);
+ 
+ 	mtk_wed_deinit(dev);
+-	if (wo)
+-		mt6890_wo_wait_idle(dev);
++	if (wo && !mt6890_wo_wait_idle(dev))
++		stopped = false;
++	if (!stopped)
++		mt6890_wo_broken = true;
+ 
+ 	mtk_wdma_rx_reset(dev);
+ 	mtk_wed_reset(dev, MTK_WED_RESET_WED);
+@@ -1214,17 +1221,19 @@
+ 			mtk_wdma_tx_reset(dev);
+ 		else if (hw->wed_wo)
+ 			mtk_wed_wo_reset(dev);
+-		mtk_wed_free_rx_rings(dev);
++		if (stopped)
++			mtk_wed_free_rx_rings(dev);
+ 		if (hw->wed_wo)
+-			mtk_wed_wo_deinit(hw);
++			mtk_wed_wo_deinit(hw, stopped);
+ 		if (wo && test_and_clear_bit(hw->index, &mt6890_wo_active) &&
+ 		    !mt6890_wo_active && !mt6890_wo_broken)
+ 			mt6890_wo_release(hw);
+ 	} else if (hw->mt6890) {
+ 		mtk_wed_free_ring(dev, &dev->tx_wdma[0]);
+ 	}
+-	if (hw->mt6890)
+-		mt6890_wed_route_irq(hw, false);
++	if (hw->mt6890 && mt6890_wed_route_irq(hw, false))
++		dev_warn(hw->dev, "WED%d failed to restore PCIe interrupt route\n",
++			 hw->index);
+ 
+ 	if (dev->wlan.bus_type == MTK_WED_BUS_PCIE) {
+ 		struct device_node *wlan_node;
+@@ -1248,9 +1257,15 @@
+ static void
+ mtk_wed_detach(struct mtk_wed_device *dev)
+ {
+-	/* takes hw_lock for each flow, so before it */
+-	if (dev->hw && dev->hw->mt6890)
++	/* Close admission before draining. The PPE path nests hw_lock
++	 * inside the flow mutex, so do not hold hw_lock across the flush.
++	 */
++	if (dev->hw && dev->hw->mt6890) {
++		mutex_lock(&hw_lock);
++		dev->hw->detaching = true;
++		mutex_unlock(&hw_lock);
+ 		mt6890_ppe_flush_wed(dev->hw->eth, dev->hw->index);
++	}
+ 
+ 	mutex_lock(&hw_lock);
+ 	__mtk_wed_detach(dev);
+@@ -2821,7 +2836,8 @@
+ 		struct mtk_wed_hw *hw = hw_list[i];
+ 		struct mtk_wed_device *wed;
+ 
+-		if (!hw || !hw->mt6890 || hw->eth != eth || !eth->ppe[i])
++		if (!hw || hw->detaching || !hw->mt6890 ||
++		    hw->eth != eth || !eth->ppe[i])
+ 			continue;
+ 		wed = hw->wed_dev;
+ 		if (!wed || !READ_ONCE(wed->running) ||
+@@ -2851,7 +2867,7 @@
+ 
+ 	mutex_lock(&hw_lock);
+ 
+-	if (!hw || !hw->wed_dev) {
++	if (!hw || !hw->wed_dev || hw->detaching) {
+ 		ret = -ENODEV;
+ 		goto out;
+ 	}
+--- a/drivers/net/ethernet/mediatek/mtk_wed.h
++++ b/drivers/net/ethernet/mediatek/mtk_wed.h
+@@ -47,6 +47,7 @@
+ 	u32 pcie_base;
+ 	u32 debugfs_reg;
+ 	u32 num_flows;
++	bool detaching;
+ 	u8 version;
+ 	bool mt6890;
+ 	char dirname[5];
+--- a/drivers/net/ethernet/mediatek/mtk_wed_mcu.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed_mcu.c
+@@ -291,8 +291,8 @@
+ 
+ 		fw_region = (const struct mtk_wed_fw_region *)region_ptr;
+ 		length = le32_to_cpu(fw_region->len);
+-		if (first_region_ptr < ptr + length)
+-			goto next;
++		if (length > first_region_ptr - ptr)
++			return -EINVAL;
+ 
+ 		for (i = 0; i < ARRAY_SIZE(mem_region); i++) {
+ 			struct mtk_wed_wo_memory_region *region;
+@@ -316,7 +316,6 @@
+ 
+ 		if (i == ARRAY_SIZE(mem_region))
+ 			return -EINVAL;
+-next:
+ 		region_ptr += sizeof(*fw_region);
+ 		ptr += length;
+ 	}
+@@ -378,6 +377,15 @@
+ 	if (ret)
+ 		return ret;
+ 
++	ret = -EINVAL;
++	if (fw->size < sizeof(*trailer))
++		goto out;
++	trailer = (const void *)(fw->data + fw->size - sizeof(*trailer));
++	if (!trailer->num_region ||
++	    trailer->num_region > (fw->size - sizeof(*trailer)) /
++				  sizeof(struct mtk_wed_fw_region))
++		goto out;
++
+ 	/* The two MT6890 images share SYSRAM and data. Only accept the
+ 	 * matched stock pair and check the whole layout before any copy.
+ 	 */
+@@ -401,8 +409,6 @@
+ 				goto out;
+ 	}
+ 
+-	trailer = (void *)(fw->data + fw->size -
+-			   sizeof(struct mtk_wed_fw_trailer));
+ 	dev_info(wo->hw->dev,
+ 		 "MTK WED WO Firmware Version: %.10s, Build Time: %.15s\n",
+ 		 trailer->fw_ver, trailer->build_date);
+@@ -456,10 +462,6 @@
+ 	u32 val;
+ 	int ret;
+ 
+-	skb_queue_head_init(&wo->mcu.res_q);
+-	init_waitqueue_head(&wo->mcu.wait);
+-	mutex_init(&wo->mcu.mutex);
+-
+ 	ret = mtk_wed_mcu_load_firmware(wo);
+ 	if (ret)
+ 		return ret;
+--- a/drivers/net/ethernet/mediatek/mtk_wed_wo.c
++++ b/drivers/net/ethernet/mediatek/mtk_wed_wo.c
+@@ -99,7 +99,6 @@
+ mtk_wed_wo_dequeue(struct mtk_wed_wo *wo, struct mtk_wed_wo_queue *q, u32 *len,
+ 		   bool flush)
+ {
+-	int buf_len = SKB_WITH_OVERHEAD(q->buf_size);
+ 	int index = (q->tail + 1) % q->n_desc;
+ 	struct mtk_wed_wo_queue_entry *entry;
+ 	struct mtk_wed_wo_queue_desc *desc;
+@@ -123,7 +122,7 @@
+ 		*len = FIELD_GET(MTK_WED_WO_CTL_SD_LEN0,
+ 				 le32_to_cpu(READ_ONCE(desc->ctrl)));
+ 	if (buf)
+-		dma_unmap_single(wo->hw->dev, entry->addr, buf_len,
++		dma_unmap_single(wo->hw->dev, entry->addr, entry->len,
+ 				 DMA_FROM_DEVICE);
+ 	entry->buf = NULL;
+ 
+@@ -269,8 +268,11 @@
+ 
+ 	q->entry = devm_kzalloc(wo->hw->dev, n_desc * sizeof(*q->entry),
+ 				GFP_KERNEL);
+-	if (!q->entry)
++	if (!q->entry) {
++		dmam_free_coherent(wo->hw->dev, n_desc * sizeof(*q->desc),
++				   q->desc, q->desc_dma);
+ 		return -ENOMEM;
++	}
+ 
+ 	return 0;
+ }
+@@ -281,6 +283,7 @@
+ 	mtk_wed_mmio_w32(wo, q->regs.cpu_idx, 0);
+ 	dmam_free_coherent(wo->hw->dev, q->n_desc * sizeof(*q->desc), q->desc,
+ 			  q->desc_dma);
++	devm_kfree(wo->hw->dev, q->entry);
+ }
+ 
+ static void
+@@ -397,11 +400,7 @@
+ 	spin_lock_init(&wo->mmio.lock);
+ 	tasklet_setup(&wo->mmio.irq_tasklet, mtk_wed_wo_irq_tasklet);
+ 
+-	ret = devm_request_irq(wo->hw->dev, wo->mmio.irq,
+-			       mtk_wed_wo_irq_handler, IRQF_TRIGGER_HIGH,
+-			       KBUILD_MODNAME, wo);
+-	if (ret)
+-		goto error;
++	mtk_wed_wo_set_isr(wo, 0);
+ 
+ 	regs.desc_base = MTK_WED_WO_CCIF_DUMMY1;
+ 	regs.ring_size = MTK_WED_WO_CCIF_DUMMY2;
+@@ -412,10 +411,7 @@
+ 				     MTK_WED_WO_CMD_LEN, MTK_WED_WO_TXCH_NUM,
+ 				     &regs);
+ 	if (ret)
+-		goto error;
+-
+-	mtk_wed_wo_queue_refill(wo, &wo->q_tx, false);
+-	mtk_wed_wo_queue_reset(wo, &wo->q_tx);
++		goto error_put;
+ 
+ 	regs.desc_base = MTK_WED_WO_CCIF_DUMMY5;
+ 	regs.ring_size = MTK_WED_WO_CCIF_DUMMY6;
+@@ -426,33 +422,58 @@
+ 				     MTK_WED_WO_CMD_LEN, MTK_WED_WO_RXCH_NUM,
+ 				     &regs);
+ 	if (ret)
+-		goto error;
++		goto error_tx;
+ 
+-	mtk_wed_wo_queue_refill(wo, &wo->q_rx, true);
++	ret = -ENOMEM;
++	if (mtk_wed_wo_queue_refill(wo, &wo->q_tx, false) != wo->q_tx.n_desc ||
++	    mtk_wed_wo_queue_refill(wo, &wo->q_rx, true) != wo->q_rx.n_desc)
++		goto error_rx;
++
++	/* Do not expose incomplete rings to either the IRQ or the MCU. */
++	ret = devm_request_irq(wo->hw->dev, wo->mmio.irq,
++			       mtk_wed_wo_irq_handler, IRQF_TRIGGER_HIGH,
++			       KBUILD_MODNAME, wo);
++	if (ret)
++		goto error_rx;
++	mtk_wed_wo_queue_reset(wo, &wo->q_tx);
+ 	mtk_wed_wo_queue_reset(wo, &wo->q_rx);
+ 
+ 	/* rx queue irqmask */
+ 	mtk_wed_wo_set_isr(wo, wo->mmio.irq_mask);
++	of_node_put(np);
+ 
+ 	return 0;
+ 
+-error:
+-	devm_free_irq(wo->hw->dev, wo->mmio.irq, wo);
++error_rx:
++	mtk_wed_wo_queue_rx_clean(wo, &wo->q_rx);
++	mtk_wed_wo_queue_free(wo, &wo->q_rx);
++error_tx:
++	mtk_wed_wo_queue_tx_clean(wo, &wo->q_tx);
++	mtk_wed_wo_queue_free(wo, &wo->q_tx);
+ error_put:
+ 	of_node_put(np);
+ 	return ret;
+ }
+ 
+ static void
+-mtk_wed_wo_hw_deinit(struct mtk_wed_wo *wo)
++mtk_wed_wo_hw_deinit(struct mtk_wed_wo *wo, bool stopped)
+ {
+ 	/* disable interrupts */
+ 	mtk_wed_wo_set_isr(wo, 0);
+ 
+-	tasklet_disable(&wo->mmio.irq_tasklet);
+-
+-	disable_irq(wo->mmio.irq);
+ 	devm_free_irq(wo->hw->dev, wo->mmio.irq, wo);
++	tasklet_kill(&wo->mmio.irq_tasklet);
++	mtk_wed_wo_set_isr(wo, 0);
++	skb_queue_purge(&wo->mcu.res_q);
++
++	/* If WO might still DMA into the mailbox, leave its backing memory
++	 * alone. MT6890 disables subsequent RX attaches until reboot.
++	 */
++	if (!stopped) {
++		dev_warn(wo->hw->dev, "WO%d not idle, retaining mailbox rings\n",
++			 wo->hw->index);
++		return;
++	}
+ 
+ 	mtk_wed_wo_queue_tx_clean(wo, &wo->q_tx);
+ 	mtk_wed_wo_queue_rx_clean(wo, &wo->q_rx);
+@@ -471,18 +492,23 @@
+ 
+ 	hw->wed_wo = wo;
+ 	wo->hw = hw;
++	skb_queue_head_init(&wo->mcu.res_q);
++	init_waitqueue_head(&wo->mcu.wait);
++	mutex_init(&wo->mcu.mutex);
+ 
+ 	ret = mtk_wed_wo_hardware_init(wo);
+ 	if (ret) {
+ 		hw->wed_wo = NULL;
++		devm_kfree(hw->dev, wo);
+ 		return ret;
+ 	}
+ 
+ 	ret = mtk_wed_mcu_init(wo);
+ 	if (ret) {
+ 		if (hw->mt6890) {
+-			mtk_wed_wo_hw_deinit(wo);
++			mtk_wed_wo_hw_deinit(wo, ret != -ETIMEDOUT);
+ 			hw->wed_wo = NULL;
++			devm_kfree(hw->dev, wo);
+ 		}
+ 		return ret;
+ 	}
+@@ -490,10 +516,11 @@
+ 	return mtk_wed_wo_exception_init(wo);
+ }
+ 
+-void mtk_wed_wo_deinit(struct mtk_wed_hw *hw)
++void mtk_wed_wo_deinit(struct mtk_wed_hw *hw, bool stopped)
+ {
+ 	struct mtk_wed_wo *wo = hw->wed_wo;
+ 
+-	mtk_wed_wo_hw_deinit(wo);
++	mtk_wed_wo_hw_deinit(wo, stopped);
+ 	hw->wed_wo = NULL;
++	devm_kfree(hw->dev, wo);
+ }
+--- a/drivers/net/ethernet/mediatek/mtk_wed_wo.h
++++ b/drivers/net/ethernet/mediatek/mtk_wed_wo.h
+@@ -277,7 +277,7 @@
+ int mtk_wed_mcu_init(struct mtk_wed_wo *wo);
+ void mtk_wed_mcu_reload_shared(void);
+ int mtk_wed_wo_init(struct mtk_wed_hw *hw);
+-void mtk_wed_wo_deinit(struct mtk_wed_hw *hw);
++void mtk_wed_wo_deinit(struct mtk_wed_hw *hw, bool stopped);
+ int mtk_wed_wo_queue_tx_skb(struct mtk_wed_wo *dev, struct mtk_wed_wo_queue *q,
+ 			    struct sk_buff *skb);
+ 
