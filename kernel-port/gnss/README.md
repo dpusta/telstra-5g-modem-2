@@ -19,6 +19,21 @@ A readable CONN version and two BGF acknowledgements are necessary but
 do not establish a fix. Check for fresh NMEA output and satellite status.
 Do not include raw locations in test logs.
 
+## Record the chip link
+
+`TAP=1` adds a recorder to `gps_drv`. `/dev/gpstap` (root only, one reader at
+a time) then returns every byte that crosses `/dev/gpsdl0` and `/dev/gpsdl1`,
+in both directions, with time and sequence number. Start it before the
+receiver to include the chip start:
+
+```sh
+cat /dev/gpstap > /tmp/gps.tap     # on the router, Ctrl-C stops
+kernel-port/gnss/tapdecode.py --raw --hex gps.tap
+```
+
+Recordings contain the position of the router and vendor code. Do not
+publish them. Do not use `TAP=1` for normal images.
+
 ## Build a matched image pair
 
 Use absolute paths to private directories outside this checkout. From the

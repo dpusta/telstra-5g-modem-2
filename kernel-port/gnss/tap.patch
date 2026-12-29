@@ -1,0 +1,335 @@
+--- a/gps/Makefile
++++ b/gps/Makefile
+@@ -127,6 +127,7 @@
+ $(MODULE_NAME)-objs += data_link/linux/gps_dl_ctrld.o
+ $(MODULE_NAME)-objs += data_link/linux/gps_dl_procfs.o
+ $(MODULE_NAME)-objs += data_link/linux/gps_dl_osal.o
++$(MODULE_NAME)-objs += data_link/linux/gps_dl_tap.o
+ 
+ ifeq ($(GPS_DL_HAS_MOCK),y)
+ $(MODULE_NAME)-objs += data_link_mock/mock/gps_mock_mvcd.o
+--- a/gps/data_link/linux/gps_each_device.c
++++ b/gps/data_link/linux/gps_each_device.c
+@@ -22,6 +22,7 @@
+ #include "gps_dl_subsys_reset.h"
+ #include "gps_dl_hist_rec.h"
+ #include "gps_dl_linux_plat_drv.h"
++#include "gps_dl_tap.h"
+ 
+ #ifdef GPS_DL_HAS_PLAT_DRV
+ struct gps_dl_vcore_context g_gps_dl_vcore_context;
+@@ -53,6 +54,7 @@
+ 
+ 	retlen = gps_each_link_read(link_id, &dev->i_buf[0], count);
+ 	if (retlen > 0) {
++		gps_dl_tap_record(link_id, 0, &dev->i_buf[0], retlen);
+ 		retval = copy_to_user(buf, &dev->i_buf[0], retlen);
+ 		if (retval != 0) {
+ 			GDL_LOGXW_DRW(link_id, "copy to user len = %d, retval = %d",
+@@ -110,6 +112,8 @@
+ 				retlen = copy_size;
+ 			else
+ 				retlen = 0;
++			if (retlen > 0)
++				gps_dl_tap_record(link_id, 1, &dev->o_buf[0], retlen);
+ 		}
+ 	}
+ 
+@@ -252,6 +256,7 @@
+ 	dev = (struct gps_each_device *)(filp->private_data);
+ 
+ 	GDL_LOGXD(dev->index, "cmd = %d, is_compat = %d", cmd, is_compat);
++	gps_dl_tap_ioctl(dev->index, cmd, arg);
+ #if 0
+ 	int retval = 0;
+ 	ENUM_WMTHWVER_TYPE_T hw_ver_sym = WMTHWVER_INVALID;
+@@ -440,6 +445,9 @@
+ {
+ 	int result;
+ 
++	if (gps_dl_tap_init())
++		GDL_LOGE("gps_dl_tap_init fail - link recorder disabled");
++
+ 	init_waitqueue_head(&dev->r_wq);
+ 	dev->i_len = 0;
+ 
+@@ -473,6 +481,8 @@
+ 
+ void gps_dl_cdev_cleanup(struct gps_each_device *dev, int index)
+ {
++	gps_dl_tap_exit();
++
+ 	if (dev->dev) {
+ 		device_destroy(dev->cls, dev->devno);
+ 		dev->dev = NULL;
+--- /dev/null
++++ b/gps/data_link/linux/gps_dl_tap.c
+@@ -0,0 +1,251 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Meteor2 GNSS link recorder (laboratory builds with TAP=1 only).
++ *
++ * Copies every byte that crosses /dev/gpsdlN, and the ioctl numbers, to
++ * /dev/gpstap while the normal receiver runs. The device is one stream of
++ * records: struct gps_tap_hdr followed by len bytes of payload.
++ * dir: 0 = chip to host, 1 = host to chip, 2 = ioctl (__le32 cmd, __le32 arg).
++ * seq counts per link and also advances for a record that did not fit, so a
++ * gap in seq means lost records.
++ */
++#include <linux/ktime.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/spinlock.h>
++#include <linux/uaccess.h>
++#include <linux/vmalloc.h>
++#include <linux/wait.h>
++
++#include "gps_dl_tap.h"
++
++#define GPS_TAP_LINKS   2
++#define GPS_TAP_RING_SZ (4U << 20)	/* power of two */
++#define GPS_TAP_MAXLEN  60000U
++
++struct gps_tap_hdr {
++	__le64 ts_ns;
++	__le32 seq;
++	u8 link;
++	u8 dir;
++	__le16 len;
++} __packed;
++
++/* head and tail only grow; their difference is the unread byte count */
++struct gps_tap_ring {
++	u8 *buf;
++	u64 head;
++	u64 tail;
++	u32 seq;
++};
++
++static struct gps_tap_ring tap_rings[GPS_TAP_LINKS];
++static DEFINE_SPINLOCK(tap_lock);
++static DEFINE_MUTEX(tap_read_lock);
++static DECLARE_WAIT_QUEUE_HEAD(tap_wq);
++static atomic_t tap_users = ATOMIC_INIT(0);
++static int tap_refs;
++static bool tap_ready;
++static int tap_link;	/* link of the record being read */
++static size_t tap_left;	/* bytes of that record still to be read */
++
++static void gps_tap_put(struct gps_tap_ring *ring, const void *data, size_t len)
++{
++	size_t off = ring->head & (GPS_TAP_RING_SZ - 1);
++	size_t part = min_t(size_t, len, GPS_TAP_RING_SZ - off);
++
++	memcpy(ring->buf + off, data, part);
++	memcpy(ring->buf, (const u8 *)data + part, len - part);
++	ring->head += len;
++}
++
++void gps_dl_tap_record(int link, int dir, const void *data, size_t len)
++{
++	struct gps_tap_ring *ring;
++	struct gps_tap_hdr hdr;
++	unsigned long flags;
++	bool stored = false;
++
++	if (!READ_ONCE(tap_ready) || link < 0 || link >= GPS_TAP_LINKS)
++		return;
++
++	ring = &tap_rings[link];
++	spin_lock_irqsave(&tap_lock, flags);
++	if (!tap_ready) {
++		spin_unlock_irqrestore(&tap_lock, flags);
++		return;
++	}
++	hdr.ts_ns = cpu_to_le64(ktime_get_ns());
++	hdr.seq = cpu_to_le32(ring->seq++);
++	hdr.link = link;
++	hdr.dir = dir;
++	hdr.len = cpu_to_le16((u16)len);
++	if (len <= GPS_TAP_MAXLEN &&
++	    sizeof(hdr) + len <= GPS_TAP_RING_SZ - (ring->head - ring->tail)) {
++		gps_tap_put(ring, &hdr, sizeof(hdr));
++		gps_tap_put(ring, data, len);
++		stored = true;
++	}
++	spin_unlock_irqrestore(&tap_lock, flags);
++	if (stored)
++		wake_up_interruptible(&tap_wq);
++}
++
++void gps_dl_tap_ioctl(int link, unsigned int cmd, unsigned long arg)
++{
++	__le32 payload[2] = { cpu_to_le32(cmd), cpu_to_le32((u32)arg) };
++
++	gps_dl_tap_record(link, 2, payload, sizeof(payload));
++}
++
++/* Selects the next record, taking the links in turn. */
++static bool gps_tap_next(void)
++{
++	struct gps_tap_hdr hdr;
++	unsigned long flags;
++	bool found = false;
++	int i;
++
++	spin_lock_irqsave(&tap_lock, flags);
++	for (i = 1; i <= GPS_TAP_LINKS && !found; i++) {
++		int link = (tap_link + i) % GPS_TAP_LINKS;
++		struct gps_tap_ring *ring = &tap_rings[link];
++		size_t n;
++
++		if (ring->head == ring->tail)
++			continue;
++		for (n = 0; n < sizeof(hdr); n++)
++			((u8 *)&hdr)[n] = ring->buf[(ring->tail + n) & (GPS_TAP_RING_SZ - 1)];
++		tap_left = sizeof(hdr) + le16_to_cpu(hdr.len);
++		tap_link = link;
++		found = true;
++	}
++	spin_unlock_irqrestore(&tap_lock, flags);
++	return found;
++}
++
++static void gps_tap_consume(size_t len)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&tap_lock, flags);
++	tap_rings[tap_link].tail += len;
++	spin_unlock_irqrestore(&tap_lock, flags);
++	tap_left -= len;
++}
++
++static ssize_t gps_tap_read(struct file *filp, char __user *buf, size_t count,
++			    loff_t *f_pos)
++{
++	struct gps_tap_ring *ring;
++	size_t off, len;
++	ssize_t ret;
++
++	if (!count)
++		return 0;
++	if (mutex_lock_interruptible(&tap_read_lock))
++		return -ERESTARTSYS;
++	while (!tap_left && !gps_tap_next()) {
++		/* 0 would mean end of file: wait until there is a record */
++		ret = -EAGAIN;
++		if (filp->f_flags & O_NONBLOCK)
++			goto out;
++		ret = -ERESTARTSYS;
++		if (wait_event_interruptible(tap_wq,
++				READ_ONCE(tap_rings[0].head) != READ_ONCE(tap_rings[0].tail) ||
++				READ_ONCE(tap_rings[1].head) != READ_ONCE(tap_rings[1].tail)))
++			goto out;
++	}
++	/* a short read continues with the rest of the same record; unread bytes are never overwritten */
++	ring = &tap_rings[tap_link];
++	off = ring->tail & (GPS_TAP_RING_SZ - 1);
++	len = min3(count, tap_left, (size_t)GPS_TAP_RING_SZ - off);
++	ret = -EFAULT;
++	if (copy_to_user(buf, ring->buf + off, len))
++		goto out;
++	gps_tap_consume(len);
++	ret = len;
++out:
++	mutex_unlock(&tap_read_lock);
++	return ret;
++}
++
++static int gps_tap_open(struct inode *inode, struct file *filp)
++{
++	if (!READ_ONCE(tap_ready))
++		return -ENODEV;
++	if (atomic_cmpxchg(&tap_users, 0, 1))
++		return -EBUSY;
++	return 0;
++}
++
++static int gps_tap_release(struct inode *inode, struct file *filp)
++{
++	/* the next reader starts at a record */
++	if (tap_left)
++		gps_tap_consume(tap_left);
++	atomic_set(&tap_users, 0);
++	return 0;
++}
++
++static const struct file_operations gps_tap_fops = {
++	.owner = THIS_MODULE,
++	.open = gps_tap_open,
++	.read = gps_tap_read,
++	.release = gps_tap_release,
++};
++
++static struct miscdevice gps_tap_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "gpstap",
++	.fops = &gps_tap_fops,
++	.mode = 0600,
++};
++
++static void gps_tap_free(void)
++{
++	int i;
++
++	for (i = 0; i < GPS_TAP_LINKS; i++) {
++		vfree(tap_rings[i].buf);
++		tap_rings[i].buf = NULL;
++	}
++}
++
++/* called once per link device; the first call sets the recorder up */
++int gps_dl_tap_init(void)
++{
++	int i;
++
++	if (tap_refs++)
++		return 0;
++	for (i = 0; i < GPS_TAP_LINKS; i++) {
++		tap_rings[i] = (struct gps_tap_ring){ .buf = vmalloc(GPS_TAP_RING_SZ) };
++		if (!tap_rings[i].buf)
++			goto fail;
++	}
++	if (misc_register(&gps_tap_misc))
++		goto fail;
++	WRITE_ONCE(tap_ready, true);
++	return 0;
++
++fail:
++	gps_tap_free();
++	tap_refs--;
++	return -ENOMEM;
++}
++
++void gps_dl_tap_exit(void)
++{
++	unsigned long flags;
++
++	if (!tap_refs || --tap_refs)
++		return;
++	misc_deregister(&gps_tap_misc);
++	/* wait for a record in progress before the buffers go */
++	spin_lock_irqsave(&tap_lock, flags);
++	WRITE_ONCE(tap_ready, false);
++	spin_unlock_irqrestore(&tap_lock, flags);
++	gps_tap_free();
++}
+--- /dev/null
++++ b/gps/data_link/linux/inc/gps_dl_tap.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/* Meteor2 GNSS link recorder, see gps_dl_tap.c */
++#ifndef _GPS_DL_TAP_H
++#define _GPS_DL_TAP_H
++
++#include <linux/types.h>
++#include <linux/fs.h>
++
++int gps_dl_tap_init(void);
++void gps_dl_tap_exit(void);
++void gps_dl_tap_record(int link, int dir, const void *data, size_t len);
++void gps_dl_tap_ioctl(int link, unsigned int cmd, unsigned long arg);
++
++#endif /* _GPS_DL_TAP_H */
