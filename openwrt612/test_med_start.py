@@ -60,7 +60,8 @@ static int ccci_hif_start(void) {
                  '\n#ifdef DPMAIF_DEBUG_LOG')
     notify = snip(h, 'int ccci_hif_state_notification(', '\tcase READY:')
     broadcast = snip(fsm, 'static inline int fsm_broadcast_state(', 'static void fsm_routine_zombie')
-    action = snip(fsm, '\tret = fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS1);', '\n\tif (ret) {')
+    action = snip(fsm, '\tret = fsm_broadcast_state(ctl, BOOT_WAITING_FOR_HS1);', '\n\tctl->boot_count++;')
+    action = action.replace('return;', 'return ret;')
     return setup + gate + '\n irq=timer=1;\n' + start + '\nreturn 0;}\n' + notify + '''
     default: break;
     }
@@ -68,6 +69,10 @@ static int ccci_hif_start(void) {
 }
 ''' + broadcast + '''
 #define ccci_md_start(md) (++main_start,0)
+static int relax, failed_start;
+#define fsm_routine_exception(c, cmd, reason) (++failed_start)
+#define fsm_finish_command(c, cmd, result) assert(relax==failed_start)
+#define __pm_relax(lock) (++relax)
 static int invoke(struct ccci_fsm_ctl *ctl) {
     int ret;
 ''' + action + '''
@@ -83,6 +88,7 @@ int main(void) {
     assert(invoke(&ctl)==-EIO && starts==1 && main_start==0);
     dpmaif_ctrl->dpmaif_state=HIFDPMAIF_STATE_MIN;
     assert(invoke(&ctl)==0);
+    assert(relax==2 && failed_start==2);
     assert(timer && irq && ready==1 && main_start==1 && starts==2);
 }
 '''
