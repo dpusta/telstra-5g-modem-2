@@ -8,6 +8,9 @@ tree. Both input trees are patched in place. TRACE=1 enables power-stage
 diagnostics. Use the same kernel build and signing key for all modules.
 Never unload conninfra or gps_drv. Reboot before trying a new module pair.
 
+There are two ways to get a position: the factory programs described below, or
+the open program in [open](open/README.md), which needs only the chip code.
+
 The files directory contains the service and loader only. The receiver
 requires the matching factory mnld, libgnsshal and runtime libraries. These
 are not redistributed. The receiver service manages vcn18 on demand.
