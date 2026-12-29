@@ -37,7 +37,8 @@ and leaves all vendor programs out. The service stays off until started, as befo
   replayed, one live run). Weak signals need longer, because
   the orbit data comes only from the satellites. Nothing is shown while the satellites stand
   so badly that errors are magnified (HDOP of 8 or more).
-- GPS, Galileo, BeiDou and GLONASS on L1/B1/G1 are used. L5 is started but not yet used.
+- GPS, Galileo, BeiDou and GLONASS on L1/B1/G1 are used. L5 is started but not used:
+  in five recordings under open sky its ranges were only noise, and MediaTek's program hardly heard it either.
 - In the same six, the horizontal distance to the median position of MediaTek's program
   was 4 to 13 m in the median and at most 19 m. That is a comparison, not a survey.
 - The height is above the ellipsoid. `--geoid <m>` converts it to height above sea level.
