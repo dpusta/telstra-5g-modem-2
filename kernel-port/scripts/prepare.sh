@@ -38,6 +38,7 @@ if [ "${PROFILE:-}" = openwrt ]; then
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wed.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo-restart.patch &&
+        patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo-mid-ready.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt76-rx-amsdu.patch)
     if [ "${MT6890_MED:-0}" = 1 ]; then
         (cd /k/linux &&
