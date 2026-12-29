@@ -1,0 +1,240 @@
+--- a/drivers/net/ethernet/mediatek/mtk_ppe.h
++++ b/drivers/net/ethernet/mediatek/mtk_ppe.h
+@@ -292,6 +292,7 @@
+ 
+ struct mtk_flow_entry {
+ 	struct list_head rule_list;
++	struct flow_block *block;
+ 	union {
+ 		struct hlist_node list;
+ 		struct {
+--- a/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
++++ b/drivers/net/ethernet/mediatek/mtk_ppe_offload.c
+@@ -275,7 +275,7 @@
+ #endif
+ static int
+ mtk_flow_offload_replace(struct mtk_eth *eth, struct flow_cls_offload *f,
+-			 int ppe_index)
++			 int ppe_index, struct flow_block *block)
+ {
+ 	struct flow_rule *rule = flow_cls_offload_flow_rule(f);
+ 	struct net_device *idev = NULL, *odev = NULL;
+@@ -606,6 +606,7 @@
+ 	}
+ 
+ 	entry->cookie = f->cookie;
++	entry->block = block;
+ 	memcpy(&entry->data, &foe, sizeof(entry->data));
+ 	entry->wed_index = wed_index;
+ 	entry->ppe_index = ppe_index;
+@@ -682,15 +683,16 @@
+ 
+ static DEFINE_MUTEX(mtk_flow_offload_mutex);
+ 
+-int mtk_flow_offload_cmd(struct mtk_eth *eth, struct flow_cls_offload *cls,
+-			 int ppe_index)
++static int
++__mtk_flow_offload_cmd(struct mtk_eth *eth, struct flow_cls_offload *cls,
++		       int ppe_index, struct flow_block *block)
+ {
+ 	int err;
+ 
+ 	mutex_lock(&mtk_flow_offload_mutex);
+ 	switch (cls->command) {
+ 	case FLOW_CLS_REPLACE:
+-		err = mtk_flow_offload_replace(eth, cls, ppe_index);
++		err = mtk_flow_offload_replace(eth, cls, ppe_index, block);
+ 		break;
+ 	case FLOW_CLS_DESTROY:
+ 		err = mtk_flow_offload_destroy(eth, cls);
+@@ -707,11 +709,28 @@
+ 	return err;
+ }
+ 
++int mtk_flow_offload_cmd(struct mtk_eth *eth, struct flow_cls_offload *cls,
++			 int ppe_index)
++{
++	return __mtk_flow_offload_cmd(eth, cls, ppe_index, NULL);
++}
++
++struct mtk_ppe_binding {
++	struct net_device *dev;
++	struct flow_block *block;
++};
++
++static void mtk_ppe_binding_free(void *priv)
++{
++	kfree(priv);
++}
++
+ static int
+ mtk_eth_setup_tc_block_cb(enum tc_setup_type type, void *type_data, void *cb_priv)
+ {
+ 	struct flow_cls_offload *cls = type_data;
+-	struct net_device *dev = cb_priv;
++	struct mtk_ppe_binding *binding = cb_priv;
++	struct net_device *dev = binding->dev;
+ 	struct mtk_mac *mac;
+ 	struct mtk_eth *eth;
+ 
+@@ -724,12 +743,14 @@
+ 	if (type != TC_SETUP_CLSFLOWER)
+ 		return -EOPNOTSUPP;
+ 
+-	return mtk_flow_offload_cmd(eth, cls, 0);
++	return __mtk_flow_offload_cmd(eth, cls, 0, binding->block);
+ }
+ 
+ static int
+-mtk_eth_setup_tc_block(struct net_device *dev, struct flow_block_offload *f)
++mtk_eth_setup_tc_block(struct net_device *dev, struct net_device *origin,
++		       struct flow_block_offload *f)
+ {
++	struct mtk_ppe_binding *binding;
+ 	struct mtk_mac *mac = netdev_priv(dev);
+ 	struct mtk_eth *eth = mac->hw;
+ 	static LIST_HEAD(block_cb_list);
+@@ -747,21 +768,29 @@
+ 
+ 	switch (f->command) {
+ 	case FLOW_BLOCK_BIND:
+-		block_cb = flow_block_cb_lookup(f->block, cb, dev);
++		block_cb = flow_block_cb_lookup(f->block, cb, origin);
+ 		if (block_cb) {
+ 			flow_block_cb_incref(block_cb);
+ 			return 0;
+ 		}
+-		block_cb = flow_block_cb_alloc(cb, dev, dev, NULL);
+-		if (IS_ERR(block_cb))
++		binding = kzalloc(sizeof(*binding), GFP_KERNEL);
++		if (!binding)
++			return -ENOMEM;
++		binding->dev = dev;
++		binding->block = f->block;
++		block_cb = flow_block_cb_alloc(cb, origin, binding,
++					       mtk_ppe_binding_free);
++		if (IS_ERR(block_cb)) {
++			kfree(binding);
+ 			return PTR_ERR(block_cb);
++		}
+ 
+ 		flow_block_cb_incref(block_cb);
+ 		flow_block_cb_add(block_cb, f);
+ 		list_add_tail(&block_cb->driver_list, &block_cb_list);
+ 		return 0;
+ 	case FLOW_BLOCK_UNBIND:
+-		block_cb = flow_block_cb_lookup(f->block, cb, dev);
++		block_cb = flow_block_cb_lookup(f->block, cb, origin);
+ 		if (!block_cb)
+ 			return -ENOENT;
+ 
+@@ -790,8 +819,22 @@
+ 	mutex_unlock(&mtk_flow_offload_mutex);
+ }
+ 
+-int mtk_eth_setup_tc(struct net_device *dev, enum tc_setup_type type,
+-		     void *type_data)
++static bool mt6890_block_in_use(struct mtk_eth *eth, struct flow_block_offload *f)
++{
++	struct flow_block_cb *cb;
++
++	list_for_each_entry(cb, f->driver_block_list, driver_list) {
++		struct mtk_ppe_binding *binding = flow_block_cb_priv(cb);
++		struct mtk_mac *mac = netdev_priv(binding->dev);
++
++		if (mac->hw == eth && binding->block == f->block)
++			return true;
++	}
++	return false;
++}
++
++static int mtk_setup_tc(struct net_device *dev, struct net_device *origin,
++			enum tc_setup_type type, void *type_data)
+ {
+ 	struct mtk_mac *mac = netdev_priv(dev);
+ 	struct mtk_eth *eth = mac->hw;
+@@ -803,21 +846,25 @@
+ 
+ 		if (type != TC_SETUP_FT || !net_eq(dev_net(dev), &init_net))
+ 			return -EOPNOTSUPP;
+-		ret = mtk_eth_setup_tc_block(dev, f);
+-		if (ret)
++		mutex_lock(&mtk_flow_offload_mutex);
++		ret = mtk_eth_setup_tc_block(dev, origin, f);
++		if (ret) {
++			mutex_unlock(&mtk_flow_offload_mutex);
+ 			return ret;
++		}
+ 
+-		mutex_lock(&mtk_flow_offload_mutex);
+-		if (f->command == FLOW_BLOCK_UNBIND) {
++		if (f->command == FLOW_BLOCK_UNBIND &&
++		    !mt6890_block_in_use(eth, f)) {
+ 			struct mtk_flow_entry *entry, *next;
+ 
+-			/* Destroy callbacks can be lost when a block detaches.
+-			 * Flush the shared engine rather than reuse stale NAT rules.
++			/* The last callback of this block can no longer destroy
++			 * its rules. Leave the other flowtables running.
+ 			 */
+ 			list_for_each_entry_safe(entry, next, &eth->ppe_rules, rule_list) {
+ 				struct flow_cls_offload cls = { .cookie = entry->cookie };
+ 
+-				mtk_flow_offload_destroy(eth, &cls);
++				if (entry->block == f->block)
++					mtk_flow_offload_destroy(eth, &cls);
+ 			}
+ 		}
+ 
+@@ -842,14 +889,29 @@
+ 	switch (type) {
+ 	case TC_SETUP_BLOCK:
+ 	case TC_SETUP_FT:
+-		return mtk_eth_setup_tc_block(dev, type_data);
++		return mtk_eth_setup_tc_block(dev, origin, type_data);
+ 	default:
+ 		return -EOPNOTSUPP;
+ 	}
+ }
+ 
++int mtk_eth_setup_tc(struct net_device *dev, enum tc_setup_type type,
++		     void *type_data)
++{
++	return mtk_setup_tc(dev, dev, type, type_data);
++}
++
++static void mt6890_flow_table_destroy(void *data)
++{
++	struct mtk_eth *eth = data;
++
++	rhashtable_destroy(&eth->flow_table);
++}
++
+ int mtk_eth_offload_init(struct mtk_eth *eth, u8 id)
+ {
++	int ret;
++
+ 	if (!eth->ppe[id] || !eth->ppe[id]->foe_table)
+ 		return 0;
+ 	/* Both engines share the cookie table and rule list. */
+@@ -857,7 +919,10 @@
+ 		return 0;
+ 	if (eth->soc->mt6890_ppe)
+ 		INIT_LIST_HEAD(&eth->ppe_rules);
+-	return rhashtable_init(&eth->flow_table, &mtk_flow_ht_params);
++	ret = rhashtable_init(&eth->flow_table, &mtk_flow_ht_params);
++	if (ret || !eth->soc->mt6890_ppe)
++		return ret;
++	return devm_add_action_or_reset(eth->dev, mt6890_flow_table_destroy, eth);
+ }
+ 
+ #ifdef CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT
+@@ -963,7 +1028,7 @@
+ 	mutex_lock(&med_lock);
+ 	eth = rcu_dereference_protected(med_eth, lockdep_is_held(&med_lock));
+ 	if (eth && eth->netdev[0])
+-		err = mtk_eth_setup_tc(eth->netdev[0], type, data);
++		err = mtk_setup_tc(eth->netdev[0], dev, type, data);
+ 	mutex_unlock(&med_lock);
+ 	return err;
+ }
