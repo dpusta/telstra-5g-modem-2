@@ -44,7 +44,8 @@ if [ "${PROFILE:-}" = openwrt ]; then
             patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-med.patch &&
             patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-med-flows.patch &&
             patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-med-restart.patch &&
-            patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-med-start.patch)
+            patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-med-start.patch &&
+            patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-med-block.patch)
         if [ "${OPENWRT_WIFI:-0}" = 1 ]; then
             patch --batch --forward --fuzz=0 -p1 -d /k/linux < /p/scripts/wifi/med-wed.patch
         fi
