@@ -377,6 +377,8 @@ static const struct of_device_id mtk_pcie_phy_id_table[] = {
 	{ },
 };
 
+MODULE_DEVICE_TABLE(of, mtk_pcie_phy_id_table);
+
 static struct platform_driver mtk_pcie_phy_driver = {
 	.probe	= mtk_pcie_phy_probe,
 	.driver	= {
