@@ -1392,7 +1392,6 @@ fast_retry:
 			CCCI_ERROR_LOG(dpmaif_ctrl->md_id, TAG,
 				"error dma mapping\n");
 			ret = DMA_MAPPING_ERR;
-			ccci_free_skb(new_skb);
 			break;
 		}
 
@@ -2108,7 +2107,6 @@ fast_retry:
 			CCCI_ERROR_LOG(dpmaif_ctrl->md_id, TAG,
 				"error dma mapping\n");
 			ret = DMA_MAPPING_ERR;
-			ccci_free_skb(new_skb);
 			break;
 		}
 
@@ -4069,15 +4067,22 @@ static int dpmaif_rxq_init(struct dpmaif_rx_queue *queue)
 	INIT_WORK(&queue->dpmaif_rxq0_work, dpmaif_rxq0_work);
 	queue->worker = alloc_workqueue("ccci_dpmaif_rx0_worker",
 				WQ_UNBOUND | WQ_MEM_RECLAIM, 1);
+	if (!queue->worker)
+		return -ENOMEM;
 
 	/* rx push */
 	init_waitqueue_head(&queue->rx_wq);
 	ccci_skb_queue_init(&queue->skb_list, queue->bat_req.pkt_buf_sz,
 				SKB_RX_LIST_MAX_LEN, 0);
 
+	spin_lock_init(&queue->rx_lock);
 	queue->rx_thread = kthread_run(dpmaif_net_rx_push_thread,
 				queue, "dpmaif_rx_push");
-	spin_lock_init(&queue->rx_lock);
+	if (IS_ERR(queue->rx_thread)) {
+		destroy_workqueue(queue->worker);
+		queue->worker = NULL;
+		return PTR_ERR(queue->rx_thread);
+	}
 
 	return 0;
 }
@@ -4231,6 +4236,8 @@ static int dpmaif_txq_init(struct dpmaif_tx_queue *txq)
 		WQ_UNBOUND | WQ_MEM_RECLAIM |
 		(txq->index == 0 ? WQ_HIGHPRI : 0),
 		1, dpmaif_ctrl->md_id + 1, txq->index);
+	if (!txq->worker)
+		return -ENOMEM;
 	INIT_DELAYED_WORK(&txq->dpmaif_tx_work, dpmaif_tx_done);
 	spin_lock_init(&txq->tx_lock);
 #if DPMAIF_TRAFFIC_MONITOR_INTERVAL
@@ -4303,7 +4310,9 @@ int dpmaif_late_init(unsigned char hif_id)
 	for (i = 0; i < DPMAIF_RXQ_NUM; i++) {
 		rx_q = &dpmaif_ctrl->rxq[i];
 		rx_q->index = i;
-		dpmaif_rxq_init(rx_q);
+		ret = dpmaif_rxq_init(rx_q);
+		if (ret)
+			return ret;
 		rx_q->skb_idx = -1;
 	}
 #if defined(_DPMAIF_MED_SUPPORT_) && defined(ENABLE_CPU_AFFINITY_WITH_MED)
@@ -4323,7 +4332,9 @@ int dpmaif_late_init(unsigned char hif_id)
 	for (i = 0; i < DPMAIF_TXQ_NUM; i++) {
 		tx_q = &dpmaif_ctrl->txq[i];
 		tx_q->index = i;
-		dpmaif_txq_init(tx_q);
+		ret = dpmaif_txq_init(tx_q);
+		if (ret)
+			return ret;
 	}
 
 	/* wakeup source init */
@@ -4382,8 +4393,14 @@ int dpmaif_start(unsigned char hif_id)
 
 	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_PWRON)
 		return 0;
-	else if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN)
-		dpmaif_late_init(hif_id);
+	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN) {
+		ret = dpmaif_late_init(hif_id);
+		if (ret) {
+			/* Queues are incomplete: leave the hardware alone. */
+			CCCI_ERROR_LOG(-1, TAG, "dpmaif late init failed: %d\n", ret);
+			return ret;
+		}
+	}
 #ifdef DPMAIF_DEBUG_LOG
 	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:start\n");
 #endif
@@ -5086,6 +5103,9 @@ static int dpmaif_pre_stop(unsigned char hif_id)
 {
 	if (hif_id != DPMAIF_HIF_ID)
 		return -1;
+	if (!dpmaif_ctrl || dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN ||
+	    dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_PWROFF)
+		return 0;
 	dpmaif_stop_hw();
 	return 0;
 }
@@ -5170,13 +5190,12 @@ int ccci_dpmaif_hif_init(struct device *dev)
 
 	hif_ctrl->md_id = md_id; /* maybe can get from dtsi or phase-out. */
 	hif_ctrl->hif_id = DPMAIF_HIF_ID;
-	dpmaif_ctrl = hif_ctrl;
 
 	hif_ctrl->clk_ref0 = devm_clk_get(dev, "infra-dpmaif-clk");
 	if (IS_ERR(hif_ctrl->clk_ref0)) {
 		CCCI_ERROR_LOG(md_id, TAG,
 			 "dpmaif get infra-dpmaif-clk failed\n");
-		hif_ctrl->clk_ref0 = NULL;
+		ret = PTR_ERR(hif_ctrl->clk_ref0);
 		goto DPMAIF_INIT_FAIL;
 	}
 #if defined(MT6297) || defined(_DPMAIF_GEN98_CODA_)
@@ -5184,8 +5203,7 @@ int ccci_dpmaif_hif_init(struct device *dev)
 	if (IS_ERR(hif_ctrl->clk_ref1)) {
 		CCCI_ERROR_LOG(md_id, TAG,
 			 "dpmaif get infra-dpmaif-blk-clk failed\n");
-		hif_ctrl->clk_ref1 = NULL;
-		ret = -6;
+		ret = PTR_ERR(hif_ctrl->clk_ref1);
 		goto DPMAIF_INIT_FAIL;
 	}
 #endif
@@ -5302,8 +5320,6 @@ int ccci_dpmaif_hif_init(struct device *dev)
 			hif_ctrl->dpmaif_irq_id);
 	dev->dma_mask = &dpmaif_dmamask;
 	dev->coherent_dma_mask = dpmaif_dmamask;
-	/* hook up to device */
-	dev->platform_data = hif_ctrl; /* maybe no need */
 
 	/* other ops: tx, dump */
 	hif_ctrl->ops = &ccci_hif_dpmaif_ops;
@@ -5312,18 +5328,9 @@ int ccci_dpmaif_hif_init(struct device *dev)
 #if DPMAIF_TRAFFIC_MONITOR_INTERVAL
 	timer_setup(&hif_ctrl->traffic_monitor, dpmaif_traffic_monitor_func, 0);
 #endif
-	//mtk_ccci_speed_monitor_init();
-	ccci_hif_register(DPMAIF_HIF_ID, (void *)dpmaif_ctrl,
-		&ccci_hif_dpmaif_ops);
-	register_syscore_ops(&dpmaif_sysops);
-
 #if defined(_DPMAIF_MED_SUPPORT_) && defined(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT)
-	/*register MEDMCU notify*/
-	CCCI_NORMAL_LOG(-1, TAG, "dpmaif: scp_A_register_notify\n");
-	scp_A_register_notify(&apsync_notifier);
-
-	dpmaif_ctrl->rx_wakelock = wakeup_source_register(NULL, "ccci_data");
-	if (!dpmaif_ctrl->rx_wakelock) {
+	hif_ctrl->rx_wakelock = wakeup_source_register(NULL, "ccci_data");
+	if (!hif_ctrl->rx_wakelock) {
 		CCCI_ERROR_LOG(md_id, TAG,
 			"%s %d: init wakeup source fail",
 			__func__, __LINE__);
@@ -5332,6 +5339,7 @@ int ccci_dpmaif_hif_init(struct device *dev)
 	}
 	push_wakelock = wakeup_source_register(NULL, "ccci_data_push");
 	if (!push_wakelock) {
+		wakeup_source_unregister(hif_ctrl->rx_wakelock);
 		CCCI_ERROR_LOG(md_id, TAG,
 			"%s %d: init wakeup source fail",
 			__func__, __LINE__);
@@ -5339,11 +5347,19 @@ int ccci_dpmaif_hif_init(struct device *dev)
 		goto DPMAIF_INIT_FAIL;
 	}
 #endif
+	/* Do not publish any callbacks until all resources are ready. */
+	hif_ctrl->plat_dev = to_platform_device(dev);
+	dev->platform_data = hif_ctrl;
+	dpmaif_ctrl = hif_ctrl;
+	ccci_hif_register(DPMAIF_HIF_ID, hif_ctrl, &ccci_hif_dpmaif_ops);
+	register_syscore_ops(&dpmaif_sysops);
+#if defined(_DPMAIF_MED_SUPPORT_) && defined(CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT)
+	scp_A_register_notify(&apsync_notifier);
+#endif
 	return 0;
 
 DPMAIF_INIT_FAIL:
 	kfree(hif_ctrl);
-	dpmaif_ctrl = NULL;
 
 	return ret;
 }
@@ -5358,7 +5374,6 @@ int ccci_hif_dpmaif_probe(struct platform_device *pdev)
 		CCCI_ERROR_LOG(-1, TAG, "ccci dpmaif init fail");
 		return ret;
 	}
-	dpmaif_ctrl->plat_dev = pdev;
 #else
 	CCCI_ERROR_LOG(-1, TAG, "dpmaif not support");
 #endif
