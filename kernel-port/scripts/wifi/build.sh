@@ -54,6 +54,7 @@ patch --batch --forward --fuzz=0 -p6 -d mt76 < "$here/../mt76-rx-amsdu.patch"
 # Only the MED + external Wi-Fi kernel provides the WED ownership callback.
 if grep -qx CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT=y "$kernel/.config"; then
     patch --batch --forward --fuzz=0 -p1 -d mt76 < "$here/mt76-med.patch"
+    patch --batch --forward --fuzz=0 -p1 -d mt76 < "$here/mt7915-med-unwind.patch"
 fi
 bash "$here/modules.sh" "$kernel" "$work"
 mkdir modules
