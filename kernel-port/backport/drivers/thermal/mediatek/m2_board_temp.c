@@ -6,6 +6,7 @@
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
@@ -48,7 +49,6 @@ struct tia_data {
 /**
  * struct pmic_auxadc_data - parameters and callback functions for NTC
  *                           resistance value calculation
- * @is_initialized: indicate the auxadc data was been initialized or not
  * @default_pullup_v: voltage of internal pullup resistance
  * @pullup_v: pullup voltage of each pullup resistance type. It should
  *            equal to default_pullup_v if no extra input buffer for SDM.
@@ -60,7 +60,6 @@ struct tia_data {
  * @tia_param: parameters to parse auxadc value from TIA DATA register
  */
 struct pmic_auxadc_data {
-	bool is_initialized;
 	unsigned int default_pullup_v;
 	unsigned int *pullup_v;
 	unsigned int *pullup_r;
@@ -149,9 +148,8 @@ int mt6330_pullup_r_calibration(struct device *dev,
 		r_in = adc_data->tia_param->rc_sel_to_value(i);
 
 		/* Calculate R_parallel and Vin of each type */
-		adc_data->pullup_r[i] = (unsigned int)
-			(((unsigned long)r_in * (unsigned long)r_in_buf) /
-			(unsigned long)(r_in + r_in_buf));
+		adc_data->pullup_r[i] = div_u64((u64)r_in * r_in_buf,
+					       r_in + r_in_buf);
 		adc_data->pullup_v[i] =
 			v_aux18 * (r_in / 2 + r_in_buf) / (r_in + r_in_buf);
 
@@ -169,7 +167,7 @@ static struct tia_data tia2_data = {
 	.rc_sel_to_value = tia2_rc_sel_to_value,
 };
 
-static struct pmic_auxadc_data mt6330_pmic_auxadc_data = {	/* written at probe (is_initialized, pullups) */
+static const struct pmic_auxadc_data mt6330_pmic_auxadc_data = {
 	.default_pullup_v = 1800,
 	.num_of_pullup_r_type = 3,
 	.pullup_r_calibration = mt6330_pullup_r_calibration,
@@ -179,7 +177,7 @@ static struct pmic_auxadc_data mt6330_pmic_auxadc_data = {	/* written at probe (
 static const struct of_device_id board_ntc_of_match[] = {
 	{
 		.compatible = "mediatek,mt6880-board-ntc",
-		.data = (void *)&mt6330_pmic_auxadc_data,
+		.data = &mt6330_pmic_auxadc_data,
 	},
 	{},
 };
@@ -344,6 +342,7 @@ static int board_ntc_parse_lookup_table(struct device *dev,
 
 static int board_ntc_probe(struct platform_device *pdev)
 {
+	const struct pmic_auxadc_data *defaults;
 	struct board_ntc_info *ntc_info;
 	struct resource *res;
 	void __iomem *tia_reg;
@@ -364,16 +363,17 @@ static int board_ntc_probe(struct platform_device *pdev)
 		return ret;
 
 	ntc_info->dev = &pdev->dev;
-	ntc_info->adc_data = (struct pmic_auxadc_data *)
-		of_device_get_match_data(&pdev->dev);
-	if (!ntc_info->adc_data->is_initialized) {
-		ret = board_ntc_init_auxadc_data(&pdev->dev,
-						ntc_info->adc_data);
-		if (ret)
-			return ret;
-
-		ntc_info->adc_data->is_initialized = true;
-	}
+	/* Each sensor owns its calibration for the full lifetime of its zone. */
+	defaults = of_device_get_match_data(&pdev->dev);
+	if (!defaults)
+		return -ENODEV;
+	ntc_info->adc_data = devm_kmemdup(&pdev->dev, defaults,
+					  sizeof(*defaults), GFP_KERNEL);
+	if (!ntc_info->adc_data)
+		return -ENOMEM;
+	ret = board_ntc_init_auxadc_data(&pdev->dev, ntc_info->adc_data);
+	if (ret)
+		return ret;
 
 	platform_set_drvdata(pdev, ntc_info);
 
