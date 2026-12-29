@@ -65,6 +65,8 @@ echo "### 5. our tools (image 8's) + the 6.12 parts + slot-A sysupgrade"
 # restore official OpenWrt 25.12.7 sysupgrade/stage2/upgraded that finalize.sh removed; our platform.sh comes from $S/root
 for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do install -m 755 "$N/$f" "$R/$f"; done
 rm -f "$R/lib/upgrade/sysupgrade.backup-only"
+# a checkout made with a private umask (077) must not close / or /lib to services that do not run as root (ubusd)
+chmod -R u+rwX,go+rX,go-w $S/root
 cp -a $S/root/. $R/; (cd $S/root && find . -type f) | while read -r f; do chown 0:0 "$R/$f"; done
 for s in 05telstra-data 06telstra-wifi 11telstra-proc 13telstra-crashlog 20telstra-antenna 21telstra-modem 96telstra-leds 98telstra-tune 99telstra-bandsteer; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
 ln -sf ../init.d/telstra-modem "$R/etc/rc.d/K20telstra-modem"
@@ -142,6 +144,7 @@ ln -sf ../init.d/telstra-crashlog "$R/etc/rc.d/K99telstra-crashlog"	# marks a cl
 ck "crash log starts early and marks clean shutdowns" '[ -L $R/etc/rc.d/S13telstra-crashlog ] && [ -L $R/etc/rc.d/K99telstra-crashlog ] && [ -x $R/etc/init.d/telstra-crashlog ]'
 ck "process details hidden before the network starts" '[ -L $R/etc/rc.d/S11telstra-proc ] && [ -x $R/etc/init.d/telstra-proc ]'
 ck "start order: data 05, wifi 06, network 20, modem 21" '[ -L $R/etc/rc.d/S05telstra-data ] && [ -L $R/etc/rc.d/S06telstra-wifi ] && [ -L $R/etc/rc.d/S20network ] && [ -L $R/etc/rc.d/S21telstra-modem ]'
+ck "system folders and libraries open to services without root" '[ -z "$(find $R $R/etc $R/lib $R/usr $R/bin $R/sbin $R/www -maxdepth 0 ! -perm -755)" ] && [ -z "$(find $R/lib $R/usr/lib \( -type d ! -perm -755 -o -name "*.so*" -type f ! -perm -444 \) | head -1)" ] && chroot --userspec=81:81 $R /bin/busybox true'
 ck "boot guard in place (image 8's, no bring-up logger or debug mode)" '[ -x $R/etc/preinit ] && grep -q bootguard $R/etc/preinit && ! grep -qE "BOOTLOG612|telstra-debug" $R/etc/preinit && [ ! -e $R/etc/telstra-debug ] && [ -x $R/etc/preinit.openwrt ] && [ -L $R/etc/rc.d/S99bootguard ]'
 ck "6.12 slot-A sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v2" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
 ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib/firmware/regulatory.db.p7s ] && cmp -s $R/lib/firmware/regulatory.db $S/root/lib/firmware/regulatory.db'
