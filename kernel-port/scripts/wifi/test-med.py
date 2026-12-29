@@ -19,7 +19,7 @@ stub = r"""
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
-struct mt76_rx_tid { struct {u16 sn;u32 time;} seen[64]; bool stopped;};
+struct mt76_rx_tid { u16 seen[256]; u32 seen_time[256]; bool stopped, translated;};
 struct mt76_wcid {struct mt76_rx_tid *aggr[16];};
 struct mt76_rx_status { struct mt76_wcid *wcid; u8 qos_ctl; u16 seqno; bool aggr,retry; u32 flag; };
 struct sk_buff {struct mt76_rx_status cb[1];};
@@ -68,6 +68,11 @@ int main(void) {
     assert(frame(79,21+HZ/20,true));
     assert(frame(79,21+HZ/20,false));
     assert(frame(79+64,21+HZ/20,true));
+    assert(!frame(79,22+HZ/20,true));
+    memset(&tid,0,sizeof(tid));
+    for (int i=0;i<256;i++) assert(receive(3800+i,50));
+    for (int i=0;i<256;i++) assert(!frame(3800+i,51,true));
+    assert(tid.translated);
     tid.stopped=true;
     assert(frame(79+64,21+HZ/20,true));
     puts("PASS retry bit, full hidden wrap, non-refreshing timeout, alias and stopped TID");
