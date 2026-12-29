@@ -22,6 +22,7 @@ struct device { struct mtk_pcie_port *p; };
 static int failure, fixup, power, clocks, irq;
 #define mtk_pcie_resume_noirq_fixup_mt6890(p) assert(++fixup==1)
 #define mtk_pcie_suspend_noirq_fixup_mt6890(p) assert(--fixup==0)
+#define phy_calibrate(p) (failure==6 ? -16 : 0)
 #define phy_power_on(p) (failure==1 ? -11 : (++power,0))
 #define phy_power_off(p) assert(--power==0)
 #define clk_prepare_enable(c) (failure==2+(c) ? -12-(c) : (assert(clocks++==(c)),0))
@@ -34,7 +35,7 @@ static int failure, fixup, power, clocks, irq;
 int main(void) {
     struct mtk_pcie_port p={true,3,{0,1,2}};
     struct device d={&p};
-    for (failure=1;failure<=5;failure++) {
+    for (failure=1;failure<=6;failure++) {
         assert(mtk_pcie_resume_noirq(&d)==-10-failure);
         assert(p.is_suspended && !fixup && !power && !clocks && !irq);
     }

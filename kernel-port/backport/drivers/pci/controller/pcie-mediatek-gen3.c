@@ -205,6 +205,8 @@ struct mtk_msi_set {
 struct mtk_pcie_port {
 	struct device *dev;
 	void __iomem *base;
+	void __iomem *phy_mode;
+	void __iomem *mtcmos;
 	phys_addr_t reg_base;
 	struct reset_control *mac_reset;
 	struct reset_control *phy_reset;
@@ -271,29 +273,33 @@ static struct pci_ops mtk_pcie_ops = {
 	.write = mtk_pcie_config_write,
 };
 
-static void mtk_pcie_set_trans_window(void __iomem *reg,
-				      resource_size_t cpu_addr,
-				      resource_size_t pci_addr, size_t size)
+static int mtk_pcie_set_trans_table(void __iomem *reg, u64 cpu, u64 pci,
+				    u64 size, unsigned long type, unsigned int *num)
 {
-	writel(lower_32_bits(cpu_addr) | ATR_SIZE(fls(size) - 1) | 1, reg);
-	writel(upper_32_bits(cpu_addr), reg + PCIE_ATR_SRC_ADDR_MSB_OFFSET);
-	writel(lower_32_bits(pci_addr), reg + PCIE_ATR_TRSL_ADDR_LSB_OFFSET);
-	writel(upper_32_bits(pci_addr), reg + PCIE_ATR_TRSL_ADDR_MSB_OFFSET);
-	writel(ATR_ID(0) | ATR_PARAM(0), reg + PCIE_ATR_TRSL_PARAM_OFFSET);
-}
+	u32 param = type == IORESOURCE_IO ? ATR_ID(1) | ATR_PARAM(2) : 0;
 
-static int mtk_pcie_set_trans_table(void __iomem *reg,
-				    resource_size_t cpu_addr,
-				    resource_size_t pci_addr, size_t size,
-				    unsigned int num)
-{
-	void __iomem *table_base;
+	if (!size || !IS_ALIGNED(cpu | pci | size, SZ_4K))
+		return -EINVAL;
+	while (size) {
+		void __iomem *table;
+		u64 chunk = BIT_ULL(fls64(size) - 1);
 
-	if (num > PCIE_MAX_TRANS_TABLES)
-		return -ENODEV;
+		if (*num >= PCIE_MAX_TRANS_TABLES)
+			return -ENOSPC;
+		while (!IS_ALIGNED(cpu | pci, chunk))
+			chunk >>= 1;
+		table = reg + *num * PCIE_ATR_TLB_SET_OFFSET;
+		writel(lower_32_bits(cpu) | ATR_SIZE(fls64(chunk) - 1) | 1, table);
+		writel(upper_32_bits(cpu), table + PCIE_ATR_SRC_ADDR_MSB_OFFSET);
+		writel(lower_32_bits(pci), table + PCIE_ATR_TRSL_ADDR_LSB_OFFSET);
+		writel(upper_32_bits(pci), table + PCIE_ATR_TRSL_ADDR_MSB_OFFSET);
+		writel(param, table + PCIE_ATR_TRSL_PARAM_OFFSET);
 
-	table_base = reg + num * PCIE_ATR_TLB_SET_OFFSET;
-	mtk_pcie_set_trans_window(table_base, cpu_addr, pci_addr, size);
+		(*num)++;
+		size -= chunk;
+		cpu += chunk;
+		pci += chunk;
+	}
 
 	return 0;
 }
@@ -301,16 +307,12 @@ static int mtk_pcie_set_trans_table(void __iomem *reg,
 static void mtk_pcie_pre_init_mt6890(struct mtk_pcie_port *port)
 {
 	u32 val = 0;
-	void __iomem *phy_mode;
-
-	phy_mode = ioremap(0x10005000, 0x1000);
+	void __iomem *phy_mode = port->phy_mode;
 
 	/* Set phy mode to RC for port 0 */
 	val = readl(phy_mode + 0x600);
 	val |= 1 << 14;
 	writel(val, phy_mode + 0x600);
-
-	iounmap(phy_mode);
 
 	/* enable low power */
 	val = readl(port->base + PCIE_LOW_POWER_CTRL_REG);
@@ -385,7 +387,7 @@ static int mtk_pcie_set_link_speed(struct mtk_pcie_port *port)
 static int mtk_pcie_get_chipid(struct mtk_pcie_port *port)
 {
 	struct device_node *node;
-	struct tag_chipid *chip_id;
+	const struct tag_chipid *chip_id;
 	int len;
 
 	node = of_find_node_by_path("/chosen");
@@ -396,9 +398,9 @@ static int mtk_pcie_get_chipid(struct mtk_pcie_port *port)
 		chip_id = (struct tag_chipid *)of_get_property(node,
 							       "atag,chipid",
 							       &len);
-		if (!chip_id) {
-			pr_info("could not found atag,chipid in chosen\n");
-			return -ENODEV;
+		if (!chip_id || len < sizeof(*chip_id)) {
+			of_node_put(node);
+			return -EINVAL;
 		}
 	} else {
 		pr_info("chosen node not found in device tree\n");
@@ -406,6 +408,7 @@ static int mtk_pcie_get_chipid(struct mtk_pcie_port *port)
 	}
 
 	port->sw_ver = chip_id->sw_ver;
+	of_node_put(node);
 	dev_info(port->dev, "current sw version: %s\n",
 		 port->sw_ver == CHIP_VER_E1 ? "E1" : "E2");
 
@@ -510,16 +513,14 @@ static int mtk_pcie_startup_port(struct mtk_pcie_port *port)
 			continue;
 
 		res = entry->res;
-		cpu_addr = res->start;
+		cpu_addr = type == IORESOURCE_IO ?
+			  pci_pio_to_address(res->start) : res->start;
 		pci_addr = res->start - entry->offset;
-		mtk_pcie_set_trans_table(port->base + PCIE_TRANS_TABLE_BASE_REG,
-					 cpu_addr, pci_addr, resource_size(res),
-					 table_index);
-
-		dev_dbg(port->dev, "Set %s trans window[%d]: cpu_addr = %#llx, pci_addr = %#llx, size = %#llx\n",
-			(!!(type & IORESOURCE_MEM) ? "MEM" : "IO"), table_index,
-			cpu_addr, pci_addr, resource_size(res));
-		table_index++;
+		err = mtk_pcie_set_trans_table(port->base + PCIE_TRANS_TABLE_BASE_REG,
+					       cpu_addr, pci_addr, resource_size(res),
+					       type, &table_index);
+		if (err)
+			return dev_err_probe(port->dev, err, "cannot map %pR\n", res);
 	}
 
 	return err;
@@ -1064,6 +1065,16 @@ static int mtk_pcie_setup(struct mtk_pcie_port *port)
 		port->sw_ver = CHIP_VER_E1;
 	}
 
+	/* Map once, with error handling, rather than in noirq callbacks. */
+	port->phy_mode = devm_ioremap(dev, 0x10005000, SZ_4K);
+	if (!port->phy_mode)
+		return -ENOMEM;
+	if (port->sw_ver == CHIP_VER_E1) {
+		port->mtcmos = devm_ioremap(dev, 0x10006000, SZ_4K);
+		if (!port->mtcmos)
+			return -ENOMEM;
+	}
+
 	/* Don't touch the hardware registers before power up */
 	err = mtk_pcie_power_up(port);
 	if (err)
@@ -1170,7 +1181,7 @@ static void mtk_pcie_suspend_noirq_fixup_mt6890(struct mtk_pcie_port *port)
 	else
 		offset = 4 * 2;
 
-	mtcmos = ioremap(0x10006000, 0x1000);
+	mtcmos = port->mtcmos;
 
 	/* Reset MAC */
 	val = readl(mtcmos + 0x330 + offset);
@@ -1195,7 +1206,6 @@ static void mtk_pcie_suspend_noirq_fixup_mt6890(struct mtk_pcie_port *port)
 	val = readl(mtcmos + 0x30c + offset);
 	dev_info(port->dev, "PHY MTCMOS val = %#x\n", val);
 
-	iounmap(mtcmos);
 }
 
 static void mtk_pcie_resume_noirq_fixup_mt6890(struct mtk_pcie_port *port)
@@ -1218,7 +1228,7 @@ static void mtk_pcie_resume_noirq_fixup_mt6890(struct mtk_pcie_port *port)
 	else
 		offset = 4 * 2;
 
-	mtcmos = ioremap(0x10006000, 0x1000);
+	mtcmos = port->mtcmos;
 
 	/* PHY power up */
 	val = readl(mtcmos + 0x30c + offset);
@@ -1242,7 +1252,6 @@ static void mtk_pcie_resume_noirq_fixup_mt6890(struct mtk_pcie_port *port)
 	writel(val, mtcmos + 0x330 + offset);
 	dev_info(port->dev, "MAC MTCMOS val = %#x\n", val);
 
-	iounmap(mtcmos);
 }
 
 static void __maybe_unused mtk_pcie_irq_save(struct mtk_pcie_port *port)
@@ -1284,16 +1293,21 @@ static void __maybe_unused mtk_pcie_irq_restore(struct mtk_pcie_port *port)
 static int __maybe_unused mtk_pcie_turn_off_link(struct mtk_pcie_port *port)
 {
 	u32 val;
+	int ret;
 
 	val = readl(port->base + PCIE_ICMD_PM_REG);
 	val |= PCIE_TURN_OFF_LINK;
 	writel(val, port->base + PCIE_ICMD_PM_REG);
 
 	/* Check the link is L2 */
-	return readl_poll_timeout(port->base + PCIE_LTSSM_STATUS_REG, val,
-				  (PCIE_LTSSM_STATE(val) ==
-				   PCIE_LTSSM_STATE_L2_IDLE), 20,
-				   50 * USEC_PER_MSEC);
+	ret = readl_poll_timeout(port->base + PCIE_LTSSM_STATUS_REG, val,
+				 PCIE_LTSSM_STATE(val) == PCIE_LTSSM_STATE_L2_IDLE,
+				 20, 50 * USEC_PER_MSEC);
+	if (ret) {
+		val = readl(port->base + PCIE_ICMD_PM_REG);
+		writel(val & ~PCIE_TURN_OFF_LINK, port->base + PCIE_ICMD_PM_REG);
+	}
+	return ret;
 }
 
 static int __maybe_unused mtk_pcie_suspend_noirq(struct device *dev)
@@ -1310,7 +1324,8 @@ static int __maybe_unused mtk_pcie_suspend_noirq(struct device *dev)
 	err = mtk_pcie_turn_off_link(port);
 	if (err) {
 		dev_notice(port->dev, "can not enter L2 state\n");
-		goto power_off;
+		mtk_pcie_irq_restore(port);
+		return err;
 	}
 
 	/* Wait Harrier enter L2 state */
@@ -1318,7 +1333,6 @@ static int __maybe_unused mtk_pcie_suspend_noirq(struct device *dev)
 
 	dev_info(port->dev, "enter L2 state success");
 
-power_off:
 	phy_power_off(port->phy);
 
 	for (i = 0; i < port->num_clks; i++)
@@ -1344,6 +1358,11 @@ static int __maybe_unused mtk_pcie_resume_noirq(struct device *dev)
 	err = phy_power_on(port->phy);
 	if (err)
 		goto suspend;
+
+	i = 0;
+	err = phy_calibrate(port->phy);
+	if (err)
+		goto disable_clks;
 
 	for (i = 0; i < port->num_clks; i++) {
 		err = clk_prepare_enable(port->clks[i]);
@@ -1378,10 +1397,15 @@ static const struct dev_pm_ops mtk_pcie_pm_ops = {
 
 static void mtk_pcie_mtcmos_fixup_mt6890(struct pci_dev *pdev)
 {
-	struct mtk_pcie_port *port = pdev->bus->sysdata;
-	struct device *dev = port->dev;
+	struct pci_host_bridge *host = pci_find_host_bridge(pdev->bus);
+	struct mtk_pcie_port *port;
+	struct device *dev;
 	struct generic_pm_domain *pcie_pd;
 
+	if (!host || host->ops != &mtk_pcie_ops)
+		return;
+	port = pci_host_bridge_priv(host);
+	dev = port->dev;
 	if (port->sw_ver != CHIP_VER_E1)
 		return;
 
@@ -1403,6 +1427,7 @@ static const struct of_device_id mtk_pcie_of_match[] = {
 	{ .compatible = "mediatek,mt6890-pcie" },
 	{},
 };
+MODULE_DEVICE_TABLE(of, mtk_pcie_of_match);
 
 static struct platform_driver mtk_pcie_driver = {
 	.probe = mtk_pcie_probe,

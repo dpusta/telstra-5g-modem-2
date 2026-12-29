@@ -630,12 +630,14 @@ sub_re(PH,
        r"err = pcie_fetch_efuse_scatter\(pcie_phy\);\n"
        r"\t\t\tif \(err\)\n\t\t\t\treturn -EINVAL;",
        "err = pcie_fetch_efuse_scatter(pcie_phy);\n"
+       "\t\t\tif (err == -EPROBE_DEFER)\n\t\t\t\treturn err;\n"
        "\t\t\tif (err)\n\t\t\t\tdev_warn(dev, \"no efuse access, "
        "keeping PHY defaults\\\\n\");")
 sub_re(PH,
        r"err = pcie_fetch_efuse_unify\(pcie_phy\);\n"
        r"\t\t\tif \(err\)\n\t\t\t\treturn -EINVAL;",
        "err = pcie_fetch_efuse_unify(pcie_phy);\n"
+       "\t\t\tif (err == -EPROBE_DEFER)\n\t\t\t\treturn err;\n"
        "\t\t\tif (err)\n\t\t\t\tdev_warn(dev, \"no efuse access, "
        "keeping PHY defaults\\\\n\");")
 
