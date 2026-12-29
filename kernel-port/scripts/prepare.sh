@@ -49,6 +49,7 @@ if [ "${PROFILE:-}" = openwrt ]; then
         if [ "${OPENWRT_WIFI:-0}" = 1 ]; then
             patch --batch --forward --fuzz=0 -p1 -d /k/linux < /p/scripts/wifi/med-wed.patch
         fi
+        patch --batch --forward --fuzz=0 -p1 -d /k/linux < /p/scripts/mt6890-wo-quiesce.patch
     fi
     echo '#include "mt6890-meteor2-usb.dtsi"' >> /k/linux/arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts
 fi
