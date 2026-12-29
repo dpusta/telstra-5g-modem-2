@@ -53,9 +53,17 @@ python3 "$here/check-modules.py" "$ko" SHA256SUMS "${checks[@]}"
 shasum -a 256 "$ko/kernel.notes" | cut -c1-64 > "$root/etc/telstra-kernel.sha256"
 if [ -n "${GNSS_RUNTIME:-}" ]; then
     # Only accept a private runtime prepared separately from the factory image.
-    test -x "$GNSS_RUNTIME/mnld"
-    test -x "$GNSS_RUNTIME/receiver"
-    test -s "$GNSS_RUNTIME/lib/libgnsshal.so"
+    # With opengnss only the chip code comes from there.
+    if [ -e "$GNSS_RUNTIME/opengnss" ]; then
+        test -x "$GNSS_RUNTIME/opengnss"
+        test -s "$GNSS_RUNTIME/chip/gnss-l1.bin"
+        test -s "$GNSS_RUNTIME/chip/gnss-l5.bin"
+        test -s "$GNSS_RUNTIME/almanac.txt"
+    else
+        test -x "$GNSS_RUNTIME/mnld"
+        test -x "$GNSS_RUNTIME/receiver"
+        test -s "$GNSS_RUNTIME/lib/libgnsshal.so"
+    fi
     (cd "$ko" && shasum -a 256 -c GNSS-SHA256SUMS)
     install -m 644 "$ko/conninfra.ko" "$dest/conninfra.ko"
     install -m 644 "$ko/gps_drv.ko" "$dest/gps_drv.ko"
@@ -64,9 +72,17 @@ if [ -n "${GNSS_RUNTIME:-}" ]; then
     install -m 644 "$ko/power/vcn18.ko" "$dir/vcn18.ko"
     python3 "$here/check-modules.py" "$ko" GNSS-SHA256SUMS conninfra.ko="$dest/conninfra.ko" \
         gps_drv.ko="$dest/gps_drv.ko" power/vcn18.ko="$dir/vcn18.ko"
-    cp -R "$GNSS_RUNTIME/lib" "$dir/"
-    install -m 755 "$GNSS_RUNTIME/mnld" "$dir/mnld"
-    install -m 755 "$GNSS_RUNTIME/receiver" "$dir/receiver"
+    if [ -e "$GNSS_RUNTIME/opengnss" ]; then
+        install -m 755 "$GNSS_RUNTIME/opengnss" "$dir/opengnss"
+        install -d -m 755 "$dir/chip"
+        install -m 644 "$GNSS_RUNTIME/chip/gnss-l1.bin" "$GNSS_RUNTIME/chip/gnss-l5.bin" "$dir/chip/"
+        install -m 644 "$GNSS_RUNTIME/almanac.txt" "$dir/almanac.txt"
+        rm -f "$dir/start-receiver"
+    else
+        cp -R "$GNSS_RUNTIME/lib" "$dir/"
+        install -m 755 "$GNSS_RUNTIME/mnld" "$dir/mnld"
+        install -m 755 "$GNSS_RUNTIME/receiver" "$dir/receiver"
+    fi
     mkdir -p "$root/etc/rc.d"
     ln -sf ../init.d/fg360-gnss-driver "$root/etc/rc.d/S99fg360-gnss-driver"
 fi

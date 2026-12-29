@@ -118,6 +118,20 @@ class Staging(unittest.TestCase):
             self.assertEqual(len(list(full.rglob('*.ko'))), 7)
             self.assertTrue((full/'etc/rc.d/S99fg360-gnss-driver').is_file())
             self.assertFalse(list((full/'etc/rc.d').glob('S*fg360-gnss')))
+            # the open receiver: no vendor program goes into the image
+            self.assertTrue((full/'opt/fg360-gnss/mnld').is_file())
+            vendor = {p.name: p.read_bytes() for p in runtime.iterdir() if p.is_file()}
+            (runtime/'opengnss').write_bytes(b'x')
+            (runtime/'opengnss').chmod(0o755)
+            stage('open-incomplete', True, False)
+            (runtime/'chip').mkdir()
+            for name in ('chip/gnss-l1.bin', 'chip/gnss-l5.bin', 'almanac.txt'):
+                (runtime/name).write_bytes(b'x')
+            opened = stage('open', True, True)
+            got = sorted(str(p.relative_to(opened/'opt/fg360-gnss')) for p in (opened/'opt/fg360-gnss').rglob('*') if p.is_file())
+            self.assertEqual(got, ['almanac.txt', 'chip/gnss-l1.bin', 'chip/gnss-l5.bin', 'opengnss', 'vcn18.ko'])
+            self.assertEqual(vendor.keys() - {p.name for p in runtime.iterdir()}, set())
+            (runtime/'opengnss').unlink()
             notes.write_bytes(b'build B')
             manifest('SHA256SUMS', ['kernel.notes', 'config'] + base_modules)
             stage('mixed', True, False)

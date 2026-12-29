@@ -123,7 +123,7 @@ else
 fi
 if [ -e "$R/etc/rc.d/S99fg360-gnss-driver" ]; then
     module_count=$((module_count + 2))
-    ck "GNSS driver and runtime" '[ -x "$R/usr/sbin/fg360-gnss-load" ] && [ -x "$R/opt/fg360-gnss/start-receiver" ] && [ -s "$R/opt/fg360-gnss/vcn18.ko" ] && [ -s "$R/lib/modules/6.12.122/gps_drv.ko" ] && [ -s "$R/lib/modules/6.12.122/conninfra.ko" ]'
+    ck "GNSS driver and runtime" '[ -x "$R/usr/sbin/fg360-gnss-load" ] && { [ -x "$R/opt/fg360-gnss/opengnss" ] || [ -x "$R/opt/fg360-gnss/start-receiver" ]; } && [ -s "$R/opt/fg360-gnss/vcn18.ko" ] && [ -s "$R/lib/modules/6.12.122/gps_drv.ko" ] && [ -s "$R/lib/modules/6.12.122/conninfra.ko" ]'
 fi
 # Test the installed generator with an unconfigured PHY. Keep the fixture
 # separate from /etc/board.json and never feed the result to uci.
