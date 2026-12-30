@@ -50,6 +50,7 @@ if sed -n '/^static void mt7915_stop_hardware/,/^}/p' mt76/mt7915/init.c | grep 
     exit 1
 fi
 patch --batch --forward --fuzz=0 -p1 -d mt76 < "$here/mt7915-stop-rx.patch"
+patch --batch --forward --fuzz=0 -p1 -d mt76 < "$here/mt7915-cf-end.patch"
 patch --batch --forward --fuzz=0 -p6 -d mt76 < "$here/../mt76-rx-amsdu.patch"
 # Only the MED + external Wi-Fi kernel provides the WED ownership callback.
 if grep -qx CONFIG_MTK_TINYSYS_MEDMCU_SUPPORT=y "$kernel/.config"; then
