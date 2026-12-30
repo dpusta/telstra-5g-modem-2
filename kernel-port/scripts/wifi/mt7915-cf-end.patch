@@ -1,0 +1,107 @@
+--- a/mt7915/mac.c
++++ b/mt7915/mac.c
+@@ -259,6 +259,64 @@
+ 				 FIELD_GET(MT_DMA_PPE_ENTRY, info));
+ }
+ 
++struct mt7915_cf_end {
++	const u8 *bssid;
++	bool associated;
++};
++
++static void
++mt7915_cf_end_match(void *data, u8 *mac, struct ieee80211_vif *vif)
++{
++	struct mt7915_cf_end *cf = data;
++
++	if (vif->type == NL80211_IFTYPE_STATION && vif->cfg.assoc &&
++	    ether_addr_equal(vif->cfg.ap_addr, cf->bssid))
++		cf->associated = true;
++}
++
++static void
++mt7915_mac_rx_cf_end(struct mt7915_phy *phy, struct sk_buff *skb,
++		      const struct ieee80211_hdr *hdr)
++{
++	struct mt76_phy *mphy = phy->mt76;
++	struct mt76_rx_status *status = (void *)skb->cb;
++	struct mt7915_cf_end cf = {};
++
++	if (!is_mt7915(&phy->dev->mt76) || status->band != NL80211_BAND_5GHZ ||
++	    (mphy->hw->conf.flags & (IEEE80211_CONF_MONITOR |
++				     IEEE80211_CONF_OFFCHANNEL)) ||
++	    test_bit(MT76_SCANNING, &mphy->state) ||
++	    test_bit(MT76_HW_SCANNING, &mphy->state) ||
++	    test_bit(MT76_RESET, &mphy->state) ||
++	    test_bit(MT76_STATE_ROC, &mphy->state))
++		return;
++
++	if ((status->flag & (RX_FLAG_FAILED_FCS_CRC | RX_FLAG_FAILED_PLCP_CRC |
++			     RX_FLAG_ONLY_MONITOR | RX_FLAG_MMIC_ERROR)) ||
++	    (const void *)hdr != skb->data ||
++	    skb->len != offsetofend(struct ieee80211_hdr, addr2) ||
++	    skb_headlen(skb) < skb->len || hdr->duration_id ||
++	    (hdr->frame_control & cpu_to_le16(IEEE80211_FCTL_VERS |
++					     IEEE80211_FCTL_TODS |
++					     IEEE80211_FCTL_FROMDS |
++					     IEEE80211_FCTL_MOREFRAGS |
++					     IEEE80211_FCTL_PROTECTED)) ||
++	    !is_broadcast_ether_addr(hdr->addr1) ||
++	    !is_valid_ether_addr(hdr->addr2))
++		return;
++
++	/* Release the reservation only on a valid CF-End from the AP
++	 * this station is associated with. Other BSSes do not qualify.
++	 */
++	cf.bssid = hdr->addr2;
++	ieee80211_iterate_active_interfaces_atomic(mphy->hw,
++						  IEEE80211_IFACE_ITER_NORMAL,
++						  mt7915_cf_end_match, &cf);
++	if (cf.associated)
++		mt76_wr(phy->dev, MT_WF_RMAC_NAV(mphy->band_idx),
++			MT_WF_RMAC_NAV_RESET);
++}
++
+ static int
+ mt7915_mac_fill_rx(struct mt7915_dev *dev, struct sk_buff *skb,
+ 		   enum mt76_rxq_id q, u32 *info)
+@@ -519,6 +577,9 @@
+ 
+ 		hdr = mt76_skb_get_hdr(skb);
+ 		fc = hdr->frame_control;
++		if (ieee80211_is_cfend(fc) || ieee80211_is_cfendack(fc))
++			mt7915_mac_rx_cf_end(phy, skb, hdr);
++
+ 		if (ieee80211_is_data_qos(fc)) {
+ 			seq_ctrl = le16_to_cpu(hdr->seq_ctrl);
+ 			qos_ctl = *ieee80211_get_qos_ctl(hdr);
+--- a/mt7915/main.c
++++ b/mt7915/main.c
+@@ -595,8 +595,15 @@
+ 		rxfilter |= MT_WF_RFCR_DROP_OTHER_UC;
+ 	mt76_wr(dev, MT_WF_RFCR(band), rxfilter);
+ 
++	/* MT7915 needs CF-End indications for the managed link even when
++	 * mac80211 has not requested other control frames.
++	 */
+ 	if (*total_flags & FIF_CONTROL)
+ 		mt76_clear(dev, MT_WF_RFCR1(band), ctl_flags);
++	else if (is_mt7915(&dev->mt76) && phy->mt76->cap.has_5ghz)
++		mt76_rmw(dev, MT_WF_RFCR1(band), ctl_flags,
++			 ctl_flags & ~(MT_WF_RFCR1_DROP_CFEND |
++				       MT_WF_RFCR1_DROP_CFACK));
+ 	else
+ 		mt76_set(dev, MT_WF_RFCR1(band), ctl_flags);
+ 
+--- a/mt7915/regs.h
++++ b/mt7915/regs.h
+@@ -560,6 +560,9 @@
+ #define MT_WF_RFCR1_DROP_CFEND		BIT(7)
+ #define MT_WF_RFCR1_DROP_CFACK		BIT(8)
+ 
++#define MT_WF_RMAC_NAV(_band)		MT_WF_RMAC(_band, 0x028)
++#define MT_WF_RMAC_NAV_RESET		BIT(31)
++
+ #define MT_WF_RMAC_RSVD0(_band)	MT_WF_RMAC(_band, 0x02e0)
+ #define MT_WF_RMAC_RSVD0_EIFS_CLR	BIT(21)
+ 
