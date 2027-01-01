@@ -12,3 +12,9 @@ start_service() {
 	procd_set_param stderr 1
 	procd_close_instance
 }
+
+# stopped in the middle of a band search: wan is down then
+service_stopped() {
+	[ -e /tmp/telstra/bandsteer/searching ] || return 0
+	rm -f /tmp/telstra/bandsteer/searching; ifup wan
+}

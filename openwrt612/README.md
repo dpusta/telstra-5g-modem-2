@@ -19,10 +19,12 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
   * `telstra-tune` pins the modem IRQs to CPU 1 and selects CPU 2 for cellular RX. It only replaces the default noqueue or pfifo_fast qdisc. The packet steering platform hook runs OpenWrt's generic policy first. With the image default (`packet_steering=0`), it then assigns AP RX to CPU 2 (PCI domain 0) and CPU 3 (domain 1), including additional BSSes and renamed interfaces. Explicit generic steering modes keep their own masks.
   * `telstra-wifi`: calibration copies to /tmp/telstra-fw, then signed mt7915e; OpenWrt's own Wi-Fi config (LuCI), off on first start
   * `telstra.sh`: IPv6 via a DHCPv6 child (`wan_6`, extendprefix: the /64 goes to the LAN)
-  * `telstra-bandsteer` (off by default; switched on the Cellular page, `network.wan.band_steer`): prefers the LTE bands above 1 GHz
-    (evening congestion on B8/B20/B28 shows up as lag spikes even on an idle link), falls back to all bands after 3 minutes
-    without internet or 3 laggy checks (never for lag while the connection is in use), retries the preferred bands every
-    30 minutes when the connection is quiet; needs `fping`; decisions in `logread -e bandsteer`
+  * `telstra-bandsteer` (off by default; switched on the Cellular page, `network.wan.band_steer`): uses the LTE band with the lowest
+    measured delay. It looks for the bands with a signal once (and again after 30 days when the connection is quiet), scores them by
+    ping time per quarter of the day, and compares each with "all bands". While the connection is in use it changes band only for
+    real lag, at most every 20 minutes. With very little traffic (3 minutes, from 2 to 6 at night 1; set the router's time zone, the default is UTC) it changes freely and measures all bands
+    in a round, about once a day per part of the day. A change cuts the connection for about 20 s. Falls back to all bands after 3 minutes without internet. Scores are kept in `/etc/telstra-bandsteer`; needs
+    `fping`; decisions in `logread -e bandsteer`
   * `telstra-monitor` checks the data path. `telstra-leds` tracks mac80211 and the LIGHT toggle and polls the signal every 45 seconds.
   * The OpenWrt profile builds the signed `gpio-button-hotplug` module from OpenWrt v25.12.7. Its driver and two
     kernel patches are hash-checked and cached in `/k/buttons-25.12.7`. The DTS already supplies the three key codes.
