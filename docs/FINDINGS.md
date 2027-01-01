@@ -48,9 +48,10 @@ LK also loads the modem images (`md1img`, `md1dsp`), `medmcu`, `dpm`, `spmfw` an
 **All signing keys are public.** Every signed image (preloader-loaded parts, LK, kernel, `rootfs_sig`, ATF, modem
 firmware) carries two RSA-2048 keys: cert1 is signed (RSA-PSS, SHA-256, salt 32) by a root key whose modulus starts
 `9bb73477`, and carries the image key `e6b4fcfd`, which signs cert2 (verified by direct RSA computation). The private
-halves of both are MediaTek's default SDK test keys, published in a public MediaTek SDK copy
-(`tools/security/.../root_prvk.pem`, `cert2_key/*_privk2.pem`). `sbc_en = 0`, so the boot ROM does not enforce secure
-boot either. Consequences:
+halves of both are MediaTek's default SDK test keys, found in a MediaTek SDK copy that used to be public
+(`tools/security/.../root_prvk.pem`, `cert2_key/*_privk2.pem`). They are not in this repo. `kernel/make-boot.py` needs
+`root_pubk.pem`, `img_pubk.pem` and `img_prvk.pem` from the SDK's `hsm_test_keys` folder, and stops if they don't match
+your router's own boot image. `sbc_en = 0`, so the boot ROM does not enforce secure boot either. Consequences:
 
 * signatures prove nothing about who made any image on these routers, including the modem firmware;
 * anyone can sign images this router accepts. This project signs only kernel boot images: `kernel/make-boot.py` re-signs
@@ -281,6 +282,7 @@ Network mode values for `telstra-cli --nw_set_rat N` (from `mipc_wan_cli`'s own 
 
 * ZLT X28 (MT6890, NAND): github.com/mralinp/zlt-x28-openwrt — custom system started with the stock `rootfs_sig`.
 * D-Link DWR-2000M (MT6890, NAND): github.com/Mr-JoE1/openwrt-mt6890.
-* AW1000 Ultra: shaker-code/Aw1000-Ultra-openwrt (contains the MediaTek SDK security tools and test keys),
-  dotywrt (device trees, Wi-Fi calibration examples — never use another router's calibration), WoobZ-WRT, disclosurez.
+* AW1000 Ultra: shaker-code/Aw1000-Ultra-openwrt (had the MediaTek SDK security tools and test keys; gone since
+  the end of 2026), dotywrt (device trees, Wi-Fi calibration examples — never use another router's calibration),
+  WoobZ-WRT, disclosurez.
 * mtkclient issues #88 and #302 (USB/BROM experiences on T750 eMMC boards).

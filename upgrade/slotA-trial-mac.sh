@@ -1,5 +1,5 @@
 #!/bin/bash
-# Trial start of slot A (A/B "try boot"), run from a Mac. Slot B stays the fallback.
+# Trial start of slot A (A/B "try boot"), run from a Mac or Linux PC. Slot B stays the fallback.
 #   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|observe|back|to-a|live|...]   TRIES=1..3 (default 3; 1 for live, owrt, to-a)   DRYRUN=1: checks + upload only
 #   prepare: write the image to rootfs_a (p28) and verify it (slot B and misc untouched)
 #   trial:   set misc like the SDK's own "set_bootctrl a" (A: priority 15, TRIES tries (default 3), success 0, byte 11 = 0;
@@ -45,7 +45,8 @@ commit_a(){ # marks the running slot A successful (B stays the valid fallback); 
 	m=$(misc); case "$m" in 00414230000000000f0[0-3]00000e020101) ;; *) stop "misc is not a slot-A trial record: $m";; esac	# 0-3 tries left
 	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
 	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"; }
-waitdown(){ for i in $(seq 1 90); do ping -c 1 -W 1000 $R >/dev/null 2>&1 || return 0; sleep 2; done; return 1; }
+PW=1000; [ "$(uname)" = Darwin ] || PW=1	# ping -W: milliseconds on a Mac, seconds on Linux
+waitdown(){ for i in $(seq 1 90); do ping -c 1 -W $PW $R >/dev/null 2>&1 || return 0; sleep 2; done; return 1; }
 waitup(){ for i in $(seq 1 ${1:-120}); do [ "$(S 'echo up' </dev/null)" = up ] && return 0; sleep 5; done; return 1; }
 H=$(cat "$I.sha256" 2>/dev/null); [ ${#H} = 64 ] && [ "$(shasum -a 256 "$I" | cut -d' ' -f1)" = "$H" ] || stop "image or its .sha256 missing or wrong"
 st=$(state); say "router now: $st"

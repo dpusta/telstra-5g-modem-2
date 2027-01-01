@@ -126,6 +126,12 @@ class Slots(unittest.TestCase):
     def live(self, ok=True, **env):
         return self.step('live', ok, BOOT=str(self.w/'mac/boot-612-2.img'), **env)
 
+    def test_ping_waits_a_second(self):
+        line = next(x for x in SCRIPT.read_text().splitlines() if x.startswith('PW='))
+        for system, wait in ('Darwin', '1000'), ('Linux', '1'):
+            p = subprocess.run(['bash', '-c', f'uname() {{ echo {system}; }}\n{line}\necho $PW'], text=True, capture_output=True)
+            self.assertEqual(p.stdout.strip(), wait)
+
     def test_live(self):
         self.assertIn('bootslot=a', self.live())
         self.assertEqual(self.part(26).read_bytes(), self.new)
