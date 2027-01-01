@@ -40,6 +40,8 @@ for p in opt/telstra etc/thermal/thermal.conf etc/config/netagent \
 	[ -e "$I8/$p" ] || { echo "image 8 lacks $p"; exit 1; }
 	mkdir -p "$R/$(dirname "$p")"; cp -a "$I8/$p" "$R/$p"
 done
+# the 2.5G PHY program is for 4.19 only: here the kernel driver handles the PHY
+rm -f "$R/opt/telstra/bin/aqrd"
 # 2. the Cellular page from this repo (image 8 ships an older copy), then the 6.12 replacements and additions
 for p in usr/libexec/rpcd/telstra-cell usr/share/luci/menu.d/luci-app-telstra-cell.json usr/share/rpcd/acl.d/luci-app-telstra-cell.json \
 	www/luci-static/resources/view/telstra/cellular.js; do cp -a "full/cell/$p" "$R/$p"; done

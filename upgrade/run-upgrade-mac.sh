@@ -26,7 +26,8 @@ echo "$t" | grep -q "rc=0" && echo "$t" | grep -q "upgrade file OK for /dev/mmcb
 [ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/up.bin /tmp/settings.tgz' </dev/null; say "DRY RUN finished: nothing was written (the upgrade parts stay installed; they do nothing by themselves)"; exit 0; }
 say "UPGRADING NOW: the router writes the new system and restarts by itself. DO NOT UNPLUG IT for 5 minutes. Internet and Wi-Fi drop for about 3 minutes."
 S 'setsid sysupgrade -v /tmp/up.bin > /tmp/upgrade.log 2>&1 < /dev/null &' </dev/null; T0=$(date +%s)
-down=""; for i in $(seq 1 120); do ping -c 1 -W 1000 $R >/dev/null 2>&1 || { down=1; break; }; sleep 2; done; [ -n "$down" ] && say "the router went down after $(( $(date +%s)-T0 ))s (restart)" || say "NOTE: the router never went down"
+MS=000; [ "$(uname)" = Darwin ] || MS=""	# ping -W: milliseconds on a Mac, seconds on Linux
+down=""; for i in $(seq 1 120); do ping -c 1 -W 1$MS $R >/dev/null 2>&1 || { down=1; break; }; sleep 2; done; [ -n "$down" ] && say "the router went down after $(( $(date +%s)-T0 ))s (restart)" || say "NOTE: the router never went down"
 back=""; for i in $(seq 1 100); do [ "$(S 'echo up' </dev/null)" = up ] && { back=1; break; }; sleep 5; done
 [ -n "$back" ] || stop "the router did not answer within about 8 minutes. Do not unplug it yet; wait 5 more minutes and check the lights"
 B1=$(S 'cat /proc/sys/kernel/random/boot_id' </dev/null); [ "$B1" != "$B0" ] && say "the router restarted and answers after $(( $(date +%s)-T0 ))s" || say "NOTE: same start as before (no restart?)"
@@ -44,5 +45,5 @@ ck "mobile internet up" true "$(S 'ifstatus wan | jsonfilter -e @.up' </dev/null
 ck "kernel crash flags clear" 0 "$(S 'echo $(( $(cat /proc/sys/kernel/tainted) & 160 ))' </dev/null)"
 ck "start guard marked the start successful" 1 "$(S 'logread | grep -c "start marked as successful"' </dev/null)"
 say "5G: $(S 'ubus call telstra-cell status | jsonfilter -e @.network.tech; echo "antennas: $(cat /tmp/antenna)"' </dev/null | tr '\n' ' ')"; say "lights: signal green=$(S 'cat /sys/class/leds/signal:green/brightness' </dev/null) red=$(S 'cat /sys/class/leds/signal:red/brightness' </dev/null) 5G=$(S 'cat /sys/class/leds/5g:signal/brightness' </dev/null)"
-p=$(ping -c 10 -i 0.3 -W 2000 1.1.1.1 | grep -oE '[0-9.]+% packet loss'); ck "internet from this Mac" "0.0% packet loss" "$p"
+p=$(ping -c 10 -i 0.3 -W 2$MS 1.1.1.1 | grep -oE '[0-9.]+% packet loss'); ck "internet from this Mac" "0.0% packet loss" "$p"
 S 'logread | grep -E "telstra-upgrade|config restore"' </dev/null > "$OUT/upgrade-log.txt"; say "finished"
