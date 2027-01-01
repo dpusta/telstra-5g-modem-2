@@ -48,10 +48,10 @@ LK also loads the modem images (`md1img`, `md1dsp`), `medmcu`, `dpm`, `spmfw` an
 **All signing keys are public.** Every signed image (preloader-loaded parts, LK, kernel, `rootfs_sig`, ATF, modem
 firmware) carries two RSA-2048 keys: cert1 is signed (RSA-PSS, SHA-256, salt 32) by a root key whose modulus starts
 `9bb73477`, and carries the image key `e6b4fcfd`, which signs cert2 (verified by direct RSA computation). The private
-halves of both are MediaTek's default SDK test keys, found in a MediaTek SDK copy that used to be public
-(`tools/security/.../root_prvk.pem`, `cert2_key/*_privk2.pem`). They are not in this repo. `kernel/make-boot.py` needs
-`root_pubk.pem`, `img_pubk.pem` and `img_prvk.pem` from the SDK's `hsm_test_keys` folder, and stops if they don't match
-your router's own boot image. `sbc_en = 0`, so the boot ROM does not enforce secure boot either. Consequences:
+halves of both are MediaTek's default SDK test keys, published in several public copies of MediaTek tools
+(for example `keys/` in github.com/TheGammaSqueeze/mtk-lk-tools; public halves compared 2027-01-01). They are not in this
+repo. `kernel/make-boot.py` needs `root_pubk.pem`, `img_pubk.pem` and `img_prvk.pem` in one folder (`hsm_test_keys` in
+the SDK), and stops if they don't match your router's own boot image. `sbc_en = 0`, so the boot ROM does not enforce secure boot either. Consequences:
 
 * signatures prove nothing about who made any image on these routers, including the modem firmware;
 * anyone can sign images this router accepts. This project signs only kernel boot images: `kernel/make-boot.py` re-signs
