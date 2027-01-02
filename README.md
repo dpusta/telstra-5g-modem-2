@@ -43,7 +43,7 @@ walks through the Linux 6.12 port trial by trial.
 | **eMMC** | 8-bit HS200/HS400 with data strobe tuning at boot | Vendor MSDC driver |
 | **Ethernet PPE** | [Optional IPv4 TCP/UDP hardware flow offload](KERNEL_PORT.md#ethernet-ppe) between the RTL8221B WAN and MT7531 LAN ports | Vendor hardware NAT |
 | **Thermals & Cooling** | CPU passive cooling at 95 °C, MT6330 sensors, kernel LVTS (12 zones) + board NTCs + 5G PA MUTT cooler (no `thermal_core` needed) | Vendor `thermal_core` + kernel thermal zones |
-| **LuCI `sysupgrade`** | Slot A (`rootfs_a`, `telstra-meteor2-612-p28-v2`), keeps settings, checks kernel build ID and Wi-Fi module | Slot B (`rootfs_b`, `telstra-meteor2-p41-v1`), keeps settings |
+| **LuCI `sysupgrade`** | The slot it runs from (`telstra-meteor2-612-p28-v2`), keeps settings, checks kernel build ID and Wi-Fi module | Slot B (`rootfs_b`, `telstra-meteor2-p41-v1`), keeps settings |
 | **Shared features** | Official signed OpenWrt 25.12.7 packages, Cellular LuCI page, working antenna switch, board MACs from `nvcfg`, status LEDs + LIGHT/WPS/RESET buttons, boot guard + RAM rescue, storage RO locks, zero vendor remote access | Same |
 
 ---
@@ -51,7 +51,7 @@ walks through the Linux 6.12 port trial by trial.
 ## Matching build artifacts
 
 The prebuilt kernel is Linux 6.12.122 for OpenWrt 25.12.7
-([`v25.12.7-6.12-owrt20`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.7-6.12-owrt20)).
+([`v25.12.7-6.12-owrt21`](https://github.com/dpusta/telstra-5g-modem-2/releases/tag/v25.12.7-6.12-owrt21)).
 To use it instead of compiling the kernel, check out that tag, unpack its
 `build-kit` archive in the root of this repo and skip step 1 of the 6.12 build
 below. It only holds the kernel, DTB, Wi-Fi modules, config, build ID and public
