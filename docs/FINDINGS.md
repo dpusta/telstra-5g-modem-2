@@ -150,6 +150,12 @@ call, and data changes, cannot be seen this way (the router kernel was built wit
   success, one unused byte (preloader code; both preloaders identical). Success 0: each normal start uses one try; at 0
   tries the slot gets priority 0, the other 15, and the preloader switches. Proven on the router: A with 1 try ran once,
   the next plain restart returned to B by itself. Crash restarts do not count; power cycles do. Preloader A (2022) works.
+* **The fallback from B to A works too** (2027-01-02, `slotA-trial-mac.sh b-test`): B with 1 try ran once with preloader B (2023),
+  the next plain restart returned to A (record A `0f 02 01 01`, B `00 00 00 00`).
+* **LK picks the system partition only for the stock kernel:** its device tree says `root=/dev/mmcblk0p32`, and LK replaces exactly
+  that text with p28 (slot A) or p41 (slot B). The 6.12 tree says p28, which LK leaves alone, so a 6.12 boot image for slot B needs
+  `root=/dev/mmcblk0p41` (`make-boot.py --slot-b`). Tested on the router the same day: 6.12 started from slot B (preloader, LK
+  and ATF of 2023) with 5G, Wi-Fi and the modem data in order, was marked successful, and `b-back` returned to slot A.
 * **Fibocom's NA kernel** (`boot-verified.img`, built 2025-06-14 with the same OpenWrt GCC 7.5.0 r11306) matches all 52
   drivers' modversions checksums (1,819 checks; the EAU kernel matches none). Its configuration differs from the
   reseller kernel only by the reseller's additions (lock/RSA, TPROXY, NFS/NTFS/USB storage, PCI USB).

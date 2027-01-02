@@ -99,6 +99,19 @@ class Pair(unittest.TestCase):
             with self.subTest(extra=arg), self.assertRaises(SystemExit):
                 PAIR['check_tree'](image(ARGS + ' ' + arg))
 
+    def test_slot_b(self):
+        def tree(boot):
+            return BOOT['dt_table_parse'](BOOT['parse'](boot)['dtb'])[1][0][1]
+        a, b = ARGS, ARGS.replace('p28', 'p41')
+        PAIR['check_tree'](image(b), 'b')
+        for args, slot in ((a, 'b'), (b, 'a')):
+            with self.subTest(slot=slot), self.assertRaisesRegex(SystemExit, 'for slot ' + slot.upper()):
+                PAIR['check_tree'](image(args), slot)
+        self.assertEqual(BOOT['slot_b_tree'](tree(image(a))), tree(image(b)))
+        for args in (b, a + ' root=/dev/mmcblk0p28', a.replace('p28', 'p2'), a.replace('p28', 'p281'), 'ro'):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                BOOT['slot_b_tree'](tree(image(args)))
+
     def test_wrong_board_or_missing_node(self):
         for invalid in [image(board='other'), image(gps=False), image()[:2050]]:
             with self.assertRaises(SystemExit):

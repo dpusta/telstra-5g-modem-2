@@ -3,6 +3,7 @@
 
 usage: make-boot.py <router boot.img> <Fibocom boot-verified.img> <SDK hsm_test_keys dir> <out.img>
        make-boot.py (--raw | --raw-aligned) <router boot.img> <arm64 Image> <dtb> <SDK hsm_test_keys dir> <out.img>
+       make-boot.py --slot-b <6.12 boot image made for slot A> <SDK hsm_test_keys dir> <out.img>
 
 Default mode: Fibocom's own kernel (no licence lock, no start check) + this router's own device tree.
 --raw mode (for a self-built kernel, e.g. kernel-port/out/): the given uncompressed arm64 Image, gzip-compressed (LK
@@ -18,6 +19,10 @@ so --raw-aligned adds a short branch and padding inside the gzip stream while re
 * cert1 (key chain, root -> image key): the router's own, unchanged
 * cert2 (content certificate): the router's own, with the image hash and header hash replaced and signed again with
   the MediaTek SDK image key (RSASSA-PSS, SHA-256, MGF1-SHA-256, salt 32), exactly as the SDK's sign.py does
+--slot-b mode: the same image for boot_b. The 6.12 device tree names its system partition (root=/dev/mmcblk0p28, slot A),
+and LK only changes that by itself for the stock kernel's placeholder (mmcblk0p32). So the root argument becomes
+/dev/mmcblk0p41 (rootfs_b); the kernel and everything else in the tree stay byte for byte the same.
+
 Self-tests first: the image builder must rebuild both input images byte for byte, and the checker must accept both input
 images. The output is checked with the same checker and written as a full 32 MiB partition image. Nothing is flashed.
 Needs: python3, openssl.
@@ -358,10 +363,46 @@ def main_raw(router_fn, image_fn, dtb_fn, keys, out_fn, aligned=False):
     finish(R, rp, rc, keys, body, out_fn, ((8, 12), (576, 608), (1648, 1652)), what)
 
 
+def slot_b_tree(fdt):
+    """the tree with root=/dev/mmcblk0p41 instead of p28: same length, nothing else changes"""
+    old, new = b"root=/dev/mmcblk0p28", b"root=/dev/mmcblk0p41"
+    nodes = fdt_nodes(fdt)
+    args = nodes.get("/chosen", {}).get("bootargs", b"")
+    roots = [x for x in args.rstrip(b"\0").split() if x.startswith(b"root=")]
+    if roots != [old] or args.count(old) != 1 or fdt.count(args) != 1:
+        die("expected exactly one root=/dev/mmcblk0p28 (a 6.12 boot image for slot A)")
+    out = fdt.replace(args, args.replace(old, new))
+    nodes["/chosen"]["bootargs"] = args.replace(old, new)
+    if len(out) != len(fdt) or fdt_nodes(out) != nodes:
+        die("the device tree changed in other places")
+    return out
+
+
+def main_slot_b(src_fn, keys, out_fn):
+    R = open(src_fn, "rb").read()
+    print("self-tests:")
+    rp, rc = check(R, keys, "slot A boot image")
+    if build(rp["header"], rp["kernel"], rp["dtb"]) != R[:rp["end"]]:
+        die("the builder does not reproduce the slot A image")
+    thdr, entries = dt_table_parse(rp["dtb"])
+    if len(entries) != 1 or dt_table_build(thdr, entries[0][0], entries[0][1]) != rp["dtb"]:
+        die("the dt_table builder does not reproduce the image's device tree container")
+    print("  the builder reproduces the slot A image byte for byte")
+    dtb = dt_table_build(thdr, entries[0][0], slot_b_tree(entries[0][1]))
+
+    def what(op):
+        if op["kernel"] != rp["kernel"] or op["dtb"] != dtb:
+            die("output parts are not the expected ones")
+        return "for slot B: root=/dev/mmcblk0p41; kernel and the rest of the device tree = the slot A image's"
+    finish(R, rp, rc, keys, build(rp["header"], rp["kernel"], dtb), out_fn, ((576, 608),), what)
+
+
 def main():
     a = sys.argv[1:]
     if len(a) == 6 and a[0] in ("--raw", "--raw-aligned"):
         main_raw(*a[1:], aligned=a[0] == "--raw-aligned")
+    elif len(a) == 4 and a[0] == "--slot-b":
+        main_slot_b(*a[1:])
     elif len(a) == 4:
         main_fibocom(*a)
     else:
