@@ -39,7 +39,7 @@ cp $S/telstra-kernel-612.apk $T/tmp/telstra-kernel-612.apk
 $APK add --initdb --no-network --allow-untrusted /tmp/telstra-kernel-612.apk 2>&1 | tail -1
 P="base-files busybox procd procd-seccomp procd-ujail netifd fstools block-mount ubox ubus ubusd uci logd mtd ppp ppp-mod-pppoe urandom-seed urngd dropbear ca-bundle apk-mbedtls uclient-fetch libustream-mbedtls dnsmasq firewall4 nftables-json odhcp6c odhcpd-ipv6only uhttpd uhttpd-mod-ubus luci luci-app-firewall luci-app-upnp miniupnpd-nftables luci-proto-ipv6 luci-proto-wireguard wireguard-tools tc-tiny jsonfilter swconfig e2fsprogs blkid blockdev coreutils-timeout ip-full libstdcpp6 zlib"
 P="$P wpad-basic-mbedtls wifi-scripts iw iwinfo wireless-regdb"
-P="$P fping"	# telstra-bandsteer (automatic band selection) measures lag with it	# MT7915 firmware: linux-firmware files, staged
+P="$P fping"	# telstra-bandsteer and telstra-autorate (automatic band selection and download limit) measure lag with it	# MT7915 firmware: linux-firmware files, staged
 rm -rf $T/tmp/new/var; mkdir -p $T/tmp/new/tmp; ln -s tmp $T/tmp/new/var
 if ! $APK --no-cache add --no-scripts $P > /b/add612.log 2>&1; then grep -vE '^\(' /b/add612.log | head -40; echo "INSTALL FAILED"; exit 1; fi
 tail -1 /b/add612.log
@@ -68,7 +68,7 @@ rm -f "$R/lib/upgrade/sysupgrade.backup-only"
 # a checkout made with a private umask (077) must not close / or /lib to services that do not run as root (ubusd)
 chmod -R u+rwX,go+rX,go-w $S/root
 cp -a $S/root/. $R/; (cd $S/root && find . -type f) | while read -r f; do chown 0:0 "$R/$f"; done
-for s in 05telstra-data 06telstra-wifi 11telstra-proc 13telstra-crashlog 20telstra-antenna 21telstra-modem 96telstra-leds 98telstra-tune 99telstra-bandsteer; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
+for s in 05telstra-data 06telstra-wifi 11telstra-proc 13telstra-crashlog 20telstra-antenna 21telstra-modem 96telstra-leds 98telstra-tune 99telstra-bandsteer 99telstra-autorate; do ln -sf "../init.d/${s#??}" "$R/etc/rc.d/S$s"; done
 ln -sf ../init.d/telstra-modem "$R/etc/rc.d/K20telstra-modem"
 chmod 755 $R/etc/init.d/telstra-* $R/usr/sbin/telstra-* $R/etc/rc.button/lights* $R/lib/netifd/proto/telstra.sh
 # The optional MT6330 calendar can report the reset date and is read-only.
@@ -149,6 +149,7 @@ ck "boot guard in place (image 8's, no bring-up logger or debug mode)" '[ -x $R/
 ck "6.12 sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v2" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
 ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib/firmware/regulatory.db.p7s ] && cmp -s $R/lib/firmware/regulatory.db $S/root/lib/firmware/regulatory.db'
 ck "automatic band selection starts by itself when switched on (rc.d link; the service checks band_steer)" '[ -L $R/etc/rc.d/S99telstra-bandsteer ] && grep -q "band_steer)\" = 1 \] || return 0" $R/etc/init.d/telstra-bandsteer'
+ck "automatic download limit starts by itself when switched on (rc.d link; the service checks autorate)" '[ -L $R/etc/rc.d/S99telstra-autorate ] && grep -q "autorate)\" = 1 \] || return 0" $R/etc/init.d/telstra-autorate && [ -x $R/usr/sbin/telstra-autorate ] && ls $R/usr/bin/fping $R/usr/sbin/fping 2>/dev/null | grep -q .'
 ck "modem tools and dialer helpers" '[ -x $R/usr/libexec/telstra/telstra-at ] && [ -x $R/usr/sbin/telstra-cli ] && [ -s $R/usr/libexec/telstra/session.sh ] && [ -s $R/usr/libexec/telstra/health.sh ] && [ -s $R/www/luci-static/resources/protocol/telstra.js ]'
 ck "LTE CA helpers" '[ -x $R/usr/sbin/telstra-ca ] && [ -x $R/usr/libexec/telstra/telstra-ca ] && [ -x $R/usr/libexec/telstra/set-ca ]'
 ck "band selection wrapper and helper" '[ -x $R/usr/sbin/telstra-bands ] && [ -x $R/usr/libexec/telstra/telstra-bands ]'

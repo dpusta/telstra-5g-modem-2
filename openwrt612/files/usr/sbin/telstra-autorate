@@ -1,0 +1,120 @@
+#!/bin/sh
+# Automatic download limit (off by default; the Cellular page switches it: network.wan.autorate).
+# Keeps the ping low while something downloads: cake shapes the downloads just below what the mobile link carries right now.
+# The link's speed changes all the time, and above it the queue builds up in the mobile network, where nothing can put
+# games or calls first. Measures the ping 5 times a second (about 1 GB a month).
+#   ping up by 30 ms (median of the last 5) while downloading: limit = 85% of the measured speed, at most every 1.5 s
+#   ping fine while downloads use more than 75% of the limit: +3% a second, +10% while the link's speed is unknown or well above
+#   ping fine and idle: back towards 85% of the last known speed, ready for the next download
+# Downloads only: uploads are not limited. Does nothing while another tool (SQM) already redirects the downloads.
+#   network.wan.autorate_max: never go above this many Mbit/s (default 1000)
+#   telstra-autorate            run (the service)
+#   telstra-autorate --status   JSON for the Cellular page
+#   telstra-autorate --enable / --disable
+#   telstra-autorate --clean    take the shaper away (the service does this when it stops)
+
+MIN=6000; START=20000	# kbit/s
+IFB=telstra-dl; PREF=4700
+RATE=/tmp/telstra/autorate.rate; STATE=/tmp/telstra/autorate.state	# "kbit/s known"; active, waiting or other
+get() { uci -q get network.wan.$1; }
+log() { logger -t autorate "$*"; }
+wanif() { ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.l3_device 2>/dev/null; }
+filters() { tc filter show dev "$1" parent ffff: 2>/dev/null; }
+ours() { filters "$1" | grep -q "to device $IFB)"; }
+others() { filters "$1" | grep 'to device' | grep -qv "to device $IFB)"; }
+
+setup() { # device
+	[ -d /sys/class/net/$IFB ] || ip link add $IFB type ifb || return 1
+	ip link set $IFB up || return 1
+	tc qdisc show dev $IFB | grep -q cake ||
+		tc qdisc replace dev $IFB root cake bandwidth ${START}kbit diffserv4 dual-dsthost nat ingress || return 1
+	ours "$1" && return 0
+	tc qdisc show dev "$1" | grep -q '^qdisc ingress' || tc qdisc add dev "$1" handle ffff: ingress || return 1
+	tc filter add dev "$1" parent ffff: pref $PREF protocol all matchall action mirred egress redirect dev $IFB
+}
+clean() {
+	local d
+	for d in /sys/class/net/ccmni*; do
+		d=${d##*/}; ours "$d" || continue
+		tc filter del dev "$d" parent ffff: pref $PREF
+		[ -n "$(filters "$d")" ] || tc qdisc del dev "$d" ingress
+	done
+	[ ! -d /sys/class/net/$IFB ] || ip link del $IFB
+	rm -f $STATE
+}
+
+case "$1" in
+--enable)
+	command -v fping > /dev/null || { echo '{"ok":false,"error":"fping is not installed"}'; exit 0; }
+	dev=$(wanif); [ -z "$dev" ] || ! others "$dev" || { echo '{"ok":false,"error":"another download limit (SQM?) is active on the mobile connection"}'; exit 0; }
+	uci set network.wan.autorate=1; uci commit network
+	/etc/init.d/telstra-autorate enable; /etc/init.d/telstra-autorate restart 2>/dev/null
+	log "switched on"; echo '{"ok":true}'; exit 0 ;;
+--disable)
+	uci set network.wan.autorate=0; uci commit network; /etc/init.d/telstra-autorate stop
+	log "switched off"; echo '{"ok":true}'; exit 0 ;;
+--status)
+	[ "$(get autorate)" = 1 ] && on=true || on=false
+	s=$(cat $STATE 2>/dev/null); case "$s" in active|waiting|other) ;; *) s=waiting ;; esac
+	r=0; read -r r k 2>/dev/null < $RATE; case "$r" in ''|*[!0-9]*) r=0 ;; esac
+	echo "{\"enabled\":$on,\"state\":\"$s\",\"limit\":$r}"; exit 0 ;;
+--clean) clean; exit 0 ;;
+esac
+
+[ "$(get autorate)" = 1 ] || { echo "the automatic download limit is off"; exit 0; }
+MAX=$(get autorate_max); case "$MAX" in ''|*[!0-9]*|?????*) MAX=1000 ;; esac
+MAX=$((MAX * 1000)); [ $MAX -ge $MIN ] || MAX=$MIN
+. /usr/libexec/telstra/health.sh
+stopall() { for p in $(pgrep -P $$); do kill $p 2>/dev/null; done; }	# fping does not stop by itself when awk ends
+trap 'stopall; exit 0' TERM INT
+mkdir -p /tmp/telstra
+state() { [ "$(cat $STATE 2>/dev/null)" = "$1" ] || { echo "$1" > $STATE; [ -z "$2" ] || log "$2"; }; }
+
+while :; do
+	dev=$(wanif); rx=/sys/class/net/$dev/statistics/rx_bytes
+	[ -n "$dev" ] && [ -r "$rx" ] || { state waiting; sleep 5; continue; }
+	others "$dev" && { state other "another download limit is active on $dev: doing nothing"; sleep 60; continue; }
+	telstra_reachable "$dev" "$(get pdptype)" "$(get probe_target)" || { state waiting; sleep 5; continue; }
+	setup "$dev" || { state waiting "could not set up the download limit on $dev"; sleep 60; continue; }
+	state active "limiting downloads on $dev, measuring with $telstra_probe"
+	# the time limit picks up a changed connection; a lost ping prints a line too
+	timeout 300 fping -l -D -b 12 -p 200 -t 1000 -I "$dev" "$telstra_probe" 2>/dev/null |
+	awk -v rx="$rx" -v min=$MIN -v start=$START -v max=$MAX -v state=$RATE -v ifb=$IFB '
+		function set(r) {
+			r = int(r < min ? min : r > max ? max : r)
+			if (r == int(rate)) return
+			rate = r; system("tc qdisc change dev " ifb " root cake bandwidth " r "kbit"); print r, known + 0 > state; close(state)
+		}
+		function bytes(  b) { b = -1; getline b < rx; close(rx); return b + 0 }
+		BEGIN { if ((getline line < state) > 0) { split(line, a, " "); r0 = a[1] + 0; known = a[2] + 0 } close(state); if (r0 < min) { r0 = start; known = 0 } top = r0 / .85; set(r0) }
+		{
+			if (!match($0, /\[[0-9.]+\]/)) next
+			now = substr($0, RSTART + 1, RLENGTH - 2) + 0
+			if (match($0, /[0-9.]+ ms \(/)) v = substr($0, RSTART, RLENGTH) + 0
+			else if ($0 ~ /timed out/) v = 1000
+			else next
+			b = bytes(); if (b < 0) exit
+			k = n++ % 5; ms[k] = v; at[k] = now; by[k] = b
+			if (n < 5) next
+			o = n % 5; dt = now - at[o]; if (dt < 0.5) next
+			speed = (b - by[o]) * 8 / 1000 / dt	# kbit/s over the last second
+			for (i = 0; i < 5; i++) { c = 0; for (j = 0; j < 5; j++) if (ms[j] < ms[i] || (ms[j] == ms[i] && j < i)) c++; if (c == 2) med = ms[i] }
+			# the normal ping: follows a lower one quickly, a higher one only slowly and only without load
+			if (!base) base = med < 60 ? med : 60
+			if (med < base) base += (med - base) * .2; else if (speed < 1000) base += (med - base) * .005
+			if (base > 80) base = 80
+			if (med > base + 30) {
+				if (speed > 2000 && now - cut >= 1.5) {
+					if (speed > rate * .7) { top = speed; known = 1 }	# a real ceiling, not the ramp-up of a new download
+					r1 = speed * .85; if (r1 > rate * .9) r1 = rate * .9; if (r1 < rate * .7) r1 = rate * .7
+					set(r1); cut = now
+				}
+			} else if (now - up >= 1 && now - cut >= 3) {
+				if (speed > rate * .75) { set(rate * (!known || rate < top * .8 ? 1.1 : 1.03)); if (rate > top) top = rate; up = now }
+				else if (speed < 1000 && rate < top * .84) { set(rate * 1.05); up = now }
+				else if (speed < 1000 && rate > top * .88) { set(rate * .95); up = now }
+			}
+		}' &
+	wait $!; stopall
+	sleep 1
+done
