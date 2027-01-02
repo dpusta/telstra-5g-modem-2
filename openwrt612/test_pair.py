@@ -112,6 +112,19 @@ class Pair(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 BOOT['slot_b_tree'](tree(image(args)))
 
+    def test_lk_slot_root(self):
+        args = ARGS.replace('p28', 'p32')
+        shared = image(args)
+        for slot in ('a', 'b'):
+            PAIR['check_tree'](shared, slot, lk_slot_root=True)
+            with self.assertRaises(SystemExit):
+                PAIR['check_tree'](shared, slot)
+            for bad in (ARGS, ARGS.replace('p28', 'p41'), args + ' bootslot=a',
+                        args + ' root=/dev/mmcblk0p32', args + ' root=/dev/mmcblk0p41',
+                        'other=/dev/mmcblk0p32 ' + args, args.replace('p32', 'p320')):
+                with self.subTest(slot=slot, args=bad), self.assertRaises(SystemExit):
+                    PAIR['check_tree'](image(bad), slot, lk_slot_root=True)
+
     def test_wrong_board_or_missing_node(self):
         for invalid in [image(board='other'), image(gps=False), image()[:2050]]:
             with self.assertRaises(SystemExit):

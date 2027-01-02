@@ -3,6 +3,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import os
 from pathlib import Path
 import re
 import runpy
@@ -51,7 +52,7 @@ BOOT = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'kernel/make-boo
 ROOTS = {'a': '/dev/mmcblk0p28', 'b': '/dev/mmcblk0p41'}
 
 
-def check_tree(boot, slot='a'):
+def check_tree(boot, slot='a', lk_slot_root=False):
     """Check the DTB actually selected by LK, not strings in unused padding."""
     try:
         table = BOOT['parse'](boot)['dtb']
@@ -67,7 +68,14 @@ def check_tree(boot, slot='a'):
         args = raw[:-1].decode('ascii').split()
     except (KeyError, ValueError, IndexError, struct.error) as error:
         raise SystemExit('Malformed boot device tree') from error
-    for name, value in (('root', ROOTS[slot]), ('rootfstype', 'squashfs'),
+    root = ROOTS[slot]
+    if lk_slot_root:
+        # LK supplies bootslot and replaces the eMMC placeholder once.
+        root = '/dev/mmcblk0p32'
+        require(raw.count(b'mmcblk0p32') == 1 and
+                not any(arg.partition('=')[0] == 'bootslot' for arg in args),
+                'Expected one LK root placeholder and no preset bootslot')
+    for name, value in (('root', root), ('rootfstype', 'squashfs'),
                         ('init', '/etc/preinit'), ('panic', '10')):
         require([arg for arg in args if arg.partition('=')[0] == name] == [name + '=' + value],
                 f'Wrong or duplicate boot argument for slot {slot.upper()}: {name}')
@@ -94,8 +102,11 @@ def main():
     for name in ('rootfs', 'notes'):
         parser.add_argument(name, type=Path, nargs='?')
     args = parser.parse_args()
+    mode = os.environ.get('LK_SLOT_ROOT', '0')
+    if mode not in ('0', '1'):
+        parser.error('LK_SLOT_ROOT must be 0 or 1')
     if args.boot_only:
-        check_tree(args.boot.read_bytes(), args.slot)
+        check_tree(args.boot.read_bytes(), args.slot, mode == '1')
         return
     if not args.notes:
         parser.error('rootfs and notes are required')
@@ -106,7 +117,7 @@ def main():
     require(boot[:8] == b'ANDROID!' and address == 0x40080000 and not ramdisk
             and struct.unpack_from('<II', boot, 36) == (2048, 2)
             and 0 < size < len(boot) - 2048, 'Unexpected boot header')
-    check_tree(boot, args.slot)
+    check_tree(boot, args.slot, mode == '1')
     with gzip.GzipFile(fileobj=io.BytesIO(boot[2048:2048 + size])) as stream:
         kernel = stream.read(40 * 1024**2 + 1)
     require(len(kernel) <= 40 * 1024**2 and kernel[56:60] == b'ARMd'

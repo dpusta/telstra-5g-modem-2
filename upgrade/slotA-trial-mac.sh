@@ -18,7 +18,7 @@
 #            back to B), pstore, back, kernel-restore
 #   back:    write the original misc bytes (A 0e 02 01 01, B 0f 02 01 01), restart, and check it runs from p41 again
 # For a router that runs from slot A and keeps it (slot B gets the new system, slot A stays the fallback):
-#   b-install: BOOT=<boot image made with make-boot.py --slot-b>: save boot_b and rootfs_b on this computer, switch slot B
+#   b-install: BOOT=<slot B image or shared image with LK_SLOT_ROOT=1>: save boot_b and rootfs_b on this computer, switch slot B
 #            off in misc, write both and verify them. Nothing of slot A is written and the router does not restart
 #   b-trial: one counted try of slot B with slot A (successful) as the fallback, restart, report
 #   b-commit: on slot B, after its start guard confirmed a healthy start: mark slot B successful, slot A stays the fallback
@@ -99,7 +99,7 @@ put_b(){ # $1 = partition number (39 or 41 only), $2 = uploaded file, $3 = sha25
 	T=900 S "OF=''; IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 oflag=direct 2>/dev/null && { OF=oflag=direct; IF=iflag=direct; }; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p$1 || true) && [ \"\$(cat /sys/class/block/mmcblk0p$1/ro)\" = 0 ] && zcat /tmp/$2 | dd of=/dev/mmcblk0p$1 bs=1M \$OF conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p$1 bs=1M \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p$1 || true); rm -f /tmp/$2; [ \"\$r\" = $3 ] && echo VERIFIED" </dev/null | grep -q VERIFIED; }
 boot_b_image(){ # sets B and BH; the boot image must start the system in rootfs_b, not the one in rootfs_a
 	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
-	python3 "$(dirname "$0")/../openwrt612/check-pair.py" --slot b --boot-only "$B" 2>> "$OUT/summary.txt" || stop "BOOT is not a boot image for slot B (make it with kernel/make-boot.py --slot-b)"; }
+	python3 "$(dirname "$0")/../openwrt612/check-pair.py" --slot b --boot-only "$B" 2>> "$OUT/summary.txt" || stop "BOOT is not a boot image for slot B under the selected root policy (see summary.txt)"; }
 waitdown(){ for i in $(seq 1 90); do ping -c 1 -W $PW $R >/dev/null 2>&1 || return 0; sleep 2; done; return 1; }
 waitup(){ local end=$((SECONDS + ${1:-120} * 10)); for i in $(seq 1 ${1:-120}); do [ $SECONDS -lt $end ] || return 1; [ "$(S 'echo up' </dev/null)" = up ] && return 0; sleep 5; done; return 1; }
 # these steps write no system image: "-" stands for "no image"

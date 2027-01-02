@@ -128,10 +128,25 @@ Do not use a kernel-only live update or a standalone rootfs upgrade to change
 kernel versions. Use the paired slot trial above. Commit only after checking
 the kernel, LAN management, Wi-Fi and mobile connectivity.
 
+### Optional shared boot image for the stock Meteor2 eMMC LK
+
+On boards where LK rewrites the stock `root=/dev/mmcblk0p32` placeholder, the same boot image can
+serve either slot on that router. LK must pass p28 for A or p41 for B to Linux. **p32 itself is
+`pi_img_b`** on these boards. Keep the default fixed roots if the loader is unknown or does not
+perform this substitution. This option does not change the rootfs, slot records or fallback policy.
+
+* For a source build, add `-e LK_SLOT_ROOT=1` alongside `-e PROFILE=openwrt` in step 1. This applies to
+  both eMMC speeds. Existing fixed-root release DTBs stay fixed.
+* Use `export LK_SLOT_ROOT=1` in the host shell for the pair checks and slot trial. In this mode
+  the checks require the placeholder and reject fixed roots. Unset the variable for fixed images.
+* For B, skip the separate Slot B conversion below. Pass the original shared boot image to
+  `check-pair.py --slot b` and use the same path for `BOOT` in the B steps. Keep the backup and
+  one-try trial. Check `bootslot` and `root` in `/proc/cmdline` before committing either slot.
+
 ### If your router runs from Slot A
 Check with `grep -o 'bootslot=.' /proc/cmdline`. Then the new system goes into **Slot B**, and the system you have now stays in
-Slot A as the fallback. The system image is the same for both slots, but the boot image is not: the one from step 2 always starts
-the system in Slot A. **Never write it to `boot_b`.** Make a Slot B version of it first:
+Slot A as the fallback. The system image is the same for both slots. By default the boot image from step 2 always starts
+the system in Slot A. **Never write a fixed Slot A image to `boot_b`.** Make a Slot B version of it first:
 ```sh
 python3 kernel/make-boot.py --slot-b out/boot-612-122-PRIVATE.img /path/to/hsm_test_keys out/boot-612-122-b-PRIVATE.img
 shasum -a 256 out/boot-612-122-b-PRIVATE.img | cut -c1-64 > out/boot-612-122-b-PRIVATE.img.sha256
