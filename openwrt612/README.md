@@ -25,6 +25,10 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
     real lag, at most every 20 minutes. With very little traffic (3 minutes, from 2 to 6 at night 1; set the router's time zone, the default is UTC) it changes freely and measures all bands
     in a round, about once a day per part of the day. A change cuts the connection for about 20 s. Falls back to all bands after 3 minutes without internet. Scores are kept in `/etc/telstra-bandsteer`; needs
     `fping`; decisions in `logread -e bandsteer`
+  * `telstra-autorate` (off by default; switched on the Cellular page, `network.wan.autorate`): keeps the ping low during downloads.
+    It measures the ping 5 times a second (about 1 GB a month) and sets a `cake` limit just below the speed the link has at the moment,
+    from 6 Mbit/s to `network.wan.autorate_max` (Mbit/s, default 1000). Downloads only. It does nothing while another tool
+    (SQM) redirects the downloads of the mobile interface
   * `telstra-monitor` checks the data path. `telstra-leds` tracks mac80211 and the LIGHT toggle and polls the signal every 45 seconds.
   * The OpenWrt profile builds the signed `gpio-button-hotplug` module from OpenWrt v25.12.7. Its driver and two
     kernel patches are hash-checked and cached in `/k/buttons-25.12.7`. The DTS already supplies the three key codes.

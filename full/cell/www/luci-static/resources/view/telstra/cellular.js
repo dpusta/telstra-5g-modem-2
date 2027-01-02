@@ -10,6 +10,25 @@ var callSetCA = rpc.declare({ object: 'telstra-cell', method: 'set_ca', params: 
 var callSetMode = rpc.declare({ object: 'telstra-cell', method: 'set_mode', params: [ 'mode' ] });
 var callReconnect = rpc.declare({ object: 'telstra-cell', method: 'reconnect' });
 var callBandSteer = rpc.declare({ object: 'telstra-cell', method: 'band_steer', params: [ 'enable' ] });
+var callDownloadLimit = rpc.declare({ object: 'telstra-cell', method: 'download_limit', params: [ 'enable' ] });
+
+// Automatic download limit (telstra-autorate): status and the on/off switch
+function downloadLimit(a) {
+	var on = a.enabled;
+	var state = !on ? _('Off: downloads are not limited.')
+		: a.state == 'other' ? _('On, but waiting: another download limit (SQM?) is active on the mobile connection.')
+		: a.state == 'active' && a.limit ? _('On: the limit is %s Mbit/s right now.').format((a.limit / 1000).toFixed(1))
+		: _('On: waiting for the mobile connection.');
+	var btn = E('button', { 'class': 'btn ' + (on ? 'cbi-button-reset' : 'cbi-button-apply'), 'click': ui.createHandlerFn(null, function() {
+		return callDownloadLimit(!on).then(function(r) {
+			ui.addNotification(null, E('p', {}, [ r && r.ok ? (on ? _('The automatic download limit is off.') : _('The automatic download limit is on.')) : _('Could not change the download limit: ') + ((r && r.error) || '') ]), r && r.ok ? 'info' : 'warning');
+		});
+	}) }, on ? _('Switch off') : _('Switch on'));
+	return E('div', {}, [
+		E('p', _('A large download fills the queue in the mobile network, and games and calls lag. With the automatic limit the router keeps downloads just below the speed the connection has at the moment, which it finds by measuring the delay 5 times a second. Downloads get a little slower, and a new one can take a while to reach full speed. The measurements use about 1 GB a month.')),
+		E('p', {}, [ E('b', {}, [ state ]), ' ', btn ])
+	]);
+}
 
 // Automatic band selection (telstra-bandsteer): status, recent decisions and the on/off switch
 function bandSteer(b) {
@@ -97,6 +116,10 @@ return view.extend({
 		if (s.lte_ca)
 			out.push(rows([ [ _('Active LTE aggregation profile'), s.lte_ca === 'extended' ? _('Extended') : _('Factory') ] ]));
 		out.push(bandSteer(s.bandsteer));
+		if (s.autorate) {
+			out.push(E('h3', _('Automatic download limit')));
+			out.push(downloadLimit(s.autorate));
+		}
 		out.push(E('h3', _('Temperatures')));
 		out.push(rows([ [ _('System chip'), t.soc_max != null ? t.soc_max + ' °C' : '-' ], [ _('Modem'), t.md_rf != null ? t.md_rf + ' °C' : '-' ], [ _('4G amplifier'), t.ltepa_ntc != null ? t.ltepa_ntc + ' °C' : '-' ], [ _('5G amplifier'), t.nrpa_ntc != null ? t.nrpa_ntc + ' °C' : '-' ] ]));
 		return E('div', {}, out);
