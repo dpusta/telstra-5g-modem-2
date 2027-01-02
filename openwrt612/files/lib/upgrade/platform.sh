@@ -1,8 +1,9 @@
-# Firmware upgrades for the Telstra 5G Modem 2 (meteor2) running OpenWrt 25.12 on Linux 6.12 (slot A, rootfs_a).
+# Firmware upgrades for the Telstra 5G Modem 2 (meteor2) running OpenWrt 25.12 on Linux 6.12 (slot A or B).
 # Uses OpenWrt's normal sysupgrade/LuCI flow with our own checks and safe write order.
-# ONLY ever writes /dev/mmcblk0p28 (rootfs_a) when running from root=/dev/mmcblk0p28 on Linux 6.12, and ONLY accepts
-# a "telstra-meteor2-612-p28-v2" upgrade file (a tar with "manifest" and "image.gz"). Never touches boot_a, boot_b,
-# rootfs_b, misc, or any calibration/modem partition. Kernel updates still go through the A/B slot trial script.
+# ONLY ever writes the system partition it runs from on Linux 6.12: /dev/mmcblk0p28 (rootfs_a) or /dev/mmcblk0p41
+# (rootfs_b). ONLY accepts a "telstra-meteor2-612-p28-v2" upgrade file (a tar with "manifest" and "image.gz"; the system
+# is the same for both slots, the name is from when only slot A had it). Never touches the other slot's system, boot_a,
+# boot_b, misc, or any calibration/modem partition. Kernel updates still go through the A/B slot trial script.
 # Require the complete signed base module set to match the running system.
 
 REQUIRE_IMAGE_METADATA=0
@@ -12,10 +13,11 @@ TU_SIZE=268435456
 tu_log() { echo "telstra-upgrade: $*"; echo "telstra-upgrade: $*" > /dev/kmsg 2>/dev/null; }
 
 tu_target() {
-	local r=$(sed -n 's/^\(.* \)\{0,1\}root=\([^ ]*\).*/\2/p' /proc/cmdline)
+	local r=$(sed -n 's/^\(.* \)\{0,1\}root=\([^ ]*\).*/\2/p' /proc/cmdline) n
 	case "$(uname -r)" in 6.12.*) ;; *) return 0;; esac
 	if grep -q 'telstra,meteor2' /proc/device-tree/compatible 2>/dev/null; then
-		[ "$r" = /dev/mmcblk0p28 ] && [ "$(sed -n 's/^PARTNAME=//p' /sys/class/block/mmcblk0p28/uevent 2>/dev/null)" = rootfs_a ] && echo "$r"
+		case "$r" in /dev/mmcblk0p28) n=rootfs_a;; /dev/mmcblk0p41) n=rootfs_b;; *) return 0;; esac
+		[ "$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${r#/dev/}/uevent" 2>/dev/null)" = $n ] && echo "$r"
 	fi
 }
 
@@ -36,9 +38,9 @@ tu_kernel_matches() {
 tu_unpack() {
 	local img="$1" sha size fmt
 	fmt=$(tu_manifest "$img" format); sha=$(tu_manifest "$img" sha256); size=$(tu_manifest "$img" size)
-	[ "$fmt" = telstra-meteor2-612-p28-v2 ] || { tu_log "not a 6.12 slot-A upgrade file for this router"; return 74; }
+	[ "$fmt" = telstra-meteor2-612-p28-v2 ] || { tu_log "not a 6.12 upgrade file for this router"; return 74; }
 	tu_kernel_matches "$(tu_manifest "$img" kernel)" || {
-		tu_log "different kernel build; install boot and rootfs together via the slot A trial"
+		tu_log "different kernel build; install boot and rootfs together via the slot trial"
 		return 74
 	}
 	[ "$size" = $TU_SIZE ] && [ ${#sha} = 64 ] || { tu_log "the upgrade file's manifest is not valid"; return 74; }
@@ -75,7 +77,7 @@ tu_modules_match() {
 
 platform_check_image() {
 	local t=$(tu_target) rc m kv mod_ok=0
-	[ -n "$t" ] || { tu_log "this system is not running Linux 6.12 from rootfs_a; refusing"; return 74; }
+	[ -n "$t" ] || { tu_log "this system is not running Linux 6.12 from rootfs_a or rootfs_b; refusing"; return 74; }
 	[ "$(blockdev --getsize64 "$t" 2>/dev/null)" = $TU_SIZE ] || { tu_log "$t is not the expected size"; return 74; }
 	tu_unpack "$1"; rc=$?; [ $rc = 0 ] || return $rc
 	kv=$(uname -r)

@@ -33,7 +33,7 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
     overlay. The older released kernels still use the input reader in `legacy-buttons/`. Switch to the new driver
     by updating the kernel and matching rootfs together. The separate bring-up initramfs keeps Linux input events.
   * `telstra-kernel-612.apk` (built by `openwrt612/make-stub-apk.sh`): stand-in for built-in nftables/SQM/WireGuard/802.1Q/PPP/TUN kmods (verified against kernel config)
-  * `lib/upgrade/platform.sh`: 6.12 slot-A sysupgrade handler (`telstra-meteor2-612-p28-v2`), writes only `rootfs_a`, verifies kernel ELF notes and exact mt76, mt76-connac-lib, mt7915e and (when modular) nft_flow_offload module matches with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
+  * `lib/upgrade/platform.sh`: 6.12 sysupgrade handler (`telstra-meteor2-612-p28-v2`), writes only the system it runs from (`rootfs_a` or `rootfs_b`), verifies kernel ELF notes and exact mt76, mt76-connac-lib, mt7915e and (when modular) nft_flow_offload module matches with the running kernel (kernel updates still go through `slotA-trial-mac.sh`)
 * Flash (kernel + rootfs): `upgrade/slotA-trial-mac.sh` from slot B (`kernel`, `prepare`, `TRIES=1 trial`, `commit`), or `owrt` from the 6.12 test system.
 
 ## Package management and hardware limits
@@ -238,7 +238,7 @@ The v2 archive requires the running kernel's ELF notes (including its build ID)
 to match both the manifest and the new root filesystem. Keep `kernel.notes`
 beside the Image and configuration from the same kernel build. An identical
 Wi-Fi module alone cannot establish that built-in PPPoE and USB support match.
-Older v1 systems reject v2 archives. Use the paired slot A trial for the first
+Older v1 systems reject v2 archives. Use the paired slot trial for the first
 migration or any kernel change. Do not force a rootfs-only upgrade.
 
 ### Check a raw image pair before a slot A trial

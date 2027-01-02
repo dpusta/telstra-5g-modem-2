@@ -25,6 +25,31 @@ class Upgrade(unittest.TestCase):
             notes.write_bytes(b'build B')
             self.assertFalse(matches(pin))
 
+    def test_only_the_running_system_is_the_target(self):
+        source = (ROOT / 'files/lib/upgrade/platform.sh').read_text()
+        names = {'28': 'rootfs_a', '41': 'rootfs_b', '39': 'boot_b', '1': 'misc'}
+        with tempfile.TemporaryDirectory() as tmp:
+            w = Path(tmp)
+            for n in names:
+                (w/f'mmcblk0p{n}').mkdir()
+            (w/'compatible').write_bytes(b'telstra,meteor2\0')
+            source = source.replace('/proc/cmdline', f'{w}/cmdline').replace('/sys/class/block', tmp).replace(
+                '/proc/device-tree/compatible', f'{w}/compatible')
+            def target(root, kernel='6.12.122', **other):
+                for n, name in {**names, **{k[1:]: v for k, v in other.items()}}.items():
+                    (w/f'mmcblk0p{n}/uevent').write_text(f'PARTNAME={name}\n')
+                (w/'cmdline').write_text(f'console=x {root} ro bootslot=b\n')
+                script = source + f'\nuname() {{ echo {kernel}; }}\ntu_target'
+                return subprocess.run(['sh', '-c', script], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(target('root=/dev/mmcblk0p28'), '/dev/mmcblk0p28')
+            self.assertEqual(target('root=/dev/mmcblk0p41'), '/dev/mmcblk0p41')
+            for bad in (target('root=/dev/mmcblk0p39'), target('root=/dev/mmcblk0p1'), target('root=/dev/sda1'), target(''),
+                        target('root=/dev/mmcblk0p41', '4.19.190'), target('root=/dev/mmcblk0p41', p41='nvram'),
+                        target('root=/dev/mmcblk0p41', p41='rootfs_a'), target('root=/dev/mmcblk0p28', p28='rootfs_b')):
+                self.assertEqual(bad, '')
+            (w/'compatible').write_bytes(b'other\0')
+            self.assertEqual(target('root=/dev/mmcblk0p41'), '')
+
     def test_settings_failure_prevents_writes(self):
         source = (ROOT / 'files/lib/upgrade/platform.sh').read_text()
         script = source + """

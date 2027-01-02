@@ -3,7 +3,9 @@ import hashlib
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -123,8 +125,8 @@ class Router(unittest.TestCase):
     def slot(self):
         return 'dead' if (self.w/'dead').exists() else (self.w/'cmdline').read_text().split('bootslot=')[1][0]
 
-    def step(self, name, ok=True, **env):
-        r = subprocess.run(['bash', SCRIPT, self.w/'mac/system', name], env={**self.env, **env},
+    def step(self, name, ok=True, image=None, cwd=None, **env):
+        r = subprocess.run(['bash', SCRIPT, image or self.w/'mac/system', name], env={**self.env, **env}, cwd=cwd,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
         return r.stdout
@@ -259,6 +261,31 @@ class SlotB(Router):
         self.assertEqual((self.slot(), self.record()), ('a', MAGIC + '0f0201000e020101'))
         self.unchanged_a()
 
+    def test_restore(self):
+        for record in (COMMITTED, self.STOCK):
+            with self.subTest(record):
+                for d in (self.w/'mac').glob('slotA-results-*'):
+                    shutil.rmtree(d)
+                self.part(39).write_bytes(self.stock)
+                self.part(41).write_bytes(b'hsqs 8')
+                self.start(record)
+                self.b('b-install')
+                saved = next((self.w/'mac').glob('slotA-results-*/old-boot_b-PRIVATE.img')).parent
+                def restore(ok=True, **env):
+                    return self.step('b-restore', ok, image=saved/'old-rootfs_b-PRIVATE.img',
+                                     BOOT=str(saved/'old-boot_b-PRIVATE.img'), **env)
+                off = self.record()
+                restore(ok=False, FAIL='mmcblk0p39')
+                self.assertEqual(self.record(), off)
+                restore()
+                self.assertEqual((self.part(39).read_bytes(), self.part(41).read_bytes(), self.record()),
+                                 (self.stock, b'hsqs 8', record))
+                (saved/'old-record-b.txt').write_text('0f020101')
+                self.reboot()
+                restore(ok=False)
+                self.assertEqual(self.writes(), [])
+        self.unchanged_a()
+
     def test_trial_returns_to_a_without_commit(self):
         self.b('b-install')
         (self.w/'healthy').unlink()
@@ -335,6 +362,27 @@ class SlotB(Router):
                 self.assertIn('from slot B to slot A by itself', out)
                 self.assertEqual((self.slot(), self.record(), set(self.writes())), ('a', record, {'mmcblk0p1'}))
         self.unchanged_a()
+
+    @unittest.skipUnless(shutil.which('perl'), 'needs perl')
+    def test_no_image_needed(self):
+        # an older Mac has no timeout command
+        old = self.w/'old-mac'
+        old.mkdir()
+        for d in ('/bin', '/usr/bin'):
+            for f in Path(d).iterdir():
+                if f.name != 'timeout' and not (old/f.name).exists():
+                    (old/f.name).symlink_to(f)
+        if not (old/'python3').exists():
+            (old/'python3').symlink_to(sys.executable)
+        path = f'{self.w}/bin:{old}'
+        self.assertIsNone(shutil.which('timeout', path=path))
+        out = self.step('b-test', image='-', cwd=self.w, PATH=path)
+        self.assertIn('from slot B to slot A by itself', out)
+        self.assertEqual(self.record(), self.STOCK)
+        self.reboot()
+        for step in ('b-install', 'b-trial', 'b-restore', 'prepare', 'kernel', 'live'):
+            self.assertIn('image or its .sha256 missing', self.step(step, ok=False, image='-', cwd=self.w))
+        self.assertEqual(self.writes(), [])
 
     def test_fallback_test_with_a_dead_slot_b(self):
         self.part(39).write_bytes(b'ANDROID!BROKEN')

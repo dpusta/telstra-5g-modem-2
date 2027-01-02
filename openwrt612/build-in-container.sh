@@ -61,7 +61,7 @@ rm -rf $R; sed "s#cp -a /b/fin \"\$R\"#cp -a $F \"\$R\"#" /exp/build-full-base.s
 grep -q "cp -a $F" $S/base612.sh || { echo "build-full-base.sh changed"; exit 1; }
 bash $S/base612.sh $R
 
-echo "### 5. our tools (image 8's) + the 6.12 parts + slot-A sysupgrade"
+echo "### 5. our tools (image 8's) + the 6.12 parts + sysupgrade"
 # restore official OpenWrt 25.12.7 sysupgrade/stage2/upgraded that finalize.sh removed; our platform.sh comes from $S/root
 for f in sbin/upgraded sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do install -m 755 "$N/$f" "$R/$f"; done
 rm -f "$R/lib/upgrade/sysupgrade.backup-only"
@@ -146,7 +146,7 @@ ck "process details hidden before the network starts" '[ -L $R/etc/rc.d/S11telst
 ck "start order: data 05, wifi 06, network 20, modem 21" '[ -L $R/etc/rc.d/S05telstra-data ] && [ -L $R/etc/rc.d/S06telstra-wifi ] && [ -L $R/etc/rc.d/S20network ] && [ -L $R/etc/rc.d/S21telstra-modem ]'
 ck "system folders and libraries open to services without root" '[ -z "$(find $R $R/etc $R/lib $R/usr $R/bin $R/sbin $R/www -maxdepth 0 ! -perm -755)" ] && [ -z "$(find $R/lib $R/usr/lib \( -type d ! -perm -755 -o -name "*.so*" -type f ! -perm -444 \) | head -1)" ] && chroot --userspec=81:81 $R /bin/busybox true'
 ck "boot guard in place (image 8's, no bring-up logger or debug mode)" '[ -x $R/etc/preinit ] && grep -q bootguard $R/etc/preinit && ! grep -qE "BOOTLOG612|telstra-debug" $R/etc/preinit && [ ! -e $R/etc/telstra-debug ] && [ -x $R/etc/preinit.openwrt ] && [ -L $R/etc/rc.d/S99bootguard ]'
-ck "6.12 slot-A sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v2" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
+ck "6.12 sysupgrade handler + official stage2/upgraded" 'grep -q "telstra-meteor2-612-p28-v2" $R/lib/upgrade/platform.sh && [ -x $R/sbin/upgraded ] && [ -x $R/lib/upgrade/stage2 ] && [ ! -e $R/lib/upgrade/sysupgrade.backup-only ]'
 ck "signed regulatory database (the staged one, not the package's)" '[ -s $R/lib/firmware/regulatory.db.p7s ] && cmp -s $R/lib/firmware/regulatory.db $S/root/lib/firmware/regulatory.db'
 ck "automatic band selection starts by itself when switched on (rc.d link; the service checks band_steer)" '[ -L $R/etc/rc.d/S99telstra-bandsteer ] && grep -q "band_steer)\" = 1 \] || return 0" $R/etc/init.d/telstra-bandsteer'
 ck "modem tools and dialer helpers" '[ -x $R/usr/libexec/telstra/telstra-at ] && [ -x $R/usr/sbin/telstra-cli ] && [ -s $R/usr/libexec/telstra/session.sh ] && [ -s $R/usr/libexec/telstra/health.sh ] && [ -s $R/www/luci-static/resources/protocol/telstra.js ]'
