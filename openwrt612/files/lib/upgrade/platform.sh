@@ -13,12 +13,21 @@ TU_SIZE=268435456
 tu_log() { echo "telstra-upgrade: $*"; echo "telstra-upgrade: $*" > /dev/kmsg 2>/dev/null; }
 
 tu_target() {
-	local r=$(sed -n 's/^\(.* \)\{0,1\}root=\([^ ]*\).*/\2/p' /proc/cmdline) n
+	local args root slot r n
 	case "$(uname -r)" in 6.12.*) ;; *) return 0;; esac
-	if grep -q 'telstra,meteor2' /proc/device-tree/compatible 2>/dev/null; then
-		case "$r" in /dev/mmcblk0p28) n=rootfs_a;; /dev/mmcblk0p41) n=rootfs_b;; *) return 0;; esac
-		[ "$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${r#/dev/}/uevent" 2>/dev/null)" = $n ] && echo "$r"
-	fi
+	tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'telstra,meteor2' || return 0
+	# A fixed root in the wrong slot can point at the fallback system.
+	# Keep every occurrence so duplicate arguments cannot match either pair.
+	args=$(tr ' \t' '\n' < /proc/cmdline) || return 0
+	root=$(printf '%s\n' "$args" | sed -n '/^root=/p')
+	slot=$(printf '%s\n' "$args" | sed -n '/^bootslot=/p')
+	case "$slot:$root" in
+		bootslot=a:root=/dev/mmcblk0p28) n=rootfs_a;;
+		bootslot=b:root=/dev/mmcblk0p41) n=rootfs_b;;
+		*) return 0;;
+	esac
+	r=${root#root=}
+	[ "$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${r#/dev/}/uevent" 2>/dev/null)" = "$n" ] && echo "$r"
 }
 
 tu_manifest() { tar -xOf "$1" manifest 2>/dev/null | sed -n "s/^$2=//p" | head -n 1; }
@@ -77,7 +86,7 @@ tu_modules_match() {
 
 platform_check_image() {
 	local t=$(tu_target) rc m kv mod_ok=0
-	[ -n "$t" ] || { tu_log "this system is not running Linux 6.12 from rootfs_a or rootfs_b; refusing"; return 74; }
+	[ -n "$t" ] || { tu_log "expected Meteor2 on Linux 6.12 with matching bootslot, root and partition name; refusing"; return 74; }
 	[ "$(blockdev --getsize64 "$t" 2>/dev/null)" = $TU_SIZE ] || { tu_log "$t is not the expected size"; return 74; }
 	tu_unpack "$1"; rc=$?; [ $rc = 0 ] || return $rc
 	kv=$(uname -r)
