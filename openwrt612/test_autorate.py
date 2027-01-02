@@ -28,8 +28,8 @@ if tool == 'ip':
 elif line.startswith('qdisc show'):
     if db['root'].get(dev): print('qdisc cake 8002: root refcnt 2 bandwidth ' + db['root'][dev])
     if dev in db['ingress']: print('qdisc ingress ffff: parent ffff:fff1 ----------------')
-elif line.startswith(('qdisc replace', 'qdisc change')):
-    need(dev in db['root'] and (a[1] == 'replace' or db['root'][dev]))
+elif line.startswith('qdisc replace'):
+    need(dev in db['root'])
     db['root'][dev] = a[a.index('bandwidth') + 1]; (d/'limit').write_text(db['root'][dev][:-4])
 elif line.startswith('qdisc add') and a[-1] == 'ingress': need(dev not in db['ingress']); db['ingress'][dev] = []
 elif line.startswith('qdisc del') and a[-1] == 'ingress': del db['ingress'][dev]
@@ -44,9 +44,15 @@ json.dump(db, open(d/'net.json', 'w'))
 
 # 5 pings a second over a link with a queue; downloads take what the limit allows
 FPING = r'''#!%s
-import os, pathlib, sys, time
+import array, fcntl, os, pathlib, sys, termios, time
 d = pathlib.Path(os.environ['SIM']); phases = eval((d/'world').read_text()); now = 1800000000.0; queue = total = 0
 out = open(d/'log', 'w')
+def follow():		# waits until the last line has been read, also on a slow machine
+    for _ in range(2000):
+        time.sleep(.003); n = array.array('i', [0])
+        try: fcntl.ioctl(1, termios.FIONREAD, n)
+        except OSError: return
+        if not n[0]: return
 for seconds, link, wanted in phases:		# Mbit/s
     for _ in range(seconds * 5):
         limit = int((d/'limit').read_text()) / 1000; rate = min(wanted, limit, link * 1.5)
@@ -55,7 +61,7 @@ for seconds, link, wanted in phases:		# Mbit/s
         (d/'net/ccmni1/statistics/rx_bytes.new').write_text(str(int(total)))
         os.replace(d/'net/ccmni1/statistics/rx_bytes.new', d/'net/ccmni1/statistics/rx_bytes')
         print(f'[{now:.5f}] 1.1.1.1 : [0], 20 bytes, {ping:.1f} ms (20 avg, 0%% loss)', flush=True)
-        print(now, ping, got, limit, file=out); time.sleep(.004)
+        print(now, ping, got, limit, file=out); follow()
 out.close(); (d/'done').touch(); time.sleep(30)
 ''' % sys.executable
 
@@ -70,8 +76,15 @@ class Autorate(unittest.TestCase):
         (d/'net/ccmni1/statistics/rx_bytes').write_text('0')
         (d/'limit').write_text('0')
         self.net(dict(root={}, ingress={}))
-        for name in ('tc', 'ip'):
-            self.tool(name, NET)
+        self.tool('ip', NET)
+        self.tool('net', NET)	# a change of the limit is the one call that has to be quick
+        self.tool('tc', '''#!/bin/sh
+case "$1 $2" in 'qdisc change') r=${8%kbit}; echo $r > "$SIM/limit.new" && mv "$SIM/limit.new" "$SIM/limit";; *) exec net "$@";; esac
+''')
+        if not shutil.which('pgrep'):
+            self.tool('pgrep', '''#!/bin/sh
+for s in /proc/[0-9]*/stat; do read -r l < $s && set -- $1 $2 ${l##*)} && [ "$4" = "$2" ] && echo $s | tr -dc '0-9\n'; done 2>/dev/null
+''')
         self.tool('fping', FPING)
         self.tool('uci', '#!/bin/sh\ncase "$*" in *wan.autorate) cat "$SIM/on";; *autorate_max) cat "$SIM/max" 2>/dev/null;; '
                          '"set network.wan.autorate="*) echo "${2#*=}" > "$SIM/on";; esac\n')
@@ -123,7 +136,7 @@ class Autorate(unittest.TestCase):
             self.assertTrue((self.d/until).exists(), 'did not finish')
         finally:
             p.terminate()
-            err = p.communicate(timeout=10)[1]
+            err = p.communicate(timeout=5)[1]
         self.assertEqual(err, '')
         rows = [list(map(float, l.split())) for l in (self.d/'log').read_text().splitlines()] if until == 'done' else []
         out = []

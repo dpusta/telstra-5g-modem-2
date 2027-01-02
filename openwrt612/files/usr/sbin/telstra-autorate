@@ -67,15 +67,16 @@ MAX=$((MAX * 1000)); [ $MAX -ge $MIN ] || MAX=$MIN
 . /usr/libexec/telstra/health.sh
 stopall() { for p in $(pgrep -P $$); do kill $p 2>/dev/null; done; }	# fping does not stop by itself when awk ends
 trap 'stopall; exit 0' TERM INT
+pause() { sleep $1 & wait $!; }	# unlike a plain sleep, stops at once
 mkdir -p /tmp/telstra
 state() { [ "$(cat $STATE 2>/dev/null)" = "$1" ] || { echo "$1" > $STATE; [ -z "$2" ] || log "$2"; }; }
 
 while :; do
 	dev=$(wanif); rx=/sys/class/net/$dev/statistics/rx_bytes
-	[ -n "$dev" ] && [ -r "$rx" ] || { state waiting; sleep 5; continue; }
-	others "$dev" && { state other "another download limit is active on $dev: doing nothing"; sleep 60; continue; }
-	telstra_reachable "$dev" "$(get pdptype)" "$(get probe_target)" || { state waiting; sleep 5; continue; }
-	setup "$dev" || { state waiting "could not set up the download limit on $dev"; sleep 60; continue; }
+	[ -n "$dev" ] && [ -r "$rx" ] || { state waiting; pause 5; continue; }
+	others "$dev" && { state other "another download limit is active on $dev: doing nothing"; pause 60; continue; }
+	telstra_reachable "$dev" "$(get pdptype)" "$(get probe_target)" || { state waiting; pause 5; continue; }
+	setup "$dev" || { state waiting "could not set up the download limit on $dev"; pause 60; continue; }
 	state active "limiting downloads on $dev, measuring with $telstra_probe"
 	# the time limit picks up a changed connection; a lost ping prints a line too
 	timeout 300 fping -l -D -b 12 -p 200 -t 1000 -I "$dev" "$telstra_probe" 2>/dev/null |
@@ -116,5 +117,5 @@ while :; do
 			}
 		}' &
 	wait $!; stopall
-	sleep 1
+	pause 1
 done
