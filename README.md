@@ -147,7 +147,9 @@ bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-trial     #
 SSH_AUTH= bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-commit
 ```
 Without `b-commit`, the next restart returns to Slot A. `b-back` returns to Slot A later. All of these steps were run on one
-router (2027-01-02, from a 6.12 system in Slot A; not yet from a stock system). Upgrades from LuCI are refused on Slot B for now.
+router (2027-01-02, from a 6.12 system in Slot A; not yet from a stock system).
+`b-restore` puts a saved Slot B back (`BOOT=<results folder>/old-boot_b-PRIVATE.img`, image `old-rootfs_b-PRIVATE.img` from there).
+Upgrades from LuCI write the slot they run from. The system image is the same for both.
 
 ---
 

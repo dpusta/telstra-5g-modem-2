@@ -23,6 +23,8 @@
 #   b-trial: one counted try of slot B with slot A (successful) as the fallback, restart, report
 #   b-commit: on slot B, after its start guard confirmed a healthy start: mark slot B successful, slot A stays the fallback
 #   b-back:  from slot B: make slot A the first choice again and restart into it
+#   b-restore: BOOT=old-boot_b-PRIVATE.img, image old-rootfs_b-PRIVATE.img from b-install's results folder: write them back
+#            from slot A, and slot B's part of the slot record too (old-record-b.txt there)
 #   b-test:  prove the fallback without writing any system: one counted start of whatever slot B holds now, a second
 #            restart, and the router must be back on slot A by itself. Then the record from before is written back
 #   SSH_AUTH_B: how to log in to slot B (b-trial: default no password, as a fresh OpenWrt; b-test: default SSH_AUTH)
@@ -64,6 +66,21 @@ need_a(){
 putmisc(){ setmisc $1 0041423000000000$1 && return 0	# $1 = the 8 slot bytes; on failure the record m goes back
 	setmisc ${m:16} $m && stop "misc did not verify; the previous record was written back" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
 restart(){ S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown && say "router went down" || say "NOTE: router never went down"; }
+b_parts(){ # the partitions are the expected ones, and nothing of slot B is in use
+	pre=$(S 'for p in 26 28 39 41 1; do printf "%s %s " "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p$p/uevent)" $(( $(cat /sys/class/block/mmcblk0p$p/size) * 512 )); done' </dev/null)
+	[ "$pre" = "boot_a 33554432 rootfs_a 268435456 boot_b 33554432 rootfs_b 268435456 misc 524288 " ] || stop "unexpected partitions: $pre"
+	# the stock system can mount the other slot's system partition by itself
+	used=$(S '[ -r /proc/mounts ] || echo unknown; { cat /proc/mounts; cat /sys/block/loop*/loop/backing_file; } 2>/dev/null | grep -E "mmcblk0p(39|41)( |$)"; echo checked' </dev/null)
+	[ "$used" = checked ] || stop "slot B's partitions are in use; unmount them first: $used"; }
+write_b(){ # upload $I and $B, check them, switch slot B off and write both
+	gzip -1nc "$I" | T=600 S 'cat > /tmp/rootfs_b.img.gz'; gzip -9nc "$B" | S 'cat > /tmp/boot_b.img.gz'
+	[ "$(T=300 S 'zcat /tmp/rootfs_b.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$H" ] && [ "$(S 'zcat /tmp/boot_b.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$BH" ] || { S 'rm -f /tmp/rootfs_b.img.gz /tmp/boot_b.img.gz' </dev/null; stop "upload did not verify. Nothing written"; }
+	say "checks passed: running from slot A (successful), slot B not in use; images uploaded and verified"
+	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/rootfs_b.img.gz /tmp/boot_b.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
+	# slot B off first: it must never be started half written
+	[ "${m:24}" = 00000000 ] || putmisc ${m:16:8}00000000
+	m=$(misc); put_b 41 rootfs_b.img.gz $H || stop "rootfs_b did not verify. Slot B is off and slot A is unchanged: the router still starts from slot A"
+	put_b 39 boot_b.img.gz $BH || stop "boot_b did not verify. Slot B is off and slot A is unchanged: the router still starts from slot A"; }
 part_sha(){ T=600 S "dd if=/dev/mmcblk0p$1 bs=1M 2>/dev/null | sha256sum | cut -c1-64" </dev/null; }
 put_b(){ # $1 = partition number (39 or 41 only), $2 = uploaded file, $3 = sha256
 	case $1 in 39|41) ;; *) return 1;; esac
@@ -278,27 +295,23 @@ owrt)
 b-install)
 	boot_b_image
 	[ "$(wc -c < "$I" | tr -d '[:space:]')" = 268435456 ] || stop "the system image is not 256 MiB"
-	need_a
-	pre=$(S 'for p in 26 28 39 41 1; do printf "%s %s " "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p$p/uevent)" $(( $(cat /sys/class/block/mmcblk0p$p/size) * 512 )); done' </dev/null)
-	[ "$pre" = "boot_a 33554432 rootfs_a 268435456 boot_b 33554432 rootfs_b 268435456 misc 524288 " ] || stop "unexpected partitions: $pre"
-	# the stock system can mount the other slot's system partition by itself
-	used=$(S '[ -r /proc/mounts ] || echo unknown; { cat /proc/mounts; cat /sys/block/loop*/loop/backing_file; } 2>/dev/null | grep -E "mmcblk0p(39|41)( |$)"; echo checked' </dev/null)
-	[ "$used" = checked ] || stop "slot B's partitions are in use; unmount them first: $used"
+	need_a; b_parts
 	for p in 39:boot_b 41:rootfs_b; do f=$OUT/old-${p#*:}-PRIVATE.img
 		(umask 077; T=900 S "dd if=/dev/mmcblk0p${p%%:*} bs=1M 2>/dev/null" </dev/null > "$f")
 		h=$(part_sha ${p%%:*}); [ ${#h} = 64 ] && [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$h" ] || stop "the copy of ${p#*:} did not verify. Nothing written"
 		echo "$h" > "$f.sha256"
 	done
+	echo "${m:24}" > "$OUT/old-record-b.txt"
 	say "boot_b and rootfs_b saved and verified in $OUT (private: keep them)"
-	gzip -1nc "$I" | T=600 S 'cat > /tmp/rootfs_b.img.gz'; gzip -9nc "$B" | S 'cat > /tmp/boot_b.img.gz'
-	[ "$(T=300 S 'zcat /tmp/rootfs_b.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$H" ] && [ "$(S 'zcat /tmp/boot_b.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$BH" ] || { S 'rm -f /tmp/rootfs_b.img.gz /tmp/boot_b.img.gz' </dev/null; stop "upload did not verify. Nothing written"; }
-	say "checks passed: running from slot A (successful), slot B not in use, BOOT starts rootfs_b; images uploaded and verified"
-	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/rootfs_b.img.gz /tmp/boot_b.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
-	# slot B off first: it must never be started half written
-	[ "${m:24}" = 00000000 ] || putmisc ${m:16:8}00000000
-	put_b 41 rootfs_b.img.gz $H || stop "rootfs_b did not verify. Slot B is off and slot A is unchanged: the router still starts from slot A"
-	put_b 39 boot_b.img.gz $BH || stop "boot_b did not verify. Slot B is off and slot A is unchanged: the router still starts from slot A"
+	write_b
 	say "PASS boot_b and rootfs_b written and verified; slot B is off ($(misc)), slot A untouched. Next: b-trial";;
+b-restore)
+	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
+	rec=$(cat "$(dirname "$B")/old-record-b.txt" 2>/dev/null); case "$rec" in 00000000|0e0[0-3]0[01]0[01]) ;; *) stop "old-record-b.txt is missing or wrong next to BOOT: $rec";; esac
+	[ "$(wc -c < "$I" | tr -d '[:space:]')" = 268435456 ] && [ "$(head -c 4 "$I")$(head -c 8 "$B")" = 'hsqsANDROID!' ] || stop "these are not a system and a boot image"
+	need_a; b_parts; write_b
+	[ "$rec" = 00000000 ] || putmisc ${m:16:8}$rec
+	say "PASS the saved slot B is back, slot A untouched: $(misc). To prove that it starts: b-test";;
 b-trial)
 	boot_b_image; need_a
 	[ "$(part_sha 39)" = "$BH" ] && [ "$(part_sha 41)" = "$H" ] || stop "slot B does not hold these images; run b-install first"

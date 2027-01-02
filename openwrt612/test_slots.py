@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -123,8 +124,8 @@ class Router(unittest.TestCase):
     def slot(self):
         return 'dead' if (self.w/'dead').exists() else (self.w/'cmdline').read_text().split('bootslot=')[1][0]
 
-    def step(self, name, ok=True, **env):
-        r = subprocess.run(['bash', SCRIPT, self.w/'mac/system', name], env={**self.env, **env},
+    def step(self, name, ok=True, image=None, **env):
+        r = subprocess.run(['bash', SCRIPT, image or self.w/'mac/system', name], env={**self.env, **env},
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
         return r.stdout
@@ -257,6 +258,31 @@ class SlotB(Router):
         self.assertEqual(self.slot(), 'b')
         self.step('b-back')
         self.assertEqual((self.slot(), self.record()), ('a', MAGIC + '0f0201000e020101'))
+        self.unchanged_a()
+
+    def test_restore(self):
+        for record in (COMMITTED, self.STOCK):
+            with self.subTest(record):
+                for d in (self.w/'mac').glob('slotA-results-*'):
+                    shutil.rmtree(d)
+                self.part(39).write_bytes(self.stock)
+                self.part(41).write_bytes(b'hsqs 8')
+                self.start(record)
+                self.b('b-install')
+                saved = next((self.w/'mac').glob('slotA-results-*/old-boot_b-PRIVATE.img')).parent
+                def restore(ok=True, **env):
+                    return self.step('b-restore', ok, image=saved/'old-rootfs_b-PRIVATE.img',
+                                     BOOT=str(saved/'old-boot_b-PRIVATE.img'), **env)
+                off = self.record()
+                restore(ok=False, FAIL='mmcblk0p39')
+                self.assertEqual(self.record(), off)
+                restore()
+                self.assertEqual((self.part(39).read_bytes(), self.part(41).read_bytes(), self.record()),
+                                 (self.stock, b'hsqs 8', record))
+                (saved/'old-record-b.txt').write_text('0f020101')
+                self.reboot()
+                restore(ok=False)
+                self.assertEqual(self.writes(), [])
         self.unchanged_a()
 
     def test_trial_returns_to_a_without_commit(self):
