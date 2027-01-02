@@ -16,19 +16,21 @@ function bandSteer(b) {
 	if (!b) return E('p', _('Not available in this build.'));
 	var on = b.enabled;
 	var state = !on ? _('Off: the modem uses all bands.')
-		: b.using == 'pref' ? _('On: using the preferred bands (%s).').format(b.pref || '-')
-		: _('On: using all bands (%s) for now; the preferred ones are tried again when the connection is quiet.').format(b.all || '-');
+		: b.using == 'all' ? _('On: the modem chooses between all bands right now.')
+		: b.using == 'other' ? _('On: using a hand-picked set of bands until a better one is found.')
+		: _('On: using %s.').format(b.using || '-');
 	var btn = E('button', { 'class': 'btn ' + (on ? 'cbi-button-reset' : 'cbi-button-apply'), 'click': ui.createHandlerFn(null, function() {
-		if (!on && !confirm(_('Switch on automatic band selection? The router will prefer the higher LTE bands and reconnect (about 30 seconds) when it changes bands.'))) return;
-		if (on && b.using == 'pref' && !confirm(_('Switch off automatic band selection? The router reconnects with all bands (about 30 seconds).'))) return;
+		if (!on && !confirm(_('Switch on automatic band selection? The first time, the router looks for the bands available here: no internet for up to 10 minutes. After that, each change of band takes about 20 seconds.'))) return;
+		if (on && b.using != 'all' && !confirm(_('Switch off automatic band selection? The router reconnects with all bands (about 30 seconds).'))) return;
 		return callBandSteer(!on).then(function(r) {
 			ui.addNotification(null, E('p', r && r.ok ? (on ? _('Automatic band selection is off.') : _('Automatic band selection is on.')) : _('Could not change band selection: ') + ((r && r.error) || '')), r && r.ok ? 'info' : 'warning');
 		});
 	}) }, on ? _('Switch off') : _('Switch on'));
 	var out = [
-		E('p', _('Low LTE bands (below 1 GHz, e.g. B8, B20, B28) reach far but are often congested in the evening, which shows up as lag spikes and lost packets even when nobody else is using the connection. With automatic band selection the router prefers the other bands, goes back to all bands if the connection drops for 3 minutes or stays laggy, and tries the preferred bands again later when the connection is quiet. It never changes bands for lag alone while the connection is in use. Leave it off if the low bands are the only good signal where you are.')),
+		E('p', _('The modem picks a 4G band by signal strength, which can leave it on a congested one: lag spikes even when nobody else is using the connection. With automatic band selection the router measures the delay of each band here, at different times of the day, and uses the best one. Each change interrupts the connection for about 20 seconds: while it is in use, only when it is really laggy and at most every 20 minutes; with very little traffic, mostly at night (2 to 6, by the time zone set under System), freely. If a band loses the connection for 3 minutes, all bands are used again. A single 4G band can be slower for large downloads, and the measurements use about 300 MB a month.')),
 		E('p', {}, [ E('b', state), ' ', btn ])
 	];
+	if (on && b.scores && b.scores.length) out.push(E('p', {}, [ _('Measured delay (lower is better): ') + b.scores.map(function(c) { return (c.name == 'all' ? _('all bands') : c.name) + ' ' + c.ms + ' ms'; }).join(', ') ]));
 	if (b.log && b.log.length) out.push(E('pre', { 'style': 'font-size:90%;white-space:pre-wrap' }, [ b.log.join('\n') ]));	// in a list: shown as text, never as HTML
 	return E('div', {}, out);
 }

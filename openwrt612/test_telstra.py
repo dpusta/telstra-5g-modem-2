@@ -257,94 +257,153 @@ telstra_data_check ccmni1 ipv4; test "$dead" = 0
 telstra_link_lost ccmni2 ipv4
 """)
 
-    def test_bandsteer_filtered(self):
+    def steer(self, world, start=14*3600, seconds=3600, mask='all', db='', search=False):
+        """Run the real service with a simulated modem, network and clock. Returns (log, bands used, final band)."""
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
-        body = src[src.index("up() {"):src.index("# Measure only")]
-        loop = src[src.index("down=0; badrun=0; last_try="):]
-        setup = """
-. ./health.sh
+        for a, b in [('/tmp/telstra/bandsteer', str(self.d/'run')), ('/etc/telstra-bandsteer', str(self.d/'saved')),
+                     ('/usr/libexec/telstra', str(self.d)), ('/usr/sbin/telstra-bands', 'bands')]:
+            src = src.replace(a, b)
+        all_ = '0000009A 00000091 000800C500000000 080800D10000000000000000'	# B1 B3 B7 B8 B20
+        single = {'all': all_, 'B8': all_.replace('000800C5', '00000080'), 'B3': all_.replace('000800C5', '00000004')}
+        (self.d/'run').mkdir(exist_ok=True)
+        for f in ('run/scores', 'run/searching', 'cuts', 'log'):
+            (self.d/f).unlink(missing_ok=True)
+        (self.d/'saved').write_text(db)
+        (self.d/'u.band_mask').write_text(single[mask]); (self.d/'u.band_mask_all').write_text(all_)
+        (self.d/'u.band_steer').write_text('1'); (self.d/'u.pdptype').write_text('ipv4')
+        if search:
+            (self.d/'run/search').touch()
+        mock = f"""
+T={start}; END={start + seconds}; USE=1
+uci() {{
+    case "$1" in
+        -q) cat "u.${{3#network.wan.}}" 2>/dev/null ;;
+        set) v=${{2#network.wan.}}; printf '%s' "${{v#*=}}" > "u.${{v%%=*}}" ;;
+    esac
+}}
+logger() {{ echo "$T $3" >> log; }}
+sleep() {{ T=$((T + $1)); [ $T -lt $END ] || exit 0; }}
+""" + "\n"
+        mock2 = """
+now() { echo $((1800000000 + T)); }
+mono() { echo $T; }
+part() { echo $((T % 86400 / 21600)); }
+date() { printf '%02d\n' $((T % 86400 / 3600)); }
 wanif() { echo ccmni1; }
-get() { echo ipv4; }
-sample() { :; }
-cur() { echo pref; }
-switch() { echo "$1"; }
-n=0
-sleep() { n=$((n+1)); [ "$n" -le 7 ]; }
+bands() { live="$*"; }
+ifup() { live=$(get band_mask); cur >> cuts; }
+ifdown() { echo down >> cuts; }
+link_lost() { return 1; }
+in_use() { [ "$USE" = 1 ]; }
+sig() { B=$(lte_bands "$live"); case "$B" in B8) echo B8 -96 ;; B20) echo B20 -95 ;; B3) echo B3 -111 ;; esac; }
+up() { ms=$(latency "$(cur)"); [ "$ms" != - ] && probe_seen=1 && telstra_probe=1.1.1.1; }
+check() { T=$((T + 10)); S=$(latency "$(cur)"); [ "$S" != - ]; }
 """
-        self.assertEqual(self.shell(body + setup + loop, SUCCESS=''), [])
-        self.assertEqual(self.shell(body + setup + 'ip() { :; }\n' + loop, SUCCESS=''), ['all'])
+        src = src.replace('\nRUN=', mock + '\nRUN=', 1)
+        mark = '[ -e $RUN/searching ] && { rm -f'
+        self.assertIn(mark, src)
+        src = src.replace(mark, mock2 + world + '\n' + mark, 1)
+        (self.d/'steer').write_text(src)
+        p = subprocess.run(['sh', './steer'], cwd=self.d, text=True, capture_output=True, timeout=120)
+        self.assertEqual((p.returncode, p.stderr), (0, ''))
+        read = lambda f: (self.d/f).read_text().splitlines() if (self.d/f).exists() else []
+        mask = (self.d/'u.band_mask').read_text()
+        final = {v: k for k, v in single.items()}.get(mask, mask.split()[2])
+        return read('log'), read('cuts'), final
 
-        once = setup + """
-badpct() { echo 0; }
-sleep() { n=$((n+1)); [ "$n" = 1 ] || SUCCESS=; [ "$n" -le 7 ]; }
-"""
-        self.assertEqual(self.shell(body + once + loop), ['all'])
-        extra = once + """
-get() { if [ "$1" = probe_target ]; then echo 192.0.2.9; else echo ipv4; fi; }
-ping() { [ "$7" = 192.0.2.9 ]; }
-"""
-        self.assertEqual(self.shell(body + extra + loop), [])
-        switch = src[src.index("switch() {"):src.index('log "running (prefers:')]
-        switch = switch.replace('/usr/sbin/telstra-bands', 'true')
-        self.shell(body + setup + switch + """
-uci() { :; }
-log() { :; }
-lte_bands() { :; }
-ifup() { :; }
-sleep() { :; }
-probe_seen=1; down=5; SUCCESS=
-switch all test
-test "$probe_seen:$down" = 0:0 || exit 1
-SUCCESS=8.8.8.8
-switch pref test
-test "$probe_seen" = 1
-""")
-        trial = setup + """
-cur() { echo all; }
-sleep() { n=$((n+1)); [ "$n" -le 1 ] || [ "$1" = 20 ]; }
-date() { echo 2000; }
-in_use() { return 1; }
-log() { :; }
-badpct() { [ "$n" = 1 ] && echo 10; }
-switch() { echo "$1"; SUCCESS=; }
-"""
-        trial_loop = loop.replace('1680', '1900')
-        self.assertEqual(self.shell(body + trial + trial_loop, SUCCESS=''), [])
-        self.assertEqual(self.shell(body + trial + trial_loop), ['pref', 'all'])
-        measured = trial + 'badpct() { if [ "$n" = 1 ]; then echo 10; else echo 1; fi; }\n'
-        self.assertEqual(self.shell(body + measured + trial_loop), ['pref', 'all'])
-        working = measured + 'switch() { echo "$1"; }\n'
-        self.assertEqual(self.shell(body + working + trial_loop), ['pref'])
-        worse = working.replace('else echo 1;', 'else echo 20;')
-        self.assertEqual(self.shell(body + worse + trial_loop), ['pref', 'all'])
-        # after each try that was not better, the next one waits twice as long, up to 8 hours
-        waits = worse.replace('n=$((n+1)); [ "$n" -le 1 ] || [ "$1" = 20 ]', '[ "$1" = 20 ] || { n=$((n+1)); t=$((t+600)); [ "$n" -le 300 ]; }')
-        waits += """
-t=100000
-date() { echo "$t"; }
-badpct() { n2=$((n2+1)); echo $((n2 % 2 ? 10 : 20)); }
-n2=0
-switch() { [ "$1" = all ] || echo "$t"; }
-"""
-        tries = [int(x) for x in self.shell(body + waits + loop.replace('now - last_try', 't - last_try'))]
-        self.assertEqual([b - a for a, b in zip(tries, tries[1:])][:6], [3600, 7200, 14400, 28800, 28800, 28800])
+    DB = ''.join(f'{b} s {v} 1800000000\n' for b, v in [('B1', 'none'), ('B3', -111), ('B7', 'none'), ('B8', -96), ('B20', -95)])
 
-    def test_bandsteer(self):
+    def scores(self, part=2, age=0, **ms):
+        return self.DB + ''.join(f'{b} {part} {v} {1800000000 - age}\n' for b, v in ms.items())
+
+    def test_bandsteer_lag_in_use(self):
+        world = 'latency() { case "$1" in all) echo 90;; B8) echo 35;; *) echo 110;; esac; }'
+        # lag while in use: one cut, straight to the band known to be good, and it stays there
+        log, cuts, final = self.steer(world, db=self.scores(B8=40, B3=70, B20=80))
+        self.assertEqual((cuts, final), (['B8'], 'B8'), log)
+        # a good enough connection in use is never cut, whatever the scores say
+        calm = 'latency() { echo 50; }'
+        self.assertEqual(self.steer(calm, db=self.scores(B8=10))[1:], ([], 'all'))
+        # everything equally laggy: few tries, with growing pauses
+        bad = 'latency() { echo 100; }'
+        log, cuts, final = self.steer(bad, seconds=3*3600, db=self.DB)
+        self.assertEqual(final, 'all', log)
+        self.assertLessEqual(len(cuts), 6, log)
+        # not better after all: back at once
+        worse = 'latency() { case "$1" in all) echo 90;; *) echo 200;; esac; }'
+        log, cuts, final = self.steer(worse, seconds=1800, db=self.scores(B8=40))
+        self.assertEqual((cuts, final), (['B8', 'all'], 'all'), log)
+        # no internet on it: back, and remembered
+        dead = 'latency() { case "$1" in all) echo 90;; *) echo -;; esac; }'
+        log, cuts, final = self.steer(dead, seconds=1800, db=self.scores(B8=40))
+        self.assertEqual((cuts, final), (['B8', 'all'], 'all'), log)
+        self.assertRegex((self.d/'saved').read_text(), r'B8 2 300 ')
+
+    def test_bandsteer_quiet(self):
+        world = 'USE=0\nlatency() { case "$1" in all) echo 40;; B8) echo 35;; B20) echo 25;; *) echo 60;; esac; }'
+        # little traffic: one round over all choices, then the fastest, then no more cuts
+        log, cuts, final = self.steer(world, start=2*3600, seconds=4500, db=self.DB)
+        self.assertEqual(sorted(cuts[:3]), ['B20', 'B3', 'B8'], log)
+        self.assertEqual((cuts[3:], final.startswith('00080000')), (['B20'], True), log)
+        # known already: a small gain is enough, without a round
+        log, cuts, final = self.steer(world, seconds=1800, db=self.scores(B3=60, B8=35, B20=25))
+        self.assertEqual(cuts, ['B20'], log)
+        # somebody starts to use the connection during a round: it ends
+        busy = world + '\nin_use() { [ -e cuts ]; }'
+        log, cuts, final = self.steer(busy, seconds=1800, db=self.DB)
+        self.assertLessEqual(len(cuts), 2, log)
+        # at night it is finished: devices that reconnect after a change look like somebody using it
+        log, cuts, final = self.steer(busy, start=2*3600, seconds=1800, db=self.DB)
+        self.assertEqual((sorted(cuts[:3]), cuts[3:]), (['B20', 'B3', 'B8'], ['B20']), log)
+
+    def test_bandsteer_search(self):
+        world = 'latency() { case "$1" in all) echo 90;; B8) echo 35;; *) echo 70;; esac; }'
+        log, cuts, final = self.steer(world, search=True)
+        self.assertEqual((cuts[0], final), ('down', 'B8'), log)
+        self.assertEqual(sorted(cuts[1:5]), ['B20', 'B3', 'B8', 'all'], log)
+        self.assertTrue(any('4G bands here: B3 (-111 dBm) B8 (-96 dBm) B20 (-95 dBm)' in x for x in log), log)
+        self.assertFalse((self.d/'run/searching').exists())
+        # never searched, connection in use: no search on its own
+        self.assertEqual(self.steer('latency() { echo 30; }')[1], [])
+
+    def test_bandsteer_link(self):
+        # the band goes away: all bands after about 3 minutes, not sooner
+        world = 'latency() { case "$1" in B8) [ $T -lt 51000 ] && echo 30 || echo -;; *) echo 50;; esac; }'
+        log, cuts, final = self.steer(world, mask='B8', db=self.DB)
+        self.assertEqual((cuts, final), (['all'], 'all'), log)
+        at = int(next(x for x in log if 'no mobile link' in x).split()[0])
+        self.assertTrue(51100 <= at <= 51300, log)
+        # a network that never answers pings is not a lost link
+        self.assertEqual(self.steer('latency() { echo -; }', mask='B8', db=self.DB)[1:], ([], 'B8'))
+
+    def test_bandsteer_parts(self):
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
-        body = src[src.index("badpct()"):src.index("# the connection is in use")]
-        self.shell(body + """
-. ./health.sh
-wanif() { echo ccmni1; }
-get() { echo ipv4; }
-fping() {
-    [ "$1" = -I ] && [ "$2" = ccmni1 ] || return 1
-    awk -v t="$ms" 'BEGIN { printf "target :"; for (i=0;i<40;i++) printf " %s", t; print "" }'
-}
+        body = src[src.index('score() {'):src.index('# mean of the last 6')] + src[src.index('night() {'):src.index('# One check')]
+        (self.d/'ccmni1/statistics/tx_packets').write_text('0')
+        (self.d/'ccmni2/statistics').mkdir(parents=True)
+        for f in ('rx', 'tx'):
+            (self.d/f'ccmni2/statistics/{f}_packets').write_text('900000')
+        self.shell(body.replace('/sys/class/net', str(self.d)) + """
+line() { awk -v t="$1" -v n="$2" -v u="$3" 'BEGIN { printf "1.1.1.1 :"; for (i = 0; i < 40; i++) printf " %s", (i < n ? u : t); print "" }'; }
 set -e
-ms=110; test "$(badpct)" = 100
-ms=10; test "$(badpct)" = 0
-if badpct 1.1.1.1; then exit 1; fi
-ms=-; if badpct; then exit 1; fi
+test "$(line 20 0 | score)" = 20
+test "$(line 20 4 200 | score)" = 110	# 10% slow pings count
+test "$(line 20 4 - | score)" = 160	# lost ones more
+test "$(line 20 1 900 | score)" = 20	# a single one does not
+test "$(line 900 0 | score)" = 300
+if line - 0 | score; then exit 1; fi
+if echo 'fping: error' | score; then exit 1; fi
+tick=1000; hour=14; net=ccmni1; USED_AT=0; P0=0; T0=0; D0=
+wanif() { echo $net; }; mono() { echo $tick; }; date() { echo $hour; }
+set +e
+in_use && exit 1
+tick=1030; echo 1370 > ccmni1/statistics/rx_packets; in_use && exit 2	# 45/s: devices on standby
+tick=1060; echo 3470 > ccmni1/statistics/rx_packets; in_use || exit 3	# 70/s
+tick=1150; in_use || exit 4
+hour=03; in_use && exit 5
+hour=14; tick=1250; in_use && exit 6
+net=ccmni2; tick=1280; in_use && exit 7	# another device has its own counters
+exit 0
 """)
 
     def test_luci_profile(self):

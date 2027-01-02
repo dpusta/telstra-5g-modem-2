@@ -1,49 +1,99 @@
 #!/bin/sh
-# Automatic LTE band selection (off by default; the Cellular page switches it: network.wan.band_steer).
-# Low LTE bands (below 1 GHz: B5, B8, B12-14, B17-20, B26, B28, B29) reach far but carry little and are often congested
-# in the evening, which shows up as lag spikes and packet loss even on an idle link. With band selection on, the router
-# prefers the other bands and falls back to all bands when they don't work:
-#   pref = network.wan.band_mask_pref, or the bands in "all" without the low ones
-#   all  = network.wan.band_mask_all, or what the modem had when band selection was switched on
-# On pref: back to all after 3 minutes without a mobile link, or after 3 laggy checks in a row (5 minutes apart; never for
-# lag alone while the connection is in use). On all: every 30 minutes, when the connection has been quiet for 10
-# minutes, try pref and keep it only if it measures better. A switch restarts the mobile connection (about 30 s), so after
-# each try that was not better the wait doubles, up to 8 hours.
+# Automatic LTE band selection by measured latency (off by default; the Cellular page switches it: network.wan.band_steer).
+# The best 4G band depends on the place and the hour: the modem picks by signal strength and can sit on a band that is
+# strong but congested. So this measures. Choices: every LTE band with a signal here, and "all" (the modem decides).
+# Score of a choice = (median + 95th percentile of the ping times) / 2 in ms, a lost ping counts as 300. Lower is better.
+#   Checks: 40 small pings in 10 s on the current band only, twice a minute (about 300 MB a month). Ignored while a large transfer fills the link: that delay is our own. M = mean of the last 6.
+#   Scores are kept per quarter of the day, because congestion follows the hour.
+# A change of band cuts the connection for about 15-20 s, so:
+#   connection in use: only when really laggy (M >= 60), to a band known to be much better, or else to one not measured in the
+#     last 3 hours. At most one change per 20 minutes; the wait doubles (up to 2 hours) after each one that did not help.
+#   very little traffic (3 minutes long, at night from 2 to 6, router time, only 1 minute): changes freely. Goes to any better band, and measures
+#     all choices that have no score for this part of the day, or one older than a day, in one round. 10 minutes between changes.
+#   Every change is measured. If one made for lag is not better, back to the band before.
+# No mobile link for 3 minutes on a single band: back to all bands.
 #   telstra-bandsteer            run (the service)
 #   telstra-bandsteer --status   JSON for the Cellular page
 #   telstra-bandsteer --enable / --disable
 
-LOW=0x1A0F3890	# bits of the low LTE bands in the first word (bit n-1 = band n)
+RUN=/tmp/telstra/bandsteer; SAVED=/etc/telstra-bandsteer; DB=$RUN/scores
+LAG=60; WEEK=604800
 log() { logger -t bandsteer "$*"; }
 get() { uci -q get network.wan.$1; }
+now() { date +%s; }	# for the ages of scores
+mono() { cut -d. -f1 /proc/uptime; }	# for waiting times: the clock can jump after a start
+part() { local h; h=$(date +%H); echo $(( ${h#0} / 6 )); }
 
 modem_mask() { TELSTRA_WAIT=20 /usr/sbin/telstra-at "AT+EPBSEH?" 2>/dev/null | tr -d '\r"' | sed -n 's/^+EPBSEH: *//p' | tr ',' ' '; }
 valid() { echo "$1" | grep -qE '^[0-9A-Fa-f]{8} [0-9A-Fa-f]{8} [0-9A-Fa-f]{16} [0-9A-Fa-f]{24}$'; }
-without_low() {
-	set -- $1; l=$(echo "$3" | cut -c1-8); h=$(echo "$3" | cut -c9-16)
-	echo "$1 $2 $(printf '%08X' $(( 0x$l & ~LOW & 0xFFFFFFFF )))$h $4"
-}
-# LTE band numbers in a mask, e.g. "1 3 7 20"
+# LTE band numbers in a mask, e.g. "B1 B3 B7 B20" (the low 32 bands come first)
 lte_bands() {
+	local l h b out
 	set -- $1; l=$(echo "$3" | cut -c1-8); h=$(echo "$3" | cut -c9-16); out=""
 	for b in $(seq 1 32); do [ $(( (0x$l >> (b - 1)) & 1 )) = 1 ] && out="$out B$b"; done
 	for b in $(seq 33 64); do [ $(( (0x$h >> (b - 33)) & 1 )) = 1 ] && out="$out B$b"; done
 	echo $out
 }
-masks() {
-	ALL=$(get band_mask_all); PREF=$(get band_mask_pref)
-	[ -n "$PREF" ] || PREF=$(without_low "$ALL")
+# the mask for "all" or one band; 3G and 5G stay as they are in ALL
+mask_of() {
+	local b
+	[ "$1" = all ] && { echo "$ALL"; return; }
+	b=${1#B}; set -- $ALL
+	if [ "$b" -le 32 ]; then echo "$1 $2 $(printf '%08X' $((1 << (b - 1))))00000000 $4"
+	else echo "$1 $2 00000000$(printf '%08X' $((1 << (b - 33)))) $4"; fi
+}
+# all, B8, ... or "other" (a mask with several bands that somebody set by hand)
+cur() {
+	local m
+	m=$(get band_mask); [ -n "$m" ] && [ "$m" != "$ALL" ] || { echo all; return; }
+	set -- $(lte_bands "$m"); [ $# = 1 ] && echo "$1" || echo other
+}
+
+# --- what we know: lines "name part score time" and, for the signal found in the last search, "name s dBm time"
+put() { # name, part or s, value
+	awk -v n="$1" -v p="$2" '!($1 == n && $2 == p)' $DB > $DB.new 2>/dev/null; echo "$1 $2 $3 $(now)" >> $DB.new; mv $DB.new $DB
+}
+save() { cmp -s $DB $SAVED || { cp $DB $SAVED.new && mv $SAVED.new $SAVED; }; }
+# "name score age fresh" per choice other than the current one; best first, then the ones without a score ("-"), strongest first. fresh = measured
+# in this part of the day within a week; else the newest score from another part counts as an estimate.
+choices() {
+	awk -v cur="$1" -v p="$(part)" -v t="$(now)" -v week=$WEEK '
+		NF != 4 { next }
+		$2 == "s" { sig[$1] = $3; next }
+		{ age = t - $4; if (age < 0) age = 0; if (age > week) next
+		  if ($2 == p) { s[$1] = $3; a[$1] = age; f[$1] = 1 }
+		  else if (!f[$1] && (!($1 in a) || age < a[$1])) { s[$1] = $3; a[$1] = age } }
+		END { sig["all"] = 0
+			for (n in sig) if (n != cur && sig[n] != "none")
+				print n, (n in s ? s[n] : "-"), (n in a ? a[n] : week), f[n] + 0, (n in s ? s[n] : 1000 - sig[n]) }' $DB | sort -k5,5n -k1,1 | cut -d' ' -f1-4
+}
+# Prints "target reason" when the band should change, or "round name..." to measure these. $1 current, $2 M, $3 in use (0/1)
+decide() {
+	choices "$1" | awk -v m="$2" -v use="$3" -v lag=$LAG '
+		$2 != "-" && $2 < 300 && best == "" { best = $1; bs = $2 }
+		$2 == "-" && new == "" { new = $1 }
+		$2 != "-" && $2 < 300 && $2 * 2 < m * 3 && $3 >= 10800 && again == "" { again = $1 }
+		$2 == "-" || !$4 || ($3 >= 86400 && $2 < m * 2) { round = round " " $1 }
+		END {
+			if (use) {
+				if (m < lag) exit
+				if (best != "" && bs * 10 <= m * 6) print best, "better"
+				else if (new != "") print new, "untested"
+				else if (again != "") print again, "retry"
+			} else if (round != "") print "round" round
+			else if (best != "" && bs * 20 <= m * 17 && m - bs >= 5) print best, "better"
+		}'
 }
 
 case "$1" in
 --enable)
 	all=$(get band_mask_all); valid "$all" || all=$(get band_mask); valid "$all" || all=$(modem_mask)
 	valid "$all" || { echo '{"ok":false,"error":"could not read the modem bands"}'; exit 0; }
-	pref=$(get band_mask_pref); [ -n "$pref" ] || pref=$(without_low "$all")
-	[ "$pref" = "$all" ] && { echo '{"ok":false,"error":"no low bands to avoid: the modem already uses only higher bands"}'; exit 0; }
+	case "$(lte_bands "$all")" in *' '*) ;; *) echo '{"ok":false,"error":"the modem has only one 4G band to use"}'; exit 0 ;; esac
 	uci set network.wan.band_mask_all="$all"; uci set network.wan.band_steer=1; uci commit network
-	/etc/init.d/telstra-bandsteer enable; /etc/init.d/telstra-bandsteer restart
-	log "switched on (prefers: $(lte_bands "$pref"))"; echo '{"ok":true}'; exit 0 ;;
+	mkdir -p $RUN; [ -s $SAVED ] || touch $RUN/search	# asked for now: search at once, not when the connection is quiet
+	/etc/init.d/telstra-bandsteer enable; /etc/init.d/telstra-bandsteer restart 2>/dev/null
+	log "switched on"; echo '{"ok":true}'; exit 0 ;;
 --disable)
 	uci set network.wan.band_steer=0; /etc/init.d/telstra-bandsteer stop
 	all=$(get band_mask_all)
@@ -53,21 +103,21 @@ case "$1" in
 	else uci commit network; log "switched off"; fi
 	echo '{"ok":true}'; exit 0 ;;
 --status)
-	masks; cur=$(get band_mask)
-	using=all; [ "$(get band_steer)" = 1 ] && valid "$PREF" && [ "$cur" = "$PREF" ] && using=pref
-	printf '{"enabled":%s,"running":%s,"using":"%s","pref":"%s","all":"%s","log":[' \
-		"$([ "$(get band_steer)" = 1 ] && echo true || echo false)" \
-		"$(pgrep -f 'telstra-bandsteer$' > /dev/null && echo true || echo false)" "$using" \
-		"$(valid "$PREF" && lte_bands "$PREF")" "$(valid "$ALL" && lte_bands "$ALL")"
+	ALL=$(get band_mask_all); on=false; using=all; db=$DB; [ -s $DB ] || db=$SAVED
+	[ "$(get band_steer)" = 1 ] && { on=true; using=$(cur); }
+	printf '{"enabled":%s,"running":%s,"using":"%s","all":"%s","scores":[' $on \
+		"$(pgrep -f 'telstra-bandsteer$' > /dev/null && echo true || echo false)" "$using" "$(valid "$ALL" && lte_bands "$ALL")"
+	[ -s $db ] && { DB=$db; choices ""; } | awk '$1 ~ /^(all|B[0-9]+)$/ && $2 ~ /^[0-9]+$/ { printf "%s{\"name\":\"%s\",\"ms\":%d,\"fresh\":%s}", (n++ ? "," : ""), $1, $2, ($4 ? "true" : "false") }'
+	printf '],"log":['
 	logread -e bandsteer 2>/dev/null | awk '$7 == "bandsteer:"' | tail -n 5 | awk '{ gsub(/[[:cntrl:]]/, " "); t = substr($0, 5, 15); sub(/^.*bandsteer[^:]*: /, ""); gsub(/["\\]/, ""); printf "%s\"%s %s\"", (NR > 1 ? "," : ""), t, $0 }'
 	echo ']}'; exit 0 ;;
 esac
 
 [ "$(get band_steer)" = 1 ] || { echo "band selection is off"; exit 0; }
-masks
-valid "$ALL" && valid "$PREF" && [ "$PREF" != "$ALL" ] || { log "no usable band masks; not running"; exit 0; }
+ALL=$(get band_mask_all)
+valid "$ALL" || { log "no usable band mask; not running"; exit 0; }
+mkdir -p $RUN; [ -s $DB ] || cp $SAVED $DB 2>/dev/null || : > $DB
 
-cur() { [ "$(get band_mask)" = "$PREF" ] && echo pref || echo all; }
 wanif() { ubus call network.interface.wan status 2>/dev/null | jsonfilter -e @.l3_device 2>/dev/null; }
 . /usr/libexec/telstra/health.sh
 up() {
@@ -76,80 +126,149 @@ up() {
 	[ -n "$dev" ] && telstra_reachable "$dev" "$(get pdptype)" "$(get probe_target)" || return 1
 	probe_seen=1
 }
-
 link_lost() {
 	local dev
 	dev=$(wanif)
 	[ -z "$dev" ] || telstra_link_lost "$dev" "$(get pdptype)"
 }
 
-# Measure only a responding destination on this uplink. Blocked ICMP
-# targets are not evidence of congestion. Roll back an inconclusive trial.
-badpct() {
-	local dev family target
-	dev=$(wanif)
-	family=$(get pdptype)
-	[ -n "$dev" ] && telstra_reachable "$dev" "$family" "$(get probe_target)" || return 1
-	target=${1:-$telstra_probe}
-	[ "$target" = "$telstra_probe" ] || return 1
-	fping -I "$dev" -C 40 -p 250 -t 1000 -q "$target" 2>&1 | awk '
-		$2 == ":" { for (i=3; i<=NF; i++) { t++; if ($i=="-") missing++; if ($i=="-" || $i+0>100) b++ } }
-		END { if (t!=40 || missing==40) exit 1; print int(b*100/t) }'
+night() { local h; h=$(date +%H); [ "$h" -ge 2 ] && [ "$h" -lt 6 ]; }
+# The connection counts as in use from 60 packets/s (both ways together) since the last look until 3 minutes later (1 at night).
+# Games and calls send a steady 30-60 each way. 15 devices on standby were measured at 25-60 together, all night long.
+USED_AT=0; P0=0; T0=0; D0=''
+in_use() {
+	local dev s p t hold=180
+	night && hold=60
+	dev=$(wanif); t=$(mono); s=/sys/class/net/$dev/statistics
+	if [ -n "$dev" ] && p=$(( $(cat $s/rx_packets) + $(cat $s/tx_packets) )); then
+		[ "$dev" = "$D0" ] && [ "$t" -gt "$T0" ] && [ $(( (p - P0) / (t - T0) )) -ge 60 ] && USED_AT=$t
+		P0=$p; T0=$t; D0=$dev
+	fi
+	[ $((t - USED_AT)) -lt $hold ]
 }
-
-# the connection is in use (a game, a call, a video, a download): 50 packets/s or more over 5 s.
-# An idle home stays well below that; games send a steady 30-60 packets/s each way.
-USED_AT=0
-sample() {
-	i=$(wanif); [ -n "$i" ] || return 0; s=/sys/class/net/$i/statistics
-	a=$(( $(cat $s/rx_packets) + $(cat $s/tx_packets) )); sleep 5; b=$(( $(cat $s/rx_packets) + $(cat $s/tx_packets) ))
-	[ $(( (b - a) / 5 )) -ge 50 ] && USED_AT=$(date +%s)
+# One check: sets S (the score). Returns 1 without an answer, 2 when our own traffic filled the link.
+check() {
+	local dev s r t
+	S=''; dev=$(wanif); [ -n "$dev" ] && [ -n "$telstra_probe" ] || return 1
+	s=/sys/class/net/$dev/statistics
+	r=$(cat $s/rx_bytes) t=$(cat $s/tx_bytes)
+	S=$(fping -I "$dev" -b 12 -C 40 -p 250 -t 1000 -q "$telstra_probe" 2>&1 | score)
+	r=$(( $(cat $s/rx_bytes) - r )) t=$(( $(cat $s/tx_bytes) - t ))
+	[ -n "$S" ] || return 1
+	[ $r -le 10000000 ] && [ $t -le 2500000 ] || return 2	# 8 and 2 Mbit/s over the 10 s
 }
-in_use() { [ $(( $(date +%s) - USED_AT )) -lt 600 ]; }	# in use at any time in the last 10 minutes
+score() {
+	awk '$2 == ":" { for (i = 3; i <= NF; i++) { v = $i == "-" ? 300 : $i + 0; if ($i != "-") ok++; if (v > 300) v = 300
+			for (j = n++; j > 0 && a[j] > v; j--) a[j + 1] = a[j]; a[j + 1] = v } }
+		END { if (n != 40 || !ok) exit 1; printf "%d\n", (a[20] + a[38]) / 2 + .5 }'
+}
+# mean of the last 6 checks, once there are 6
+add() { W=$(echo "$W $1" | awk '{ for (i = (NF > 6 ? NF - 5 : 1); i <= NF; i++) printf "%s ", $i }'); }
+mean() { echo "$W" | awk 'NF < 6 { exit 1 } { for (i = 1; i <= NF; i++) s += $i; printf "%d\n", s / NF + .5 }'; }
 
-switch() {
-	m=$PREF; [ "$1" = all ] && m=$ALL
-	log "using $1 bands ($(lte_bands "$m")): $2"
+switch() { # name: returns 1 if there is no internet on it within a minute
+	local m n
+	m=$(mask_of "$1")
 	uci set network.wan.band_mask="$m"; uci commit network
 	TELSTRA_WAIT=60 /usr/sbin/telstra-bands $m > /dev/null || log "telstra-bands failed"
-	probe_seen=0; down=0
-	ifup wan
-	n=0; until up || [ $n -ge 18 ]; do sleep 5; n=$((n + 1)); done
+	probe_seen=0; down=0; W=''
+	ifup wan; sleep 5
+	n=0; until up; do n=$((n + 1)); [ $n -lt 12 ] || return 1; sleep 5; done
+}
+# mean of 3 checks on the new band, in A
+try() {
+	local n c a
+	A=''; sleep 5; n=0; c=0; a=0
+	while [ $n -lt 6 ] && [ $c -lt 3 ]; do n=$((n + 1)); check && { c=$((c + 1)); a=$((a + S)); }; done
+	[ $c = 3 ] && A=$((a / 3))
+}
+move() { # target, reason, M: change, measure, and go back unless it is better. Returns 1 if it went back.
+	local from
+	from=$(cur); [ "$from" = other ] && from=all
+	log "trying $1 ($2); $from: $3 ms"
+	put "$from" "$(part)" "$3"
+	if switch "$1"; then
+		try
+		[ -n "$A" ] && put "$1" "$(part)" "$A"
+		if [ -n "$A" ] && [ "$A" -lt "$3" ]; then log "using $1: $A ms (before: $3 ms)"; save; return 0; fi
+		[ -z "$A" ] && { log "using $1 (could not measure it yet)"; save; return 0; }
+		log "$1 is not better ($A ms); back to $from"
+	else
+		put "$1" "$(part)" 300; log "$1: no internet; back to $from"
+	fi
+	save; switch "$from" || { [ "$from" = all ] || { log "$from: no internet either; all bands"; switch all; }; }
+	return 1
 }
 
-log "running (prefers: $(lte_bands "$PREF"); now on $(cur) bands)"
-# first try of the preferred bands 2 minutes after start (when on all bands)
-down=0; badrun=0; last_try=$(( $(date +%s) - 1680 )); last_check=0; probe_seen=0; wait=1800
-while sleep 25; do
-	sample
+# Measure each of these, then use the best. Stops early when somebody starts using the connection, but not at night: devices that
+# reconnect after a change look the same, and stopping after every band would mean more cuts, not fewer.
+round() {
+	local c
+	for c in "$@"; do
+		if switch $c; then try; [ -n "$A" ] && { put $c "$(part)" "$A"; log "$c: $A ms"; }
+		else put $c "$(part)" 300; log "$c: no internet"; fi
+		[ -n "$ASKED" ] || night || ! in_use || { log "connection in use again: measuring the others later"; break; }
+	done
+	set -- $(choices ''); c=all; case "$2" in ''|-|300) ;; *) c=$1 ;; esac
+	log "using $c"; [ "$(cur)" = "$c" ] && [ "$probe_seen" = 1 ] || switch $c || { [ $c = all ] || switch all; }
+	save
+}
+
+sig() { TELSTRA_WAIT=5 /usr/sbin/telstra-at AT+ECSQ 2>/dev/null | tr -d '\r' | sed -n 's/^+ECSQ: *//p' | awk -F, '$8 == 4096 && $7 < 0 && $7 > -600 { print "B" $10, int($7 / 4) }'; }
+# Which bands have a signal here? Takes up to 15 s per band without internet. Then measure each of them and use the best.
+# wan is down meanwhile: its own reconnects would set the saved bands again. $RUN/searching: if this ends early, the service
+# (at the next start, or /etc/init.d/telstra-bandsteer when stopped) brings wan back up.
+search() {
+	local found c n d
+	log "looking for 4G bands (no internet for a few minutes)"; found=''; ASKED=; [ -e $RUN/search ] && ASKED=1; rm -f $RUN/search
+	touch $RUN/searching; ifdown wan; sleep 2
+	for c in $(lte_bands "$ALL"); do
+		TELSTRA_WAIT=20 /usr/sbin/telstra-bands $(mask_of $c) > /dev/null || continue
+		n=0; d=none
+		while [ $n -lt 5 ]; do
+			sleep 3; n=$((n + 1)); set -- $(sig)
+			[ "$1" = "$c" ] && [ "$2" -ge -116 ] && { d=$2; found="$found $c ($2 dBm)"; break; }
+		done
+		put $c s $d
+	done
+	rm -f $RUN/searching; log "4G bands here:${found:- none}"
+	round all $(awk '$2 == "s" && $3 != "none" { print $1 }' $DB); ASKED=
+}
+searched() { awk -v t="$(now)" '$2 == "s" && t - $4 < 30 * 86400 { f = 1 } END { exit !f }' $DB; }
+
+[ -e $RUN/searching ] && { rm -f $RUN/searching; ifup wan; }
+log "running (now on $(cur), choices: $(choices '' | awk '{ printf "%s%s %s", (n++ ? ", " : ""), $1, ($2 == "-" ? "not measured" : $2 " ms") }'))"
+down=0; probe_seen=0; W=''; gap=1200; telstra_probe=''
+ASKED=
+USED_AT=$(mono); last=$USED_AT; saved=$USED_AT
+while sleep 15; do
 	if ! up; then
-		badrun=0
+		W=''
 		[ "$probe_seen" = 1 ] || link_lost || { down=0; continue; }
 		down=$((down + 1))
-		if [ $down -ge 6 ] && [ "$(cur)" = pref ]; then switch all "no mobile link for 3 minutes"; down=0; badrun=0; last_try=$(date +%s); fi
+		if [ $down -ge 6 ] && [ "$(cur)" != all ]; then
+			log "no mobile link for 3 minutes; all bands"; put "$(cur)" "$(part)" 300; save; switch all; last=$(mono)
+		elif [ $down -lt 6 ]; then sleep 10; fi
 		continue
 	fi
-	down=0; now=$(date +%s)
-
-	if [ "$(cur)" = pref ]; then
-		[ $((now - last_check)) -ge 300 ] || continue; last_check=$now
-		b=$(badpct) || { badrun=0; continue; }
-		if [ "$b" -gt 10 ]; then badrun=$((badrun + 1)); log "preferred bands laggy: ${b}% of pings lost or over 100 ms ($badrun/3)"; else badrun=0; fi
-		# never cut the connection for lag alone while it is in use
-		[ $badrun -ge 3 ] && ! in_use && { switch all "laggy (${b}%)"; badrun=0; last_try=$(date +%s); }
-	else
-		[ $((now - last_try)) -ge $wait ] || continue
-		in_use && continue
-		last_try=$now; up || continue
-		probe=$telstra_probe
-		before=$(badpct "$probe") || continue
-		switch pref "trying them (all bands: ${before}% of pings lost or over 100 ms)"
-		sleep 20; after=$(badpct "$probe") || { switch all "measurement unavailable"; continue; }
-		if up && { [ "$after" -lt "$before" ] || [ "$after" -le 2 ]; }; then log "keeping preferred bands (${after}% vs ${before}%)"; wait=1800
-		else
-			wait=$((wait * 2)); [ $wait -le 28800 ] || wait=28800
-			switch all "preferred bands were not better (${after}% vs ${before}%); next try in $((wait / 60)) minutes at the earliest"
-		fi
-		last_check=$(date +%s)
-	fi
+	down=0
+	[ -e $RUN/search ] && { search; last=$(mono); continue; }
+	in_use && use=1 || use=0
+	t=$(mono)
+	if [ $use = 0 ] && ! searched && [ $((t - last)) -ge 600 ]; then search; last=$(mono); continue; fi
+	check && add "$S" || continue
+	M=$(mean) || continue
+	c=$(cur); [ "$c" = other ] || put "$c" "$(part)" "$M"
+	[ $((t - saved)) -ge 21600 ] && { save; saved=$t; }
+	need=600; [ $use = 1 ] && need=$gap
+	[ $((t - last)) -ge $need ] || continue
+	set -- $(decide "$c" "$M" $use)
+	case "$1" in
+		'') continue ;;
+		round) shift; log "little traffic: measuring $* (now $c: $M ms)"; round "$@" ;;
+		*)
+			if move "$1" "$2" "$M"; then gap=1200
+			elif [ $use = 1 ]; then gap=$((gap * 2)); [ $gap -le 7200 ] || gap=7200; fi ;;
+	esac
+	last=$(mono)
 done
