@@ -8,6 +8,39 @@ import unittest
 
 
 class Emmc(unittest.TestCase):
+    def test_exported_roots(self):
+        scripts = Path(__file__).resolve().parents[1] / 'kernel-port/scripts'
+        script = (scripts / 'export-openwrt.sh').read_text()
+        export = script[script.index('case ${LK_SLOT_ROOT'):script.index('"$objcopy"')]
+        fixture = """/dts-v1/;
+        / {
+            chosen { bootargs = "rdinit=/init"; };
+            soc { mmc@11230000 { mmc-hs200-1_8v; mmc-hs400-1_8v; hs400-ds-delay = <1>; }; };
+        };"""
+        with tempfile.TemporaryDirectory() as tmp:
+            dt = Path(tmp) / 'test.dtb'
+            subprocess.run(['dtc', '-q', '-I', 'dts', '-O', 'dtb', '-o', dt],
+                           input=fixture, text=True, check=True)
+            env = dict(os.environ, stage=tmp, dt=dt.name)
+            env.pop('LK_SLOT_ROOT', None)
+            original = None
+            for mode in (None, '1', '0'):
+                if mode is not None:
+                    env['LK_SLOT_ROOT'] = mode
+                subprocess.run(['bash', '-euc', export], env=env, check=True)
+                for path in (dt, Path(tmp)/'test-safe-emmc.dtb'):
+                    args = subprocess.check_output(['fdtget', '-t', 's', path, '/chosen', 'bootargs'],
+                                                   text=True).split()
+                    if original is None:
+                        original = args
+                        self.assertIn('root=/dev/mmcblk0p28', args)
+                    expected = ['root=/dev/mmcblk0p32' if mode == '1' and arg == 'root=/dev/mmcblk0p28'
+                                else arg for arg in original]
+                    self.assertEqual(args, expected)
+            env['LK_SLOT_ROOT'] = 'invalid'
+            self.assertNotEqual(subprocess.run(['bash', '-euc', export], env=env,
+                                               capture_output=True).returncode, 0)
+
     def test_bus_modes(self):
         tree = Path(__file__).resolve().parents[1] / 'kernel-port/backport'
         dts = (tree / 'arch/arm64/boot/dts/mediatek/mt6890-meteor2.dts').read_text()

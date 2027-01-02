@@ -24,8 +24,14 @@ cp certs/signing_key.x509 "$stage/"	# the public certificate; the private key st
 # LK appends ramoops.mem_address for its own zone, but overwrites that zone at every start with an old copy from
 # expdb. ramoops.mem_name wins over it and uses memory that LK leaves alone.
 # The 16M alignment keeps the address the same at every start. ECC repairs bits that DRAM loses in a hard reset.
-# LK preserves /chosen. Boot via the slot A guard, never the bring-up initramfs.
-args='console=ttyS0,921600n1 loglevel=5 root=/dev/mmcblk0p28 rootfstype=squashfs rootwait ro init=/etc/preinit panic=10 ramoops.ftrace_size=4096 ramoops.record_size=4096 reserve_mem=1M:16M:crashlog ramoops.mem_name=crashlog ramoops.ecc=1 clk_ignore_unused pd_ignore_unused log_buf_len=1M'
+# The stock Meteor2 eMMC LK rewrites this placeholder to p28 or p41.
+# Keep the fixed slot A root by default. p32 itself is not a rootfs.
+case ${LK_SLOT_ROOT-0} in
+    0) root=/dev/mmcblk0p28 ;;
+    1) root=/dev/mmcblk0p32 ;;
+    *) echo "LK_SLOT_ROOT must be 0 or 1" >&2; exit 1 ;;
+esac
+args="console=ttyS0,921600n1 loglevel=5 root=$root rootfstype=squashfs rootwait ro init=/etc/preinit panic=10 ramoops.ftrace_size=4096 ramoops.record_size=4096 reserve_mem=1M:16M:crashlog ramoops.mem_name=crashlog ramoops.ecc=1 clk_ignore_unused pd_ignore_unused log_buf_len=1M"
 fdtput -t s "$stage/$dt" /chosen bootargs "$args"
 test "$(fdtget -t s "$stage/$dt" /chosen bootargs)" = "$args"
 # The same board with eMMC at 52 MHz, for chips that cannot run HS200/HS400

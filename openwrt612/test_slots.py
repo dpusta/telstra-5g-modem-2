@@ -113,6 +113,7 @@ class Router(unittest.TestCase):
         self.part(39).write_bytes(self.stock)
         self.env = {**os.environ, 'W': str(w), 'PATH': f'{w}/bin:' + os.environ['PATH'],
                     'DD': subprocess.check_output(['sh', '-c', 'command -v dd'], text=True).strip()}
+        self.env.pop('LK_SLOT_ROOT', None)
         self.start(COMMITTED)
 
     def part(self, n):
@@ -250,6 +251,22 @@ class SlotB(Router):
 
     def unchanged_a(self):
         self.assertEqual((self.part(26).read_bytes(), self.part(28).read_bytes()), (self.old, b'hsqs stock a'))
+
+    def test_shared_boot_image_requires_opt_in(self):
+        pair = runpy.run_path(str(Path(__file__).with_name('test_pair.py')))
+        shared = pair['image'](pair['ARGS'].replace('p28', 'p32')) + b'END'
+        path = self.w/'mac/shared.img'
+        path.write_bytes(shared)
+        path.with_suffix('.img.sha256').write_text(hashlib.sha256(shared).hexdigest() + '\n')
+        self.b('b-install', False, path.name)
+        self.b('b-install', False, path.name, LK_SLOT_ROOT='invalid')
+        self.b('b-install', False, 'boot-a.img', LK_SLOT_ROOT='1')
+        self.assertEqual((self.writes(), self.record()), ([], self.STOCK))
+        self.b('b-install', boot=path.name, LK_SLOT_ROOT='1')
+        self.assertEqual(self.part(39).read_bytes(), shared)
+        self.b('b-trial', boot=path.name, LK_SLOT_ROOT='1')
+        self.assertEqual((self.slot(), self.record()), ('b', self.TRIAL))
+        self.unchanged_a()
 
     def test_install_trial_commit_back(self):
         self.b('b-install')

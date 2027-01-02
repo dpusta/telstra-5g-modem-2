@@ -4,7 +4,9 @@ Build a clean slot A rootfs for Linux 6.12.122. Leave the recovery slot intact.
 
 * Kernel: `kernel-port`, `PROFILE=openwrt` (netboot hardware set + squashfs/overlay + `nftables` / Software Flow Offload,
   `fq_codel`/CAKE/HTB/IFB/BBR, built-in 802.1Q, WireGuard + NEON ChaCha20/Poly1305, hardening + `MODULE_SIG_FORCE=y`; no
-  built-in bring-up system; `root=/dev/mmcblk0p28` via the DT bootargs). Signed like the test images.
+  built-in bring-up system). The default DT bootargs use `root=/dev/mmcblk0p28`. See the
+  [shared boot image option](../README.md#optional-shared-boot-image-for-the-stock-meteor2-emmc-lk)
+  for boards with the stock eMMC LK.
 * System: `openwrt612/build-mac.sh <image 8 root OR raw telstra-image8-PRIVATE.img> <n>` → `out/telstra-owrt612-<n>-PRIVATE.img` (256 MiB raw for
   rootfs_a) + `out/telstra-owrt612-<n>-upgrade-PRIVATE.bin` (LuCI/sysupgrade archive). Official signed OpenWrt 25.12.7
   packages (`luci` with `luci-app-package-manager`, `urandom-seed`, `firewall4`, `nftables-json`, `miniupnpd-nftables`, `procd-seccomp`, `procd-ujail`, `wireguard-tools`,
