@@ -34,6 +34,7 @@ if [ "${PROFILE:-}" = openwrt ]; then
             patch --batch --fuzz=0 -p1 -d /k/linux
     fi
     (cd /k/linux && sha256sum -c /p/scripts/mt6890-ppe.inputs &&
+        patch --batch --fuzz=0 -p1 < /p/scripts/mtk-wdt-restart.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-ppe.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wed.patch &&
         patch --batch --fuzz=0 -p1 < /p/scripts/mt6890-wo.patch &&
