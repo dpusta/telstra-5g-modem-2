@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 w = Path(os.environ['W']); misc = w/'dev/mmcblk0p1'
 for f in (w/'tmp').glob('*'): f.unlink()
+marks = (w/'marks').exists()
 for _ in range(9):
     d = bytearray(misc.read_bytes()); a, b = 2056, 2060
     slot, other, name = (a, b, 'a') if d[a] > d[b] else (b, a, 'b')
@@ -42,6 +43,7 @@ for _ in range(9):
     if b'BROKEN' in kernel or not kernel.endswith(b'END'): continue
     (w/'cmdline').write_text(f"x bootslot={name} root=/dev/mmcblk0p{28 if name == 'a' else 41}\n")
     if (w/'healthy').exists(): (w/'tmp/bootguard.ok').touch()
+    if marks and name == 'b': d[slot+2] = 1; misc.write_bytes(d)
     break
 else:
     (w/'dead').touch()
@@ -50,6 +52,12 @@ else:
 TOOLS = {
     'ssh': SSH, 'reboot': REBOOT,
     'sleep': '#!/bin/sh\nexit 0\n',
+    # slot B's system: a stock one has the start script that marks the running slot
+    'mount': '''#!/bin/sh
+[ "$*" = "-t squashfs -o ro $W/dev/mmcblk0p41 $W/tmp/slotb" ] && ! grep -q UNREADABLE "$W/dev/mmcblk0p41" || exit 1
+mkdir -p "$W/tmp/slotb/etc/rc.d"; grep -q zmtk "$W/dev/mmcblk0p41" && ln -s ../init.d/x "$W/tmp/slotb/etc/rc.d/S99zmtk_boot_done"; exit 0
+''',
+    'umount': '#!/bin/sh\nrm -r "$1/etc"\n',
     'ping': '#!/bin/sh\n[ -e "$W/down" ] && { rm "$W/down"; exit 1; }\n/bin/sleep 0.05\n',
     # macOS zcat only reads .Z files
     'zcat': '#!/bin/sh\nexec gzip -dc "$@"\n',
@@ -383,6 +391,17 @@ class SlotB(Router):
         for step in ('b-install', 'b-trial', 'b-restore', 'prepare', 'kernel', 'live'):
             self.assertIn('image or its .sha256 missing', self.step(step, ok=False, image='-', cwd=self.w))
         self.assertEqual(self.writes(), [])
+
+    def test_fallback_test_refuses_a_stock_slot_b(self):
+        for system, message in ((b'hsqs zmtk', 'holds a stock system'), (b'hsqs UNREADABLE', 'could not read')):
+            self.part(41).write_bytes(system)
+            self.assertIn(message, self.step('b-test', ok=False))
+            self.assertEqual((self.writes(), self.record(), list((self.w/'tmp').glob('slotb'))), ([], self.STOCK, []))
+
+    def test_fallback_test_when_slot_b_marks_itself(self):
+        (self.w/'marks').touch()
+        self.assertIn('no automatic return', self.step('b-test', ok=False))
+        self.assertEqual((self.slot(), self.record()), ('a', self.STOCK))
 
     def test_fallback_test_with_a_dead_slot_b(self):
         self.part(39).write_bytes(b'ANDROID!BROKEN')
