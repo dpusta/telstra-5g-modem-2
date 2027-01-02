@@ -48,7 +48,10 @@ def checked(path, mib):
 BOOT = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'kernel/make-boot.py'))
 
 
-def check_tree(boot):
+ROOTS = {'a': '/dev/mmcblk0p28', 'b': '/dev/mmcblk0p41'}
+
+
+def check_tree(boot, slot='a'):
     """Check the DTB actually selected by LK, not strings in unused padding."""
     try:
         table = BOOT['parse'](boot)['dtb']
@@ -64,13 +67,13 @@ def check_tree(boot):
         args = raw[:-1].decode('ascii').split()
     except (KeyError, ValueError, IndexError, struct.error) as error:
         raise SystemExit('Malformed boot device tree') from error
-    for name, value in (('root', '/dev/mmcblk0p28'), ('rootfstype', 'squashfs'),
+    for name, value in (('root', ROOTS[slot]), ('rootfstype', 'squashfs'),
                         ('init', '/etc/preinit'), ('panic', '10')):
         require([arg for arg in args if arg.partition('=')[0] == name] == [name + '=' + value],
-                'Wrong or duplicate boot argument: ' + name)
+                f'Wrong or duplicate boot argument for slot {slot.upper()}: {name}')
     require('rootwait' in args and 'ro' in args and 'rw' not in args and '--' not in args
             and not any(arg.partition('=')[0] in ('rdinit', 'meteor2_ramlog') for arg in args),
-            'Expected read-only slot A boot without bring-up options')
+            'Expected read-only boot without bring-up options')
 
 
 def native_image(kernel, source):
@@ -85,9 +88,17 @@ def native_image(kernel, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('boot', 'rootfs', 'notes'):
-        parser.add_argument(name, type=Path)
+    parser.add_argument('--slot', choices=ROOTS, default='a', help='the slot the boot image is for (default: a)')
+    parser.add_argument('--boot-only', action='store_true', help='only check the device tree of the boot image')
+    parser.add_argument('boot', type=Path)
+    for name in ('rootfs', 'notes'):
+        parser.add_argument(name, type=Path, nargs='?')
     args = parser.parse_args()
+    if args.boot_only:
+        check_tree(args.boot.read_bytes(), args.slot)
+        return
+    if not args.notes:
+        parser.error('rootfs and notes are required')
     checked(args.boot, 32)
     checked(args.rootfs, 256)
     boot = args.boot.read_bytes()
@@ -95,7 +106,7 @@ def main():
     require(boot[:8] == b'ANDROID!' and address == 0x40080000 and not ramdisk
             and struct.unpack_from('<II', boot, 36) == (2048, 2)
             and 0 < size < len(boot) - 2048, 'Unexpected boot header')
-    check_tree(boot)
+    check_tree(boot, args.slot)
     with gzip.GzipFile(fileobj=io.BytesIO(boot[2048:2048 + size])) as stream:
         kernel = stream.read(40 * 1024**2 + 1)
     require(len(kernel) <= 40 * 1024**2 and kernel[56:60] == b'ARMd'

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Trial start of slot A (A/B "try boot"), run from a Mac or Linux PC. Slot B stays the fallback.
-#   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|observe|back|to-a|live|...]   TRIES=1..3 (default 3; 1 for live, owrt, to-a)   DRYRUN=1: checks + upload only
+#   usage: slotA-trial-mac.sh <raw image for rootfs_a> [prepare|trial|observe|back|to-a|live|...]   TRIES=1..3 (default 3; 1 for live, owrt, to-a, b-*)   DRYRUN=1: checks + upload only
 #   prepare: write the image to rootfs_a (p28) and verify it (slot B and misc untouched)
 #   trial:   set misc like the SDK's own "set_bootctrl a" (A: priority 15, TRIES tries (default 3), success 0, byte 11 = 0;
 #            B unchanged but priority 14), restart, and check that the router runs from p28 (bootslot=a)
@@ -17,6 +17,15 @@
 #            kernel (BOOT=its boot image), TRIES=1 trial (it restarts itself after 10 minutes; the preloader then falls
 #            back to B), pstore, back, kernel-restore
 #   back:    write the original misc bytes (A 0e 02 01 01, B 0f 02 01 01), restart, and check it runs from p41 again
+# For a router that runs from slot A and keeps it (slot B gets the new system, slot A stays the fallback):
+#   b-install: BOOT=<boot image made with make-boot.py --slot-b>: save boot_b and rootfs_b on this computer, switch slot B
+#            off in misc, write both and verify them. Nothing of slot A is written and the router does not restart
+#   b-trial: one counted try of slot B with slot A (successful) as the fallback, restart, report
+#   b-commit: on slot B, after its start guard confirmed a healthy start: mark slot B successful, slot A stays the fallback
+#   b-back:  from slot B: make slot A the first choice again and restart into it
+#   b-test:  prove the fallback without writing any system: one counted start of whatever slot B holds now, a second
+#            restart, and the router must be back on slot A by itself. Then the record from before is written back
+#   SSH_AUTH_B: how to log in to slot B (b-trial: default no password, as a fresh OpenWrt; b-test: default SSH_AUTH)
 # Record at misc 0x800 (preloader code, both preloaders): magic "\0AB0", 4 bytes, then per slot (A at +8, B at +12):
 # priority, tries, success, (byte read by no slot function). success=1: no counting. Normal start with success=0: tries>0 ->
 # tries-1; tries=0 -> that slot gets priority 0, the other 15, and the preloader switches. Crash restarts count as abnormal
@@ -25,8 +34,8 @@ set -u; I=$1; STEP=${2:-prepare}; R=192.168.1.1; OUT=$(dirname "$I")/slotA-resul
 say(){ echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/summary.txt"; }; stop(){ say "STOPPED: $*"; exit 1; }
 # SSH_AUTH: how to log in (default: no password, as a fresh OpenWrt); e.g. SSH_AUTH="-i ~/.ssh/router_key" for a key
 S(){ timeout ${T:-120} ssh -q -F /dev/null ${SSH_AUTH:--o PubkeyAuthentication=no -o PreferredAuthentications=none} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=6 root@$R "$@" 2>/dev/null; }
-# live, owrt and to-a restart by themselves: one counted try, unless TRIES says otherwise
-case $STEP in live|owrt|to-a) TRIES=${TRIES:-1};; *) TRIES=${TRIES:-3};; esac; case $TRIES in 1|2|3) ;; *) echo "TRIES must be 1-3"; exit 1;; esac
+# live, owrt, to-a and the slot B steps restart by themselves: one counted try, unless TRIES says otherwise
+case $STEP in live|owrt|to-a|b-*) TRIES=${TRIES:-1};; *) TRIES=${TRIES:-3};; esac; case $TRIES in 1|2|3) ;; *) echo "TRIES must be 1-3"; exit 1;; esac
 slot(){ printf '%02x%02x%02x%02x' "$1" "$2" "$3" "$4"; }   # priority tries success byte11
 SLOTS_ORIG=$(slot 14 2 1 1)$(slot 15 2 1 1); SLOTS_TRY=$(slot 15 $TRIES 0 0)$(slot 14 2 1 1)
 MISC_ORIG=0041423000000000$SLOTS_ORIG; MISC_TRY=0041423000000000$SLOTS_TRY
@@ -46,6 +55,22 @@ commit_a(){ # marks the running slot A successful (B stays the valid fallback); 
 	SLOTS_COMMIT=$(slot 15 2 1 1)$(slot 14 2 1 1)
 	setmisc $SLOTS_COMMIT 0041423000000000$SLOTS_COMMIT || stop "misc did not verify: $(misc) (DO NOT RESTART; ask for help)"; }
 PW=1000; [ "$(uname)" = Darwin ] || PW=1	# ping -W: milliseconds on a Mac, seconds on Linux
+# --- slot B steps. Slot A must be first in line and successful; slot B off, or behind it. Sets m (the record) and KEEP
+# (slot A's tries, success and last byte, which stay as they are)
+need_a(){
+	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" || stop "not running from slot A: $st"
+	m=$(misc); case "$m" in 00414230000000000f0[1-3]010[01]00000000|00414230000000000f0[1-3]010[01]0e0[0-3]0[01]0[01]) ;; *) stop "slot A is not first in line and marked successful: $m. Nothing written";; esac
+	KEEP=${m:18:6}; }
+putmisc(){ setmisc $1 0041423000000000$1 && return 0	# $1 = the 8 slot bytes; on failure the record m goes back
+	setmisc ${m:16} $m && stop "misc did not verify; the previous record was written back" || stop "MISC IS WRONG: $(misc). DO NOT RESTART; ask for help"; }
+restart(){ S 'sync; (sleep 1; reboot) >/dev/null 2>&1 </dev/null &' </dev/null; waitdown && say "router went down" || say "NOTE: router never went down"; }
+part_sha(){ T=600 S "dd if=/dev/mmcblk0p$1 bs=1M 2>/dev/null | sha256sum | cut -c1-64" </dev/null; }
+put_b(){ # $1 = partition number (39 or 41 only), $2 = uploaded file, $3 = sha256
+	case $1 in 39|41) ;; *) return 1;; esac
+	T=900 S "OF=''; IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 oflag=direct 2>/dev/null && { OF=oflag=direct; IF=iflag=direct; }; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p$1 || true) && [ \"\$(cat /sys/class/block/mmcblk0p$1/ro)\" = 0 ] && zcat /tmp/$2 | dd of=/dev/mmcblk0p$1 bs=1M \$OF conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p$1 bs=1M \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p$1 || true); rm -f /tmp/$2; [ \"\$r\" = $3 ] && echo VERIFIED" </dev/null | grep -q VERIFIED; }
+boot_b_image(){ # sets B and BH; the boot image must start the system in rootfs_b, not the one in rootfs_a
+	B=${BOOT:-}; BH=$(cat "$B.sha256" 2>/dev/null); [ ${#BH} = 64 ] && [ "$(shasum -a 256 "$B" | cut -d' ' -f1)" = "$BH" ] || stop "BOOT image or its .sha256 missing or wrong"
+	python3 "$(dirname "$0")/../openwrt612/check-pair.py" --slot b --boot-only "$B" 2>> "$OUT/summary.txt" || stop "BOOT is not a boot image for slot B (make it with kernel/make-boot.py --slot-b)"; }
 waitdown(){ for i in $(seq 1 90); do ping -c 1 -W $PW $R >/dev/null 2>&1 || return 0; sleep 2; done; return 1; }
 waitup(){ for i in $(seq 1 ${1:-120}); do [ "$(S 'echo up' </dev/null)" = up ] && return 0; sleep 5; done; return 1; }
 H=$(cat "$I.sha256" 2>/dev/null); [ ${#H} = 64 ] && [ "$(shasum -a 256 "$I" | cut -d' ' -f1)" = "$H" ] || stop "image or its .sha256 missing or wrong"
@@ -133,6 +158,8 @@ kernel-restore)
 	pre=$(S 'for p in 26 39; do printf "%s %s " "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p$p/uevent)" $(( $(cat /sys/class/block/mmcblk0p$p/size) * 512 )); done; dd if=/dev/mmcblk0p39 bs=8 count=1 2>/dev/null' </dev/null)
 	[ "$pre" = "boot_a 33554432 boot_b 33554432 ANDROID!" ] || stop "unexpected partitions: $pre"
 	m=$(misc); [ "$m" = $MISC_ORIG ] || [ "$m" = $MISC_FALLBACK ] || stop "misc is neither the original record nor a finished trial's: $m"
+	# a 6.12 boot image made for slot B starts the system in rootfs_b from either slot
+	[ "$(S 'grep -q "root=[/]dev/mmcblk0p41" /dev/mmcblk0p39; echo $?' </dev/null)" = 1 ] || stop "boot_b holds a 6.12 kernel for slot B, which cannot start slot A. Write a slot A image with the kernel step instead"
 	H2=$(S 'dd if=/dev/mmcblk0p39 bs=1M 2>/dev/null | sha256sum | cut -c1-64' </dev/null); [ ${#H2} = 64 ] || stop "cannot read boot_b"
 	T=300 S "IF=''; dd if=/dev/zero of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && IF=iflag=direct; (command -v blockdev >/dev/null && blockdev --setrw /dev/mmcblk0p26 || true) && [ \"\$(cat /sys/class/block/mmcblk0p26/ro)\" = 0 ] && dd if=/dev/mmcblk0p39 of=/dev/mmcblk0p26 bs=1M conv=fsync 2>/dev/null; sync; [ -z \"\$IF\" ] && echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true; r=\$(dd if=/dev/mmcblk0p26 bs=1M \$IF 2>/dev/null | sha256sum | cut -d' ' -f1); (command -v blockdev >/dev/null && blockdev --setro /dev/mmcblk0p26 || true); [ \"\$r\" = $H2 ] && echo VERIFIED" </dev/null | grep -q VERIFIED && say "PASS boot_a = boot_b again" || stop "boot_a restore did not verify";;
 pstore)
@@ -248,4 +275,71 @@ owrt)
 	say "PASS rootfs_a and boot_a written and verified, misc set for one slot-A try ($(misc)), boot_b and rootfs_b unchanged; restarting into OpenWrt"
 	S 'touch /tmp/restart' </dev/null; waitdown || say "NOTE: router never went down"
 	say "the router now starts OpenWrt from slot A (no password at first start, LAN 192.168.1.1; SSH keys of the test system are not in it)";;
+b-install)
+	boot_b_image
+	[ "$(wc -c < "$I" | tr -d '[:space:]')" = 268435456 ] || stop "the system image is not 256 MiB"
+	need_a
+	pre=$(S 'for p in 26 28 39 41 1; do printf "%s %s " "$(sed -n s/^PARTNAME=//p /sys/class/block/mmcblk0p$p/uevent)" $(( $(cat /sys/class/block/mmcblk0p$p/size) * 512 )); done' </dev/null)
+	[ "$pre" = "boot_a 33554432 rootfs_a 268435456 boot_b 33554432 rootfs_b 268435456 misc 524288 " ] || stop "unexpected partitions: $pre"
+	# the stock system can mount the other slot's system partition by itself
+	used=$(S '[ -r /proc/mounts ] || echo unknown; { cat /proc/mounts; cat /sys/block/loop*/loop/backing_file; } 2>/dev/null | grep -E "mmcblk0p(39|41)( |$)"; echo checked' </dev/null)
+	[ "$used" = checked ] || stop "slot B's partitions are in use; unmount them first: $used"
+	for p in 39:boot_b 41:rootfs_b; do f=$OUT/old-${p#*:}-PRIVATE.img
+		(umask 077; T=900 S "dd if=/dev/mmcblk0p${p%%:*} bs=1M 2>/dev/null" </dev/null > "$f")
+		h=$(part_sha ${p%%:*}); [ ${#h} = 64 ] && [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$h" ] || stop "the copy of ${p#*:} did not verify. Nothing written"
+		echo "$h" > "$f.sha256"
+	done
+	say "boot_b and rootfs_b saved and verified in $OUT (private: keep them)"
+	gzip -1nc "$I" | T=600 S 'cat > /tmp/rootfs_b.img.gz'; gzip -9nc "$B" | S 'cat > /tmp/boot_b.img.gz'
+	[ "$(T=300 S 'zcat /tmp/rootfs_b.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$H" ] && [ "$(S 'zcat /tmp/boot_b.img.gz | sha256sum | cut -d" " -f1' </dev/null)" = "$BH" ] || { S 'rm -f /tmp/rootfs_b.img.gz /tmp/boot_b.img.gz' </dev/null; stop "upload did not verify. Nothing written"; }
+	say "checks passed: running from slot A (successful), slot B not in use, BOOT starts rootfs_b; images uploaded and verified"
+	[ -n "${DRYRUN:-}" ] && { S 'rm -f /tmp/rootfs_b.img.gz /tmp/boot_b.img.gz' </dev/null; say "DRY RUN: nothing written"; exit 0; }
+	# slot B off first: it must never be started half written
+	[ "${m:24}" = 00000000 ] || putmisc ${m:16:8}00000000
+	put_b 41 rootfs_b.img.gz $H || stop "rootfs_b did not verify. Slot B is off and slot A is unchanged: the router still starts from slot A"
+	put_b 39 boot_b.img.gz $BH || stop "boot_b did not verify. Slot B is off and slot A is unchanged: the router still starts from slot A"
+	say "PASS boot_b and rootfs_b written and verified; slot B is off ($(misc)), slot A untouched. Next: b-trial";;
+b-trial)
+	boot_b_image; need_a
+	[ "$(part_sha 39)" = "$BH" ] && [ "$(part_sha 41)" = "$H" ] || stop "slot B does not hold these images; run b-install first"
+	putmisc 0e${KEEP}0f0${TRIES}0000
+	say "misc set for a trial of slot B ($TRIES tries), slot A as the fallback: $(misc). RESTARTING; do not unplug unless told"
+	restart; SSH_AUTH=${SSH_AUTH_B:-}
+	waitup 120 || { say "NO ANSWER for 10 minutes. Wait 10 more minutes (the start guard restarts an unhealthy system), then power-cycle the router, up to $((TRIES + 1)) times, 5 minutes apart: it returns to slot A by itself."; exit 1; }
+	st=$(state); say "router answers: $st; misc now: $(misc)"
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not on slot B (it fell back to slot A?)"
+	say "PASS RUNNING FROM SLOT B, on trial: the next restart returns to slot A unless you run b-commit";;
+b-commit)
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B: $st"
+	case "$(S 'cat /etc/telstra-image' </dev/null)" in 612-*) ;; *) stop "slot B is not running the OpenWrt 6.12 system";; esac
+	[ "$(S '[ -e /tmp/bootguard.ok ] && echo healthy' </dev/null)" = healthy ] || stop "the start guard has not confirmed a healthy start yet"
+	m=$(misc); case "$m" in 00414230000000000e0[1-3]010[01]0f0[0-3]0000) ;; *) stop "misc is not a slot-B trial record: $m. Nothing written";; esac
+	putmisc ${m:16:8}$(slot 15 2 1 1)
+	say "PASS slot B is permanent, slot A is the fallback: $(misc)";;
+b-back)
+	echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" || stop "not running from slot B: $st"
+	# slot B stays a valid fallback only if it was marked successful
+	m=$(misc); case "$m" in 00414230000000000e0[1-3]010[01]0f0[0-3]010[01]) b=0e${m:26};; 00414230000000000e0[1-3]010[01]0f0[0-3]0000) b=00000000;; *) stop "slot A is not marked as good in misc, or misc is unexpected: $m. Nothing written";; esac
+	putmisc 0f${m:18:6}$b; say "slot A is the first choice again: $(misc); restarting"
+	restart; waitup 120 || stop "no answer after the restart (slot A may need another login: SSH_AUTH)"
+	st=$(state); say "router answers: $st; misc now: $(misc)"
+	echo "$st" | grep -q "bootslot=a root=/dev/mmcblk0p28" && say "PASS BACK ON SLOT A" || stop "FAIL not on slot A";;
+b-test)
+	need_a; before=$m
+	[ "$(S 'dd if=/dev/mmcblk0p39 bs=8 count=1 2>/dev/null; dd if=/dev/mmcblk0p41 bs=4 count=1 2>/dev/null' </dev/null)" = 'ANDROID!hsqs' ] || stop "slot B does not hold a kernel and a system. Nothing written"
+	[ -n "${DRYRUN:-}" ] && { say "DRY RUN: checks passed ($m); nothing written"; exit 0; }
+	TRIES=1; putmisc 0e${KEEP}0f010000
+	say "misc set for one try of slot B as it is: $(misc). RESTARTING; do not unplug unless told"
+	restart; AUTH_A=${SSH_AUTH:-}; SSH_AUTH=${SSH_AUTH_B:-$AUTH_A}; on_b=0
+	if waitup 72; then st=$(state); say "router answers: $st; misc now: $(misc)"
+		echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" && { on_b=1; say "slot B started; restarting WITHOUT changing misc: the router must now return to slot A by itself"; restart; }
+	else say "NO LOGIN for 6 minutes. Power-cycle the router once now: its only try is used, so it must return to slot A"; fi
+	SSH_AUTH=$AUTH_A; ok=0
+	for i in $(seq 1 180); do st=$(state); case "$st" in *bootslot=a*) ok=1; break;; esac; sleep 5; done
+	[ $ok = 1 ] || stop "the router is not back on slot A after 15 minutes: $st"
+	m=$(misc); say "router answers: $st; misc now: $m"
+	[ "$m" = 00414230000000000f${KEEP}00000000 ] || stop "on slot A, but the record is not the expected one. Left as it is"
+	[ $on_b = 1 ] || stop "on slot A again, but slot B was not seen running: it stays off"
+	say "PASS the router returned from slot B to slot A by itself"
+	putmisc ${before:16}; say "PASS the record from before is written back: $(misc)";;
 esac

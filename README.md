@@ -128,6 +128,27 @@ Do not use a kernel-only live update or a standalone rootfs upgrade to change
 kernel versions. Use the paired slot trial above. Commit only after checking
 the kernel, LAN management, Wi-Fi and mobile connectivity.
 
+### If your router runs from Slot A
+Check with `grep -o 'bootslot=.' /proc/cmdline`. Then the new system goes into **Slot B**, and the system you have now stays in
+Slot A as the fallback. The system image is the same for both slots, but the boot image is not: the one from step 2 always starts
+the system in Slot A. **Never write it to `boot_b`.** Make a Slot B version of it first:
+```sh
+python3 kernel/make-boot.py --slot-b out/boot-612-122-PRIVATE.img /path/to/hsm_test_keys out/boot-612-122-b-PRIVATE.img
+shasum -a 256 out/boot-612-122-b-PRIVATE.img | cut -c1-64 > out/boot-612-122-b-PRIVATE.img.sha256
+python3 openwrt612/check-pair.py --slot b out/boot-612-122-b-PRIVATE.img \
+  out/telstra-owrt612-23-PRIVATE.img kernel-port/out/openwrt/kernel.notes
+
+export BOOT=out/boot-612-122-b-PRIVATE.img SSH_AUTH="-i ~/.ssh/router_key"   # how you log in to the present system
+# Optional rehearsal: starts what Slot B holds now once, and checks that the router returns to Slot A by itself
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-test
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-install   # saves boot_b and rootfs_b first
+bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-trial     # one try, Slot A is the fallback
+# After verifying Slot B + /tmp/bootguard.ok (the new system has no password yet):
+SSH_AUTH= bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-commit
+```
+Without `b-commit`, the next restart returns to Slot A. `b-back` returns to Slot A later. All of these steps were run on one
+router (2027-01-02, from a 6.12 system in Slot A; not yet from a stock system). Upgrades from LuCI are refused on Slot B for now.
+
 ---
 
 ## Documentation

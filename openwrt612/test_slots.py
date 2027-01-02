@@ -1,7 +1,8 @@
-"""The slot A steps against a simulated router: partitions are files, the bootloader follows the misc record."""
+"""The slot steps against a simulated router: partitions are files, the bootloader follows the misc record."""
 import hashlib
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ NAMES = {1: 'misc', 26: 'boot_a', 28: 'rootfs_a', 39: 'boot_b', 41: 'rootfs_b'}
 SSH = r'''#!/usr/bin/env python3
 import os, re, sys
 w = os.environ['W']
-paths = {'/dev/mmcblk0': 'dev/mmcblk0', '/sys/class/block': 'sys', '/proc/cmdline': 'cmdline',
+paths = {'/dev/mmcblk0': 'dev/mmcblk0', '/sys/class/block': 'sys', '/proc/cmdline': 'cmdline', '/proc/mounts': 'mounts',
          '/etc/': 'etc/', '/tmp/': 'tmp/'}
 cmd = re.sub('|'.join(map(re.escape, paths)), lambda m: f'{w}/{paths[m[0]]}', sys.argv[-1])
 os.execvp('sh', ['sh', '-c', cmd])
@@ -48,6 +49,10 @@ TOOLS = {
     'ssh': SSH, 'reboot': REBOOT,
     'sleep': '#!/bin/sh\nexit 0\n',
     'ping': '#!/bin/sh\n[ -e "$W/down" ] && { rm "$W/down"; exit 1; }\n/bin/sleep 0.05\n',
+    # macOS zcat only reads .Z files
+    'zcat': '#!/bin/sh\nexec gzip -dc "$@"\n',
+    # the 6 bytes of the test system stand for a full image
+    'wc': '#!/bin/sh\nn=$(/usr/bin/wc "$@")\n[ "$(echo $n)" = 6 ] && echo 268435456 || echo "$n"\n',
     'uname': '#!/bin/sh\ngrep -q bootslot=a "$W/cmdline" && echo 6.12.122 || echo 4.19.190\n',
     # a read-only disk makes its partitions read-only
     'blockdev': '''#!/bin/sh
@@ -62,14 +67,14 @@ done
 if [ -n "$o" ]; then
 	[ "$(cat $W/sys/mmcblk0/ro $W/sys/${o##*/}/ro | tr -d '\\n')" = 00 ] || exit 1
 	echo "${o##*/}" >> $W/writes
-	[ "$FAIL" = "${o##*/}" ] && { head -c 1000 > "$o"; exit 1; }
+	[ "$FAIL" = "${o##*/}" ] && { head -c 3 > "$o"; exit 1; }
 fi
 exec $DD "$@"
 ''',
 }
 
 
-class Slots(unittest.TestCase):
+class Router(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -86,6 +91,7 @@ class Slots(unittest.TestCase):
             (s/'uevent').write_text(f'PARTNAME={name}\n')
             (s/'ro').write_text('1\n')
             (s/'size').write_text({'misc': '1024', 'boot': '65536', 'root': '524288'}[name[:4]])
+        (w/'mounts').write_text('/dev/mmcblk0p28 / squashfs ro 0 0\n')
         (w/'etc/openwrt_release').touch()
         (w/'etc/telstra-image').write_text('612-1\n')
         (w/'healthy').touch()
@@ -123,6 +129,8 @@ class Slots(unittest.TestCase):
         self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
         return r.stdout
 
+
+class Slots(Router):
     def live(self, ok=True, **env):
         return self.step('live', ok, BOOT=str(self.w/'mac/boot-612-2.img'), **env)
 
@@ -170,6 +178,12 @@ class Slots(unittest.TestCase):
         self.step('kernel-restore', ok=False)
         self.assertEqual((self.w/'writes').read_text(), '')
 
+    def test_kernel_restore_refuses_a_slot_b_kernel(self):
+        self.start(ORIGINAL)
+        self.part(39).write_bytes(b'ANDROID! ro root=/dev/mmcblk0p41 END')
+        self.assertIn('cannot start slot A', self.step('kernel-restore', ok=False))
+        self.assertEqual((self.w/'writes').read_text(), '')
+
     def test_to_a(self):
         self.start(ORIGINAL)
         self.assertEqual(self.slot(), 'b')
@@ -199,6 +213,138 @@ class Slots(unittest.TestCase):
             (self.w/'sys/mmcblk0p1/uevent').write_text(f'PARTNAME={name}\n')
             self.step('back', ok=False)
             self.assertEqual((self.record(), (self.w/'writes').read_text()), (record, ''))
+
+class SlotB(Router):
+    """A router that keeps its system in slot A and gets the new one in slot B."""
+    # a stock router: slot B never marked as bootable, last byte of slot A zero
+    STOCK = MAGIC + '0f02010000000000'
+    TRIAL = MAGIC + '0e0201000f000000'
+
+    def setUp(self):
+        super().setUp()
+        pair = runpy.run_path(str(Path(__file__).with_name('test_pair.py')))
+        args = pair['ARGS']
+        self.boot_b = pair['image'](args.replace('p28', 'p41')) + b'END'
+        for name, data in (('boot-b.img', self.boot_b), ('boot-a.img', pair['image'](args) + b'END')):
+            (self.w/'mac'/name).write_bytes(data)
+            (self.w/'mac'/(name + '.sha256')).write_text(hashlib.sha256(data).hexdigest() + '\n')
+        self.part(28).write_bytes(b'hsqs stock a')
+        self.part(41).write_bytes(b'hsqs stock b')
+        self.start(self.STOCK)
+
+    def writes(self):
+        return (self.w/'writes').read_text().split()
+
+    def b(self, name, ok=True, boot='boot-b.img', **env):
+        return self.step(name, ok, BOOT=str(self.w/'mac'/boot), **env)
+
+    def unchanged_a(self):
+        self.assertEqual((self.part(26).read_bytes(), self.part(28).read_bytes()), (self.old, b'hsqs stock a'))
+
+    def test_install_trial_commit_back(self):
+        self.b('b-install')
+        self.assertEqual((self.writes(), self.record()), (['mmcblk0p41', 'mmcblk0p39'], self.STOCK))
+        self.assertEqual((self.part(39).read_bytes(), self.part(41).read_bytes()), (self.boot_b, b'system'))
+        saved = {f.name: f for f in (self.w/'mac').glob('slotA-results-*/old-*.img')}
+        self.assertEqual(saved['old-boot_b-PRIVATE.img'].read_bytes(), self.stock)
+        self.assertEqual(saved['old-rootfs_b-PRIVATE.img'].read_bytes(), b'hsqs stock b')
+        self.assertEqual(saved['old-rootfs_b-PRIVATE.img'].stat().st_mode & 0o77, 0)
+        self.b('b-trial')
+        self.assertEqual((self.slot(), self.record()), ('b', self.TRIAL))
+        self.step('b-commit')
+        self.assertEqual(self.record(), MAGIC + '0e0201000f020101')
+        self.reboot()
+        self.assertEqual(self.slot(), 'b')
+        self.step('b-back')
+        self.assertEqual((self.slot(), self.record()), ('a', MAGIC + '0f0201000e020101'))
+        self.unchanged_a()
+
+    def test_trial_returns_to_a_without_commit(self):
+        self.b('b-install')
+        (self.w/'healthy').unlink()
+        self.b('b-trial')
+        self.step('b-commit', ok=False)
+        self.assertEqual(self.record(), self.TRIAL)
+        self.reboot()
+        self.assertEqual((self.slot(), self.record()), ('a', self.STOCK))
+
+    def test_broken_kernel_returns_to_a(self):
+        data = self.boot_b + b'BROKEN'
+        (self.w/'mac/boot-b.img').write_bytes(data)
+        (self.w/'mac/boot-b.img.sha256').write_text(hashlib.sha256(data).hexdigest() + '\n')
+        self.b('b-install')
+        self.assertIn('fell back', self.b('b-trial', ok=False))
+        self.assertEqual((self.slot(), self.record()), ('a', self.STOCK))
+        self.unchanged_a()
+
+    def test_back_from_trial_leaves_b_off(self):
+        self.b('b-install')
+        self.b('b-trial')
+        self.step('b-back')
+        self.assertEqual((self.slot(), self.record()), ('a', self.STOCK))
+
+    def test_valid_slot_b_is_switched_off_first(self):
+        self.start(COMMITTED)
+        for bad, written in (('mmcblk0p41', ['mmcblk0p1', 'mmcblk0p41']),
+                             ('mmcblk0p39', ['mmcblk0p1', 'mmcblk0p41', 'mmcblk0p39'])):
+            with self.subTest(bad=bad):
+                self.start(COMMITTED)
+                self.b('b-install', ok=False, FAIL=bad)
+                self.assertEqual((self.writes(), self.record()), (written, MAGIC + '0f02010100000000'))
+                self.reboot()
+                self.assertEqual(self.slot(), 'a')
+        self.start(COMMITTED)
+        self.b('b-install', ok=False, FAIL='mmcblk0p1')
+        self.assertEqual(set(self.writes()), {'mmcblk0p1'})
+        self.unchanged_a()
+
+    def test_install_refuses(self):
+        def refused(why, **kw):
+            with self.subTest(why):
+                self.assertIn(why, self.b('b-install', ok=False, **kw))
+                self.assertEqual(self.writes(), [])
+        refused('not a boot image for slot B', boot='boot-a.img')
+        for mount in ('/dev/mmcblk0p41 /mnt/mmcblk0p41 squashfs ro 0 0\n', '/dev/mmcblk0p39 /x ext4 rw 0 0\n'):
+            (self.w/'mounts').write_text(mount)
+            refused('in use')
+        (self.w/'mounts').unlink()
+        refused('in use')
+        (self.w/'mounts').touch()
+        (self.w/'sys/mmcblk0p41/uevent').write_text('PARTNAME=nvram\n')
+        refused('unexpected partitions')
+        for record in ('0f02000000000000', '0f0201000f020101', '0f02010003030000', '0000000000000000'):
+            self.part(1).write_bytes(bytes(2048) + bytes.fromhex(MAGIC + record) + bytes(6128))
+            refused('not first in line')
+        self.start(ORIGINAL)
+        refused('not running from slot A')
+
+    def test_trial_needs_the_installed_images(self):
+        self.assertIn('run b-install first', self.b('b-trial', ok=False))
+        self.assertEqual(self.writes(), [])
+
+    def test_dry_run(self):
+        self.b('b-install', DRYRUN='1')
+        self.step('b-test', DRYRUN='1')
+        self.assertEqual(self.writes(), [])
+
+    def test_fallback_test(self):
+        for record in (self.STOCK, COMMITTED):
+            with self.subTest(record):
+                self.start(record)
+                out = self.step('b-test')
+                self.assertIn('from slot B to slot A by itself', out)
+                self.assertEqual((self.slot(), self.record(), set(self.writes())), ('a', record, {'mmcblk0p1'}))
+        self.unchanged_a()
+
+    def test_fallback_test_with_a_dead_slot_b(self):
+        self.part(39).write_bytes(b'ANDROID!BROKEN')
+        self.start(COMMITTED)
+        self.assertIn('was not seen running', self.step('b-test', ok=False))
+        self.assertEqual((self.slot(), self.record()), ('a', MAGIC + '0f02010100000000'))
+        self.part(39).write_bytes(b'nothing')
+        self.start(COMMITTED)
+        self.step('b-test', ok=False)
+        self.assertEqual(self.writes(), [])
 
 
 if __name__ == '__main__':
