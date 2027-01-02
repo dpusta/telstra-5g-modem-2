@@ -145,7 +145,9 @@ bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-trial     #
 SSH_AUTH= bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-commit
 ```
 **Rehearse first.** This needs no image and no build. It starts what Slot B holds now once, and checks that the router returns to
-Slot A by itself. It writes only the slot record (8 bytes) and puts it back:
+Slot A by itself. It writes only the slot record (8 bytes) and puts it back. It refuses when Slot B holds a **stock system**: that one marks itself as
+successful when it starts, so the router would stay on Slot B (#84). The new system does not do that, so its one-try start
+below still falls back to Slot A:
 ```sh
 SSH_AUTH=password bash upgrade/slotA-trial-mac.sh - b-test
 ```

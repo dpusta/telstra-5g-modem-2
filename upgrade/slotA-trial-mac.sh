@@ -354,12 +354,23 @@ b-back)
 b-test)
 	need_a; before=$m
 	[ "$(S 'dd if=/dev/mmcblk0p39 bs=8 count=1 2>/dev/null; dd if=/dev/mmcblk0p41 bs=4 count=1 2>/dev/null' </dev/null)" = 'ANDROID!hsqs' ] || stop "slot B does not hold a kernel and a system. Nothing written"
+	# a stock system marks the slot it runs from as successful (zmtk_boot_done), so it would stay on slot B
+	case "$(S 'd=/tmp/slotb; mkdir -p $d && mount -t squashfs -o ro /dev/mmcblk0p41 $d && { (cd $d && for f in etc/rc.d/S*zmtk_boot_done; do [ -L $f ] && echo marks || echo ok; done); umount $d; }; rmdir $d' </dev/null)" in
+	ok) ;;
+	marks) stop "slot B holds a stock system. It marks itself as successful, so the router would not return to slot A by itself. Nothing written";;
+	*) stop "could not read the system in slot B. Nothing written";; esac
 	[ -n "${DRYRUN:-}" ] && { say "DRY RUN: checks passed ($m); nothing written"; exit 0; }
 	TRIES=1; putmisc 0e${KEEP}0f010000
 	say "misc set for one try of slot B as it is: $(misc). RESTARTING; do not unplug unless told"
 	restart; AUTH_A=${SSH_AUTH:-}; ssh_auth "${SSH_AUTH_B:-$AUTH_A}"; on_b=0
 	if waitup 72; then st=$(state); say "router answers: $st; misc now: $(misc)"
-		echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" && { on_b=1; say "slot B started; restarting WITHOUT changing misc: the router must now return to slot A by itself"; restart; }
+		echo "$st" | grep -q "bootslot=b root=/dev/mmcblk0p41" && { on_b=1
+			if [ "$(misc)" != 00414230000000000e${KEEP}0f000000 ]; then
+				putmisc ${before:16}; say "slot B changed the record (it marks itself as successful?). The record from before is written back: $(misc); restarting"
+				restart; SSH_AUTH=$AUTH_A; waitup 120 || stop "no answer after the restart"
+				stop "$(state): there is no automatic return from this slot B"
+			fi
+			say "slot B started; restarting WITHOUT changing misc: the router must now return to slot A by itself"; restart; }
 	else say "NO LOGIN to slot B. Power-cycle the router once now: its only try is used, so it must return to slot A"; fi
 	SSH_AUTH=$AUTH_A; ok=0
 	for i in $(seq 1 180); do st=$(state); case "$st" in *bootslot=a*) ok=1; break;; esac; sleep 5; done
