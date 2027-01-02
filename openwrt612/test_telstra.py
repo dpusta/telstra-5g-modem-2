@@ -349,8 +349,12 @@ check() { T=$((T + 10)); S=$(latency "$(cur)"); [ "$S" != - ]; }
         log, cuts, final = self.steer(world, seconds=1800, db=self.scores(B3=60, B8=35, B20=25))
         self.assertEqual(cuts, ['B20'], log)
         # somebody starts to use the connection during a round: it ends
-        log, cuts, final = self.steer(world + '\nin_use() { [ -e cuts ]; }', start=2*3600, seconds=1800, db=self.DB)
+        busy = world + '\nin_use() { [ -e cuts ]; }'
+        log, cuts, final = self.steer(busy, seconds=1800, db=self.DB)
         self.assertLessEqual(len(cuts), 2, log)
+        # at night it is finished: devices that reconnect after a change look like somebody using it
+        log, cuts, final = self.steer(busy, start=2*3600, seconds=1800, db=self.DB)
+        self.assertEqual((sorted(cuts[:3]), cuts[3:]), (['B20', 'B3', 'B8'], ['B20']), log)
 
     def test_bandsteer_search(self):
         world = 'latency() { case "$1" in all) echo 90;; B8) echo 35;; *) echo 70;; esac; }'
@@ -374,7 +378,7 @@ check() { T=$((T + 10)); S=$(latency "$(cur)"); [ "$S" != - ]; }
 
     def test_bandsteer_parts(self):
         src = (FILES/'usr/sbin/telstra-bandsteer').read_text()
-        body = src[src.index('score() {'):src.index('# mean of the last 6')] + src[src.index('in_use() {'):src.index('# One check')]
+        body = src[src.index('score() {'):src.index('# mean of the last 6')] + src[src.index('night() {'):src.index('# One check')]
         (self.d/'ccmni1/statistics/tx_packets').write_text('0')
         (self.d/'ccmni2/statistics').mkdir(parents=True)
         for f in ('rx', 'tx'):
@@ -393,8 +397,8 @@ tick=1000; hour=14; net=ccmni1; USED_AT=0; P0=0; T0=0; D0=
 wanif() { echo $net; }; mono() { echo $tick; }; date() { echo $hour; }
 set +e
 in_use && exit 1
-tick=1030; echo 620 > ccmni1/statistics/rx_packets; in_use && exit 2	# 20/s
-tick=1060; echo 2420 > ccmni1/statistics/rx_packets; in_use || exit 3	# 60/s
+tick=1030; echo 1370 > ccmni1/statistics/rx_packets; in_use && exit 2	# 45/s: devices on standby
+tick=1060; echo 3470 > ccmni1/statistics/rx_packets; in_use || exit 3	# 70/s
 tick=1150; in_use || exit 4
 hour=03; in_use && exit 5
 hour=14; tick=1250; in_use && exit 6

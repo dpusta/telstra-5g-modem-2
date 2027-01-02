@@ -132,15 +132,16 @@ link_lost() {
 	[ -z "$dev" ] || telstra_link_lost "$dev" "$(get pdptype)"
 }
 
-# The connection counts as in use from 25 packets/s since the last look (about 3 are our pings) until 3 minutes later (1 at night).
-# Games and calls send a steady 30-60 each way; phones and devices on standby stay well below that.
+night() { local h; h=$(date +%H); [ "$h" -ge 2 ] && [ "$h" -lt 6 ]; }
+# The connection counts as in use from 60 packets/s (both ways together) since the last look until 3 minutes later (1 at night).
+# Games and calls send a steady 30-60 each way. 15 devices on standby were measured at 25-60 together, all night long.
 USED_AT=0; P0=0; T0=0; D0=''
 in_use() {
 	local dev s p t hold=180
-	[ "$(date +%H)" -ge 2 ] && [ "$(date +%H)" -lt 6 ] && hold=60
+	night && hold=60
 	dev=$(wanif); t=$(mono); s=/sys/class/net/$dev/statistics
 	if [ -n "$dev" ] && p=$(( $(cat $s/rx_packets) + $(cat $s/tx_packets) )); then
-		[ "$dev" = "$D0" ] && [ "$t" -gt "$T0" ] && [ $(( (p - P0) / (t - T0) )) -ge 25 ] && USED_AT=$t
+		[ "$dev" = "$D0" ] && [ "$t" -gt "$T0" ] && [ $(( (p - P0) / (t - T0) )) -ge 60 ] && USED_AT=$t
 		P0=$p; T0=$t; D0=$dev
 	fi
 	[ $((t - USED_AT)) -lt $hold ]
@@ -199,13 +200,14 @@ move() { # target, reason, M: change, measure, and go back unless it is better. 
 	return 1
 }
 
-# Measure each of these, then use the best. Stops early when somebody starts using the connection.
+# Measure each of these, then use the best. Stops early when somebody starts using the connection, but not at night: devices that
+# reconnect after a change look the same, and stopping after every band would mean more cuts, not fewer.
 round() {
 	local c
 	for c in "$@"; do
 		if switch $c; then try; [ -n "$A" ] && { put $c "$(part)" "$A"; log "$c: $A ms"; }
 		else put $c "$(part)" 300; log "$c: no internet"; fi
-		[ -n "$ASKED" ] || ! in_use || { log "connection in use again: measuring the others later"; break; }
+		[ -n "$ASKED" ] || night || ! in_use || { log "connection in use again: measuring the others later"; break; }
 	done
 	set -- $(choices ''); c=all; case "$2" in ''|-|300) ;; *) c=$1 ;; esac
 	log "using $c"; [ "$(cur)" = "$c" ] && [ "$probe_seen" = 1 ] || switch $c || { [ $c = all ] || switch all; }
