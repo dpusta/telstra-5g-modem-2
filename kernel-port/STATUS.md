@@ -36,6 +36,7 @@ host, PPPoE, Ethernet hardware offload and experimental Wi-Fi offload (WED).
 | Kernel health | ✅ | untainted (the early-ioremap leak of the boot RAM log was fixed in full102); 11 harmless boot warnings |
 | Ethernet MACs | ✅ | the router's own (nvcfg lan_mac / wan_mac) |
 | Crash logs | ✅ | full kernel log in the stock ramoops zone, saved to `/root/crash-logs` after an unclean restart |
+| Restart | ✅ | the watchdog keeps running (31 s) while the drivers shut down, so a hang there ends in a reset (`mtk-wdt-restart.patch`; tested with a deliberate hang: back online after 90 s, a normal restart takes 55 s) |
 
 ## Open items
 
