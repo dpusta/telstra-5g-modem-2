@@ -138,14 +138,19 @@ shasum -a 256 out/boot-612-122-b-PRIVATE.img | cut -c1-64 > out/boot-612-122-b-P
 python3 openwrt612/check-pair.py --slot b out/boot-612-122-b-PRIVATE.img \
   out/telstra-owrt612-23-PRIVATE.img kernel-port/out/openwrt/kernel.notes
 
-export BOOT=out/boot-612-122-b-PRIVATE.img SSH_AUTH="-i ~/.ssh/router_key"   # how you log in to the present system
-# Optional rehearsal: starts what Slot B holds now once, and checks that the router returns to Slot A by itself
-bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-test
+export BOOT=out/boot-612-122-b-PRIVATE.img SSH_AUTH="-i ~/.ssh/router_key"   # or SSH_AUTH=password to be asked for it
 bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-install   # saves boot_b and rootfs_b first
 bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-trial     # one try, Slot A is the fallback
 # After verifying Slot B + /tmp/bootguard.ok (the new system has no password yet):
 SSH_AUTH= bash upgrade/slotA-trial-mac.sh out/telstra-owrt612-23-PRIVATE.img b-commit
 ```
+**Rehearse first.** This needs no image and no build. It starts what Slot B holds now once, and checks that the router returns to
+Slot A by itself. It writes only the slot record (8 bytes) and puts it back:
+```sh
+SSH_AUTH=password bash upgrade/slotA-trial-mac.sh - b-test
+```
+If Slot B does not accept your login, wait: after about 12 minutes the script asks for one power cycle, which brings Slot A back.
+
 Without `b-commit`, the next restart returns to Slot A. `b-back` returns to Slot A later. All of these steps were run on one
 router (2027-01-02, from a 6.12 system in Slot A; not yet from a stock system).
 `b-restore` puts a saved Slot B back (`BOOT=<results folder>/old-boot_b-PRIVATE.img`, image `old-rootfs_b-PRIVATE.img` from there).
